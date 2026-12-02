@@ -59,7 +59,7 @@ VISUAL_MATCH_MIN = 40
 # 40점부터 사진 점수를 남기고, 50점부터 '사진 특징이 맞음'으로 등급도 올린다.
 VISUAL_STRONG_MIN = 50
 # 정렬 키·임계값·웹 참고 정책을 바꿀 때만 올린다. 캐시가 옛 규칙을 계속 쓰지 않게 한다.
-BROWSE_ALGO_VERSION = 29
+BROWSE_ALGO_VERSION = 30
 
 
 def _browse_page_cap(payload: "LostFoundBrowseRequest") -> int:
@@ -1093,7 +1093,10 @@ def _apply_visual_hints(
             result["_unmatchedCandidates"] = [row for row in pool if row["id"] not in visible]
         return result
 
-    if not pool or not visual_query or (not features and search_mode != "ai") or search_mode == "basic":
+    needs_photos = not hints.get("selectivePhotos") or search_intent.requires_public_photo(visual_query, tuple(features))
+    if search_mode == "basic" or not needs_photos:
+        return ranked()
+    if not pool or not visual_query or (not features and search_mode != "ai"):
         result["visualMore"] = bool(evidence_only and result.get("coverage") and result.get("hasMore"))
         return ranked()
 
@@ -1120,23 +1123,38 @@ def _apply_visual_hints(
     seen = set(previous.get("_visualSeenIds", ())) if previous is not None else {
         item["id"] for item in with_photos[:legacy_offset]
     }
-    unseen = [item for item in with_photos if item["id"] not in seen]
+    finals = set((previous or {}).get("_visualFinalIds", ()))
+    unseen = [item for item in with_photos if item["id"] not in seen and item["id"] not in finals]
     if period_mode:
         result["visualAvailable"] = len(with_photos)
         result["visualComparedTotal"] = len(seen)
     attempted = set((previous or {}).get("_visualAttemptedIds", ()))
-    if period_mode and attempted:
+    retried = set((previous or {}).get("_visualRetriedIds", ()))
+    selective = bool(hints.get("selectivePhotos"))
+    retry_only = getattr(payload, "retryPhotos", False)
+    if selective:
+        eligible = [item for item in unseen if (item["id"] in attempted and item["id"] not in retried if retry_only
+                                                else item["id"] not in attempted)]
+    else:
+        eligible = unseen
+    if period_mode and attempted and not selective:
         # 조회 실패 사진은 이후에 다시 시도해도 새로 수집한 사진까지 밀어내지 않는다.
         unseen.sort(key=lambda item: item["id"] in attempted)
-    photo_items = unseen[:VISUAL_SCAN_CAP]
+    photo_items = eligible[:VISUAL_SCAN_CAP]
     can_expand = bool(result["hasMore"]) if result.get("coverage") else bool(
         result.get("scanLimitReached") and result.get("_browsePageCap", 24) < min(getattr(payload, "maxPages", 24), 24)
     )
     if not photo_items:
         result["visualAnalyzed"] = True
-        result["visualMore"] = can_expand
+        result["visualMore"] = can_expand or any(item["id"] not in attempted for item in unseen)
+        result["_visualRetriedIds"] = sorted(retried)
+        if selective:
+            result["visualRetryable"] = sum(item["id"] in attempted and item["id"] not in retried for item in unseen)
+            result["visualUnattempted"] = sum(item["id"] not in attempted for item in unseen)
+            result["visualIncomplete"] = any(item["id"] in attempted for item in unseen) or bool(finals)
         result["_visualSeenIds"] = sorted(seen)
         result["_visualAttemptedIds"] = sorted(attempted)
+        result["_visualFinalIds"] = sorted(finals)
         result["visualScanKey"] = scan_key
         return ranked()
 
@@ -1152,6 +1170,8 @@ def _apply_visual_hints(
         batch = photo_items[start:start + VISUAL_BATCH_SIZE]
         batch_ids = {item["id"] for item in batch}
         attempted.update(batch_ids)
+        if retry_only:
+            retried.update(batch_ids)
         candidates = []
         # 같은 사진 경로는 대표 한 장만 모델에 보여준다. 다른 공식 기록의 ID는
         # aliases에 남겨 뒤에서 같은 점수를 복사하므로 결과 카드는 그대로 노출된다.
@@ -1177,6 +1197,7 @@ def _apply_visual_hints(
                 localOnly=True,
                 photoOnly=True,
                 intentEvidence=period_mode and evidence_only,
+                reportPhotoFailures=bool(hints.get("selectivePhotos")),
             ))
         except Exception:
             # 한 묶음이 실패해도 나머지 묶음과 공개 원문 목록은 유지한다.
@@ -1184,6 +1205,10 @@ def _apply_visual_hints(
             failed_batch = True
             continue
         returned = {row.id for row in matched.results if row.basis == "photo" and row.id in batch_ids}
+        final_reasons = {"missing", "invalid", "unavailable", "decode", "forbidden", "not_found", "gone", "mime", "size", "resource"}
+        for item_id, reason in (getattr(matched, "failures", None) or {}).items():
+            if item_id in batch_ids and reason in final_reasons:
+                finals.update((item_id, *aliases.get(item_id, [])))
         compared = returned | {alias for item_id in returned for alias in aliases.get(item_id, [])} if period_mode else batch_ids
         analyzed += len(compared)
         seen.update(compared)
@@ -1218,9 +1243,16 @@ def _apply_visual_hints(
     if period_mode:
         result["visualComparedTotal"] = len(seen)
         result["visualUnattempted"] = sum(item["id"] not in attempted for item in with_photos)
-    result["visualMore"] = analyzed < len(unseen) or can_expand
+    if selective:
+        result["visualRetryable"] = sum(item["id"] in attempted and item["id"] not in retried
+                                        and item["id"] not in seen and item["id"] not in finals for item in unseen)
+        result["visualIncomplete"] = bool(finals or any(item["id"] in attempted and item["id"] not in seen for item in unseen))
+    result["visualMore"] = can_expand or any(item["id"] not in seen and item["id"] not in finals
+                                           and (not selective or item["id"] not in attempted) for item in unseen)
+    result["_visualRetriedIds"] = sorted(retried)
     result["_visualSeenIds"] = sorted(seen)
     result["_visualAttemptedIds"] = sorted(attempted)
+    result["_visualFinalIds"] = sorted(finals)
     result["visualScanKey"] = scan_key
     # 이번에 새로 찾은 점수와 이전 탐색에서 이어받은 점수를 합쳐 화면에 되살린다.
     combined = dict(prior)
@@ -1324,20 +1356,24 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
             _rank_browse_result(partial, {}, payload.keyword, 1, payload.rows)
             _store_browse_candidates(job_id, items, scanned=scanned)
 
-        result = police_api.browse_all(
-            payload.keyword,
-            payload.page,
-            payload.rows,
-            filters=payload.filters,
-            hints=payload.hints,
-            max_pages=cap,
-            visual_need=cap * payload.rows,
-            search_mode=payload.searchMode,
-            page_cache=page_cache,
-            exact_ids=True,
-            on_candidates=report_basic if payload.searchMode == "basic" else None,
-            **_browse_period_options(payload, previous),
-        )
+        if payload.retryPhotos and previous is not None:
+            result = {**previous, "allItems": [item.copy() for item in previous["allItems"]],
+                      "visualScanKey": None, "visualScanned": 0}
+        else:
+            result = police_api.browse_all(
+                payload.keyword,
+                payload.page,
+                payload.rows,
+                filters=payload.filters,
+                hints=payload.hints,
+                max_pages=cap,
+                visual_need=cap * payload.rows,
+                search_mode=payload.searchMode,
+                page_cache=page_cache,
+                exact_ids=True,
+                on_candidates=report_basic if payload.searchMode == "basic" else None,
+                **_browse_period_options(payload, previous),
+            )
         result["_browsePageCap"] = cap
         if page_cache is not None:
             result["_browsePages"] = page_cache
@@ -1348,7 +1384,7 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
             items.update((item["id"], item) for item in result["allItems"])
             result["allItems"] = [item.copy() for item in items.values()]
             result["photoPriority"] = list(dict.fromkeys(previous.get("photoPriority", []) + result["photoPriority"]))
-            if payload.periodSearch:
+            if payload.periodSearch and not payload.retryPhotos:
                 result["scanned"] += previous["scanned"]
                 result["sources"] = list(dict.fromkeys(previous["sources"] + result["sources"]))
             else:
@@ -1427,6 +1463,13 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             prior_result = source_job["result"]
             if "_browsePages" in prior_result or "periodCursor" in prior_result:
                 previous = prior_result
+        if payload.retryPhotos:
+            if not previous or not previous.get("visualRetryable") or payload.searchMode != "ai":
+                raise api_error(409, "photo_retry_unavailable", "이 검색에서 다시 비교할 사진을 찾지 못했어요.")
+            ongoing = _browse_jobs.get(source_job.get("photoRetryJobId"))
+            if ongoing:
+                return {"jobId": ongoing["jobId"], "status": ongoing["status"]}
+            source_job["photoRetryJobId"] = job_id
         _browse_jobs[job_id] = {
             "jobId": job_id,
             "status": "done" if cached is not None else "pending",

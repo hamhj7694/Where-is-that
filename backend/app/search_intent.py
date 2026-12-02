@@ -131,11 +131,22 @@ def clues_for(query: str) -> tuple[Clue, ...]:
     return tuple(findings)
 
 
+def requires_public_photo(query: str, features: tuple[str, ...] = ()) -> bool:
+    # A plain object, date, location, or owner text can be matched against the record.
+    if features or re.search(
+        r"모양|그림|무늬|문양|로고|프린트|캐릭터|접이식|접히|뚜껑|손잡이|장식|투명|형태|가죽|금속|긁히|긁힌|찢어|깨진|구겨|printed|pattern|logo|shaped|folding|transparent",
+        query, re.IGNORECASE,
+    ):
+        return True
+    return any(clue.role in {"distinguishing", "color", "attribute", "state", "scene"} for clue in clues_for(query))
+
+
 def intent_payload(query: str, filters: dict) -> dict:
     clues = clues_for(query)
     return {
         "version": 1,
         "inputMode": "text",
+        "requiresPublicPhoto": requires_public_photo(query),
         "clues": [asdict(clue) for clue in clues],
         "explicitFilters": {key: value for key, value in filters.items() if value},
         "uncertainTarget": not any(clue.role == "target" for clue in clues),

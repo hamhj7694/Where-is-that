@@ -1,4 +1,5 @@
-import type { AiVisualMatchResponse, AiVisualMatchResult } from './ai-search-api'
+import { PUBLIC_BATCH_TIMEOUT, searchSignal } from './public-search-work'
+import type { AiVisualMatchResponse, AiVisualMatchResult, PhotoFailure } from './ai-search-api'
 import { canUseLocalPhotoDevice, makeThumbnail, requestGalleryModel } from './gallery-local-rank'
 
 import { browserModelRevision, browserReferenceEnabled, supportsBrowserPhotoModel } from './browser-photo-model'
@@ -26,6 +27,7 @@ export async function verifyLostReferenceDevice(signal: AbortSignal): Promise<st
 
 type ScoredImage = Pick<AiVisualMatchResult, 'imageSimilarity' | 'textSimilarity'>
 type PublicPhoto = { id: string; imageUrl: string }
+const withReferenceDeadline = (own: AbortSignal, outer: AbortSignal) => searchSignal(AbortSignal.any([own, outer]), PUBLIC_BATCH_TIMEOUT)
 
 /** Retains only the selected input and public scores for one visible search. */
 export class LostReferenceRun {
@@ -71,7 +73,7 @@ export class LostReferenceRun {
   }
 
   async compare(query: string, candidates: readonly PublicPhoto[], searchSignal: AbortSignal): Promise<AiVisualMatchResponse> {
-    const signal = AbortSignal.any([this.controller.signal, searchSignal])
+    const signal = withReferenceDeadline(this.controller.signal, searchSignal)
     signal.throwIfAborted()
     if (!this.revision) this.revision = await verifyLostReferenceDevice(signal)
     signal.throwIfAborted()
@@ -88,6 +90,7 @@ export class LostReferenceRun {
       })
     }
     const pending = new Map(candidates.filter(photo => !this.scores.has(photo.imageUrl)).map(photo => [photo.imageUrl, photo.id]))
+    const failures: Record<string, PhotoFailure> = {}
     if (pending.size) {
       const references = browser ? null : await this.thumbnails
       signal.throwIfAborted()
@@ -97,7 +100,12 @@ export class LostReferenceRun {
         cache: 'no-store', redirect: 'error', signal, body: JSON.stringify({ urls: [...pending.keys()] }),
       })
       if (!publicReply.ok) throw new Error('공개 사진을 불러오지 못했어요.')
-      const { photos } = await publicReply.json() as { photos: Record<string, string> }
+      const { photos, failures: failedUrls } = await publicReply.json() as {
+        photos: Record<string, string>; failures?: Record<string, PhotoFailure>
+      }
+      for (const candidate of candidates) {
+        if (failedUrls?.[candidate.imageUrl]) failures[candidate.id] = failedUrls[candidate.imageUrl]
+      }
       const pairs = [...pending].filter(([url]) => /^data:image\/jpeg;base64,/.test(photos?.[url] ?? ''))
       if (pairs.length) {
         const batch = pairs.map(([url, id]) => ({ id, image: photos[url] }))
@@ -125,6 +133,6 @@ export class LostReferenceRun {
       const score = this.scores.get(candidate.imageUrl)
       return score ? [{ id: candidate.id, ...score, basis: 'photo', reason: '기기에서 참고 사진과 공개 사진을 비교했어요.' }] : []
     })
-    return { source: 'vision-model', usedFeatures: [], results }
+    return { source: 'vision-model', usedFeatures: [], results, failures }
   }
 }

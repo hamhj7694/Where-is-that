@@ -60,16 +60,20 @@ def _fingerprint(data: bytes) -> str:
         return "pixels:" + digest.hexdigest()
 
 
+class PublicPhotoPayloadError(ValueError):
+    pass
+
+
 def _download_public_bytes(url: str) -> bytes:
     with _client.stream("GET", url) as response:
         response.raise_for_status()
         media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if media_type not in _IMAGE_TYPES:
-            raise ValueError("Public response is not a photo")
+            raise PublicPhotoPayloadError("mime")
         data = bytearray()
         for chunk in response.iter_bytes(chunk_size=64 * 1024):
             if len(data) + len(chunk) > config.VISUAL_MATCH_MAX_BYTES:
-                raise ValueError("Public photo exceeds the byte limit")
+                raise PublicPhotoPayloadError("size")
             data.extend(chunk)
     return bytes(data)
 
@@ -98,24 +102,46 @@ def photo_fingerprints(request: PhotoFingerprintRequest) -> dict[str, dict[str, 
     }}
 
 
-def _thumbnail(url: str) -> tuple[str, str | None]:
+def read_public_thumbnail(url: str, *, side: int = 448, quality: int = 86) -> tuple[str | None, str | None]:
     public_url = _public_photo_url(url)
+    if not url:
+        return None, "missing"
     if not public_url:
-        return url, None
+        return None, "invalid"
     try:
         with Image.open(BytesIO(_download_public_bytes(public_url))) as original:
             if original.width * original.height > _MAX_PIXELS:
-                return url, None
+                return None, "decode"
             image = ImageOps.exif_transpose(original).convert("RGB")
-        image.thumbnail((448, 448), Image.Resampling.LANCZOS)
+        image.thumbnail((side, side), Image.Resampling.LANCZOS)
         buffer = BytesIO()
-        image.save(buffer, format="JPEG", quality=86)
-        return url, "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
-    except (OSError, httpx.HTTPError, ValueError, Image.DecompressionBombError):
-        return url, None
+        image.save(buffer, format="JPEG", quality=quality)
+        return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"), None
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        if status >= 500:
+            return None, "upstream"
+        reasons = {403: "forbidden", 404: "not_found", 408: "timeout", 410: "gone",
+                   425: "upstream", 429: "rate_limit"}
+        return None, reasons.get(status, "unavailable")
+    except httpx.TimeoutException:
+        return None, "timeout"
+    except httpx.RequestError:
+        return None, "network"
+    except PublicPhotoPayloadError as error:
+        return None, str(error)
+    except MemoryError:
+        return None, "resource"
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None, "decode"
 
 
 @router.post("/photos/local-thumbnails")
 def public_thumbnails(request: PublicThumbnailRequest, response: Response) -> dict[str, dict[str, str]]:
     response.headers["Cache-Control"] = "no-store"
-    return {"photos": {url: photo for url, photo in _workers.map(_thumbnail, dict.fromkeys(request.urls)) if photo}}
+    urls = list(dict.fromkeys(request.urls))
+    responses = list(zip(urls, _workers.map(read_public_thumbnail, urls)))
+    return {
+        "photos": {url: photo for url, (photo, _) in responses if photo},
+        "failures": {url: failure for url, (_, failure) in responses if failure},
+    }

@@ -142,6 +142,7 @@ describe('공개 항목 사진·설명 비교', () => {
     expect(JSON.parse(String(request.body))).toEqual({
       query: '딸기가 그려진 지갑',
       imageFeatures: ['딸기 그림'],
+      reportPhotoFailures: true,
       candidates: [
         { id: 'photo', imageUrl: 'https://minwon24.police.go.kr/photo.do', text: '' },
         { id: 'text', imageUrl: '', text: '딸기 그림 지갑' },

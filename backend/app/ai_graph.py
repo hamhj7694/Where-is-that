@@ -37,6 +37,7 @@ class VisualState(TypedDict, total=False):
     evidence: dict[str, list[dict]]
     request: object
     photo_images: dict[str, str]
+    photo_failures: dict[str, str]
     description_texts: dict[str, str]
     target_hints: str
     basis: dict[str, str]
@@ -129,17 +130,30 @@ def _visual_fetch(state: VisualState) -> dict:
     # 표시 결과가 줄어들거나 순위가 달라지지 않게 한다.
     images = [(_image_key(candidate.imageUrl), candidate) for candidate in request.candidates]
     urls = {key: candidate.imageUrl for key, candidate in images if key}
+    from .public_photo_api import read_public_thumbnail
+
+    def fetch(url):
+        if request.localOnly and request.reportPhotoFailures:
+            return read_public_thumbnail(
+                url, side=config.VISUAL_MATCH_THUMBNAIL_SIDE, quality=config.VISUAL_MATCH_THUMBNAIL_QUALITY,
+            )
+        return ai_pipeline._fetch_public_image(url), None
+
     with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {key: executor.submit(ai_pipeline._fetch_public_image, url) for key, url in urls.items()}
+        futures = {key: executor.submit(fetch, url) for key, url in urls.items()}
         fetched = {key: future.result() for key, future in futures.items()}
+    failures = {}
     for image_key, candidate in images:
-        photo = fetched.get(image_key) if image_key else None
+        photo, failure = fetched.get(image_key, (None, "invalid" if candidate.imageUrl else "missing"))
+        if failure:
+            failures[candidate.id] = failure
         if photo:
             photo_images[candidate.id] = photo
         elif candidate.text.strip():
             description_texts[candidate.id] = candidate.text
     return {
         "photo_images": photo_images,
+        "photo_failures": failures,
         "description_texts": description_texts,
         "target_hints": " ".join([request.query, *request.imageFeatures]),
         "basis": {candidate_id: "photo" for candidate_id in photo_images},
@@ -361,9 +375,15 @@ def _visual_finish(state: VisualState) -> dict:
         if not request.photoOnly or (candidate.id in state["scores"] and state["basis"].get(candidate.id) == "photo")
     ]
     results.sort(key=lambda item: item.imageSimilarity, reverse=True)
+    failures = None
+    if request.reportPhotoFailures:
+        checked = {row.id for row in results if row.basis == "photo"}
+        failures = {candidate.id: state.get("photo_failures", {}).get(candidate.id, "inference")
+                    for candidate in request.candidates if candidate.id not in checked}
     return {
         "response": AiVisualMatchResponse(
             results=results,
+            failures=failures,
             source=state.get("source", "multimodal"),
             usedFeatures=request.imageFeatures,
         )

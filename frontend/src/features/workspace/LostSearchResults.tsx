@@ -12,9 +12,10 @@ import { canUseLostReferenceSearch, LOST_REFERENCE_BATCH_SIZE, LOST_REFERENCE_UN
 import { LOST_RESULT_CHANNELS, combinedLostScore, compareLostIntent, filterCandidateRecords, hasLostPhotoEvidence, lostIntentTier, lostResultChannelState, readLostResultFilters, sortByRankTier, type LostResultChannel } from '../search/lost-result-model'
 import type { Candidate } from '../search/catalog-model'
 import { compactFoundItems, searchLostFound, toCandidate, type FoundItem, type LostSearchHints, type SearchEvidence } from '../search/lostfound-api'
+import { PUBLIC_AUTO_ROUNDS, publicPhotoNeeded, publicSearchPosition } from '../search/public-search-work'
 import { directDisplayOrder } from '../search/direct-browse-job'
 import { readLostResultsSnapshot, saveLostResultsSnapshot, type LostResultsSnapshot } from '../search/history'
-import { matchPublicItemImages, prepareAiSearch, rankLostContextCandidates, type AiContextRankCandidate, type AiContextRankedCandidate, type AiLocationRelation, type AiVisualMatchResult } from '../search/ai-search-api'
+import { canRetryPhoto, matchPublicItemImages, type PhotoFailure, prepareAiSearch, rankLostContextCandidates, type AiContextRankCandidate, type AiContextRankedCandidate, type AiLocationRelation, type AiVisualMatchResult } from '../search/ai-search-api'
 import { criteriaFromPlan, criteriaToHints, criteriaLabels, hasLostTextEvidence, hasSearchCriteria, lostTextEvidenceTerms, matchPublicItem, resolveApiKeyword, type AiSearchCriteria } from '../search/ai-match-model'
 import { EmptyState, FoundCard, PageHeading, Pagination, ResultChannelLabel, RetryButton } from './components'
 import { OFFICIAL_SEARCH_URL } from './data'
@@ -44,10 +45,6 @@ const API_ROWS = 40
 const VISUAL_BATCH_ROWS = 12
 const VISUAL_PARALLEL_BATCHES = 2
 const NO_RANK_SCORES = new Map<string, number>()
-
-function cursorPosition(cursor: LostResultsSnapshot['periodCursor']) {
-  return cursor && JSON.stringify([cursor.scope, Object.entries(cursor.pages).sort(), cursor.nameScope, cursor.namePage, Object.entries(cursor.namePages ?? {}).sort()])
-}
 
 interface LiveState {
   raw: FoundItem[]
@@ -163,6 +160,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const [finishedReference, setFinishedReference] = useState<LostReferenceRun>()
   const referenceAvailable = !!referenceRun?.active && referenceRun !== finishedReference
   const originalQuery = draft.query.trim().slice(0, 300)
+  const analyzePublicPhotos = referenceSearch || publicPhotoNeeded(originalQuery, draft.aiPlan, criteria.imageFeatures)
   const photoCategory = draft.aiPlan?.filters.category || ''
   const { from: selectedFrom, to: selectedTo } = readLostResultFilters(params)
   const photoOptions = useMemo(() => ({
@@ -199,8 +197,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const restoringScroll = useRef(true)
   const rankRequestSequence = useRef(0)
   const visualRequestSequence = useRef(0)
-  const visualScopeRef = useRef('')
-  const visualAutoConsumed = useRef(false)
+  const visualInFlight = useRef<number | undefined>(undefined)
+  const contextInFlight = useRef<number | undefined>(undefined)
   const autoRankConsumed = useRef(false)
   const consumeAutoRankRef = useRef(onConsumeAutoRankConsent)
   const assistant = savedAssistant ?? localAssistant
@@ -255,19 +253,21 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const [refreshing, setRefreshing] = useState(false)
   const [refreshNotice, setRefreshNotice] = useState<{ message: string; error?: boolean } | null>(null)
   const pageParam = params.get('page')
-  const searchRequest = useRef<{ controller: AbortController; ready: boolean; loadingMore: boolean; refreshing: boolean; autoPage?: string } | null>(null)
+  const searchRequest = useRef<{ controller: AbortController; ready: boolean; loadingMore: boolean;
+    refreshing: boolean; autoPage?: string; roundStart: number } | null>(null)
   const restoredSnapshotRef = useRef(restoredSnapshot)
-  const initialDraft = useRef(draft)
-  const failedPhotoIds = useRef(new Set<string>())
+  const photoFailures = useRef(new Map<string, { reason: PhotoFailure; attempts: number }>())
+  const comparedContext = useRef(new Map<string, AiContextRankedCandidate>())
+  const attemptedContext = useRef(new Set<string>())
 
   useLayoutEffect(() => {
     const controller = new AbortController()
-    const current = { controller, ready: false, loadingMore: false, refreshing: false }
+    const current = { controller, ready: false, loadingMore: false, refreshing: false, roundStart: 1 }
     searchRequest.current = current
     setStopped(false)
     const dispose = () => {
       controller.abort()
-      searchRequest.current?.controller.abort()
+      if (searchRequest.current !== current) searchRequest.current?.controller.abort()
       searchRequest.current = null
     }
     setRefreshing(false)
@@ -275,7 +275,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     // 기록을 열었으면 저장된 응답을 그대로 쓴다. 다시 공개 API를 호출하지 않는다.
     const snapshot = restoredSnapshotRef.current
     const snapshotFilters = readLostResultFilters(new URLSearchParams(snapshot?.params))
-    if (snapshot && draft === initialDraft.current && snapshot.keyword === keyword && snapshot.hintsKey === hintsKey
+    if (snapshot && snapshot.keyword === keyword && snapshot.hintsKey === hintsKey
       && snapshotFilters.from === selectedFrom && snapshotFilters.to === selectedTo) {
       current.ready = true
       return dispose
@@ -283,7 +283,12 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     restoredSnapshotRef.current = null
     protectOrder.current = false
     visibleOrder.current.clear()
-    failedPhotoIds.current.clear()
+    photoFailures.current.clear()
+    comparedContext.current.clear()
+    attemptedContext.current.clear()
+    visualInFlight.current = undefined
+    contextInFlight.current = undefined
+    autoRankConsumed.current = false
     rankRequestSequence.current += 1
     visualRequestSequence.current += 1
     setContextRank(null)
@@ -332,7 +337,9 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
         setLive({ ...initialLive(false), error: message })
       })
     return dispose
-  }, [draft, keyword, reloadToken, hints, hintsKey, photoOptions, selectedFrom, selectedTo, originalQuery, referenceSearch, referenceRun])
+    // Draft and hints objects may be replaced by equivalent values when the URL,
+    // assistant or account snapshot changes. Only the submitted search defines the session.
+  }, [recordId, requestKey, reloadToken, referenceRun])
 
   // 화면 표시용 중복 제거와 AI 맞춤 조건 적용을 누적된 전체 응답에 한 번에 적용한다(페이지 경계에도 안전).
   const criteriaResult = useMemo(() => applyCriteria(publicText, criteria), [publicText, criteria])
@@ -389,7 +396,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
         if (searchRequest.current !== current) return
         if (!payload.items.length && !payload.photoItems?.length && !payload.contextItems?.length && payload.errors.length > 0) return showMoreFailure()
         current.loadingMore = false
-        const stalled = payload.hasMore && live.periodCursor && cursorPosition(live.periodCursor) === cursorPosition(payload.periodCursor ?? undefined)
+        const stalled = payload.hasMore && live.periodCursor && publicSearchPosition(live.periodCursor) === publicSearchPosition(payload.periodCursor ?? undefined)
         setLive(previous => ({
           ...previous,
           raw: uniqueGalleryItems([...previous.raw, ...payload.items]),
@@ -412,7 +419,10 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
       })
       .catch(showMoreFailure)
   }, [keyword, live.loading, live.error, live.apiPage, live.periodCursor, hasMore, hints, photoOptions])
-  const loadNextPage = useCallback(() => fetchNextPage(!!live.periodCursor), [fetchNextPage, live.periodCursor])
+  const loadNextPage = useCallback(() => {
+    if (searchRequest.current) searchRequest.current.roundStart = live.apiPage + 1
+    fetchNextPage(!!live.periodCursor)
+  }, [fetchNextPage, live.apiPage, live.periodCursor])
   const automaticComparison = autoRankContext || live.autoCompare
 
   // 설명은 이름·원문으로 찾은 후보를 보고, 사진은 별도로 받은 목록까지 비교한다.
@@ -436,9 +446,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     .filter(item => item.photoStatus === 'verified_photo' && !!item.image), params)
   const visualCandidates = photoCandidates.map(item => toVisualMatchCandidate(rawByCandidateId.get(item.id)!))
   const visualSearchKey = JSON.stringify([keyword, hintsKey, originalQuery, referenceSearch ? 'photo' : []])
-  const visualRankScope = JSON.stringify([
-    visualSearchKey, reloadToken, visualCandidates.map(candidate => candidate.id),
-  ])
+  const visualRankScope = JSON.stringify([requestKey, reloadToken])
+  const visualCandidateKey = JSON.stringify(visualCandidates.map(candidate => candidate.id))
   const contextFilters = readLostResultFilters(params)
   const contextRankScope = JSON.stringify([
     keyword, hintsKey, draft.aiPlan?.originalQuery ?? draft.query, draft.aiPlan?.channels.context.query ?? draft.query,
@@ -446,7 +455,6 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     contextPageCandidates.map(candidate => candidate.id),
   ])
   const rankScopeRef = useRef(contextRankScope)
-  const rankRequestedScopeRef = useRef('')
   const visualRequestedScopeRef = useRef('')
   const rankIsAutomatic = useRef(false)
   const visualIsAutomatic = useRef(false)
@@ -458,7 +466,18 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const activeVisual = visualMatch && (!visualMatch.searchKey || visualMatch.searchKey === visualSearchKey)
     ? visualMatch.results : null
   const scoredPhotoIds = new Set(activeVisual?.map(result => result.id))
-  const uncheckedPhotos = visualCandidates.filter(candidate => !scoredPhotoIds.has(candidate.id)).length
+  const unknownPhotos = visualCandidates.filter(candidate => !scoredPhotoIds.has(candidate.id))
+  const uncheckedPhotos = unknownPhotos.length
+  const newPhotoCount = unknownPhotos.filter(candidate => !photoFailures.current.has(candidate.id)).length
+  const retryablePhotos = unknownPhotos.filter(candidate => {
+    const failed = photoFailures.current.get(candidate.id)
+    return failed && failed.attempts < 2 && canRetryPhoto(failed.reason)
+  }).length
+  const comparableAgain = retryablePhotos > 0 && (!referenceSearch || referenceAvailable)
+  const hasPhotoFailures = unknownPhotos.some(candidate => {
+    const failure = photoFailures.current.get(candidate.id)
+    return failure && failure.reason !== 'missing'
+  })
   const rankScores = new Map((activeRank ?? (lastRankRef.current?.key === scoreKey ? lastRankRef.current.results : []))
     .filter(result => result.score > 0).map(result => [result.id, result.score]))
   for (const [candidateId, row] of rawByCandidateId) {
@@ -555,15 +574,12 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   useEffect(() => {
     if (rankScopeRef.current === contextRankScope) return
     rankScopeRef.current = contextRankScope
-    rankRequestSequence.current += 1
     autoRankConsumed.current = false
-    setRankError('')
-    setRankBusy(false)
   }, [contextRankScope])
   useEffect(() => {
     if (contextRank?.scope === contextRankScope) return
     if (!searchRequest.current?.ready || !automaticComparison || autoRankConsumed.current
-      || live.loading || live.loadingMore || live.error || !contextPageLoaded) return
+      || live.loading || live.error || rankBusy || !contextPageLoaded) return
     autoRankConsumed.current = true
     if (autoRankContext) {
       setLive(previous => ({ ...previous, autoCompare: true }))
@@ -571,24 +587,13 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     }
     if (!needsContextComparison) return
     startContextRanking(contextRankScope, createContextRankInput(contextPageCandidates), true)
-  }, [autoRankContext, automaticComparison, contextRankScope, contextPageCandidates, needsContextComparison, contextPageLoaded, live.error, live.loading, live.loadingMore])
+  }, [autoRankContext, automaticComparison, contextRankScope, contextPageCandidates, needsContextComparison, contextPageLoaded, live.error, live.loading, rankBusy])
   useEffect(() => {
-    if (visualScopeRef.current === visualRankScope) return
-    visualScopeRef.current = visualRankScope
-    visualRequestSequence.current += 1
-    visualAutoConsumed.current = false
-    setVisualError('')
-    setVisualBusy(false)
-  }, [visualRankScope])
-  useEffect(() => {
-    if (visualMatch?.scope === visualRankScope || visualAutoConsumed.current || !automaticComparison) return
-    if (!searchRequest.current?.ready || live.loading || live.loadingMore || live.error || !visualCandidates.length
-      || (referenceSearch && !referenceAvailable)) return
-    const scored = new Set(activeVisual?.map(result => result.id))
-    if (visualCandidates.every(candidate => scored.has(candidate.id))) return
-    visualAutoConsumed.current = true
-    void startVisualRanking(visualRankScope, true)
-  }, [automaticComparison, draft, visualRankScope, live.error, live.loading, live.loadingMore, referenceSearch, referenceAvailable])
+    if (!automaticComparison || !analyzePublicPhotos || stopped || visualBusy || !newPhotoCount) return
+    if (!searchRequest.current?.ready || live.loading || live.error || (referenceSearch && !referenceAvailable)) return
+    void startVisualRanking(visualRankScope, 'auto')
+  }, [automaticComparison, analyzePublicPhotos, stopped, visualBusy, newPhotoCount, visualRankScope,
+    visualCandidateKey, live.error, live.loading, referenceSearch, referenceAvailable])
   const counts = { image: imageSource.length, context: contextSource.length }
   const statusFor = (which: LostResultChannel) => {
     const explicit = params.get('state') || params.get('combinedState') || params.get(which + 'State')
@@ -599,18 +604,17 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     return lostResultChannelState(params, which, counts)
   }
   // 채널마다 자기 AI 작업이 끝나는 대로 결과를 보여준다. 다른 채널을 기다리지 않는다.
-  const rankRunning = rankRequestedScopeRef.current === contextRankScope && rankBusy
+  const rankRunning = rankBusy
   const visualRunning = visualRequestedScopeRef.current === visualRankScope && visualBusy
-  const canStartAutomatic = automaticComparison && !live.loading && !live.loadingMore && !live.error
+  const canStartAutomatic = automaticComparison && !live.loading && !live.error && !stopped
   const awaitingContext = canStartAutomatic && contextPageLoaded && needsContextComparison && !activeRank
     && (!autoRankConsumed.current || rankScopeRef.current !== contextRankScope)
-  const awaitingPhotos = canStartAutomatic && uncheckedPhotos > 0 && (!referenceSearch || referenceAvailable)
-    && visualMatch?.scope !== visualRankScope && (!visualAutoConsumed.current || visualScopeRef.current !== visualRankScope)
+  const awaitingPhotos = canStartAutomatic && analyzePublicPhotos && newPhotoCount > 0
+    && (!referenceSearch || referenceAvailable) && !visualRunning
   const extendLookup = !channel && !stopped && live.autoCompare
     && hasMore && live.apiPage > 0 && !!live.periodCursor
     && !live.loading && !live.loadingMore && !live.partial && !live.moreFailed && !live.error
-    && (!referenceSearch || !visualError)
-    && !awaitingPhotos && !visualRunning && !awaitingContext && !rankRunning
+    && live.apiPage - (searchRequest.current?.roundStart ?? 1) + 1 < PUBLIC_AUTO_ROUNDS
   useEffect(() => {
     if (!extendLookup) return
     const timer = window.setTimeout(() => fetchNextPage(true), 250)
@@ -621,9 +625,12 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   useEffect(() => {
     if (!referenceAvailable || !referenceRun || searchMotionPending || live.loading || visualBusy) return
     if (!(live.apiPage || live.error || stopped)) return
-    referenceRun.release()
-    setFinishedReference(referenceRun)
-  }, [referenceAvailable, referenceRun, searchMotionPending, live.loading, live.apiPage, live.error, stopped, visualBusy])
+    const release = () => { referenceRun.release(); setFinishedReference(referenceRun) }
+    if (!comparableAgain) { release(); return }
+    // Keep only this visible run eligible for a brief failed-photo retry.
+    const timer = window.setTimeout(release, 300_000)
+    return () => window.clearTimeout(timer)
+  }, [referenceAvailable, referenceRun, searchMotionPending, live.loading, live.apiPage, live.error, stopped, visualBusy, comparableAgain])
   const contextProgress: SearchProgressMetric | undefined = rankRunning || awaitingContext || activeRank
     ? { label: '공개 설명 비교', unit: '건', total: contextPageCandidates.length,
       completed: activeRank?.length ?? 0, active: rankRunning ? contextPageCandidates.length - (activeRank?.length ?? 0) : undefined }
@@ -642,7 +649,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const channelBusy: Record<LostResultChannel, boolean> = {
     combined: live.loading || live.loadingMore || (!stopped && (awaitingContext || awaitingPhotos || rankRunning || visualRunning)),
     context: live.loading || live.loadingMore || (!stopped && (awaitingContext || rankRunning)),
-    image: live.loading || live.loadingMore || (!stopped && (awaitingPhotos || visualRunning)),
+    image: analyzePublicPhotos && (live.loading || live.loadingMore || (!stopped && awaitingPhotos)) || visualRunning,
   }
 
   function changeAssistant(patch: Partial<GalleryAssistantState>) { if (onAssistantChange) onAssistantChange(patch); else setLocalAssistant(previous => ({ ...previous, ...patch })) }
@@ -688,6 +695,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     searchRequest.current = null
     rankRequestSequence.current += 1
     visualRequestSequence.current += 1
+    visualInFlight.current = undefined
+    contextInFlight.current = undefined
     setRankBusy(false)
     setVisualBusy(false)
     setStopped(true)
@@ -696,10 +705,10 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   function resumeWaiting() {
     if (referenceSearch && !referenceRun?.active) { startEditing(true); return }
     if (!live.apiPage) { retry(); return }
-    searchRequest.current = { controller: new AbortController(), ready: true, loadingMore: false, refreshing: false }
+    searchRequest.current = { controller: new AbortController(), ready: true, loadingMore: false, refreshing: false, roundStart: live.apiPage }
     setStopped(false)
     setLive(previous => ({ ...previous, autoCompare: true, moreFailed: false }))
-    if (uncheckedPhotos) void startVisualRanking(visualRankScope, true)
+    if (analyzePublicPhotos && newPhotoCount) void startVisualRanking(visualRankScope, 'auto')
   }
   function retry() {
     if (referenceSearch && !referenceRun?.active) { startEditing(true); return }
@@ -764,39 +773,55 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   }
   function startContextRanking(scope: string, request: ContextRankInput, automatic = false) {
     const current = searchRequest.current
-    if (!current?.ready) return
-    rankRequestedScopeRef.current = scope
+    if (!current?.ready || contextInFlight.current !== undefined) return
+    const candidates = request.candidates.filter(candidate => !comparedContext.current.has(candidate.id)
+      && (!automatic || !attemptedContext.current.has(candidate.id)))
+    if (!candidates.length) {
+      const results = request.candidates.flatMap(candidate => {
+        const result = comparedContext.current.get(candidate.id)
+        return result ? [result] : []
+      })
+      if (results.length) setContextRank({ scope, results })
+      return
+    }
     rankIsAutomatic.current = automatic
     const requestId = ++rankRequestSequence.current
+    contextInFlight.current = requestId
     setRankBusy(true)
     setRankError('')
-    void rankLostContextCandidates(request, current.controller.signal).then(results => {
-      if (requestId === rankRequestSequence.current) setContextRank({ scope, results })
+    candidates.forEach(candidate => attemptedContext.current.add(candidate.id))
+    void rankLostContextCandidates({ ...request, candidates }, current.controller.signal).then(results => {
+      if (requestId !== rankRequestSequence.current || searchRequest.current !== current) return
+      results.forEach(result => comparedContext.current.set(result.id, result))
+      setContextRank({ scope, results: [...comparedContext.current.values()] })
     }).catch(cause => {
       if (requestId === rankRequestSequence.current) setRankError(cause instanceof Error ? cause.message : '설명·장소 후보를 비교하지 못했어요.')
     }).finally(() => {
-      if (requestId === rankRequestSequence.current) setRankBusy(false)
+      if (requestId === rankRequestSequence.current) { contextInFlight.current = undefined; setRankBusy(false) }
     })
   }
-  async function startVisualRanking(scope: string, automatic = false) {
+  async function startVisualRanking(scope: string, action: 'auto' | 'compare' | 'retry' = 'compare') {
+    const automatic = action === 'auto'
     const current = searchRequest.current
-    if (!current?.ready || !visualCandidates.length) return
+    if (!current?.ready || visualInFlight.current !== undefined || !visualCandidates.length) return
     if (referenceSearch && !referenceRun?.active) { if (!automatic) startEditing(true); return }
+    const previous = visualMatch?.searchKey === visualSearchKey ? visualMatch : undefined
+    const results = new Map<string, AiVisualMatchResult>(previous?.results.map(result => [result.id, result]))
+    const candidatesToCheck = visualCandidates.filter(candidate => {
+      if (results.has(candidate.id)) return false
+      const failed = photoFailures.current.get(candidate.id)
+      return action === 'retry' ? !!failed && failed.attempts < 2 && canRetryPhoto(failed.reason) : !failed
+    })
+    if (!candidatesToCheck.length) return
     visualRequestedScopeRef.current = scope
     visualIsAutomatic.current = automatic
     const requestId = ++visualRequestSequence.current
+    visualInFlight.current = requestId
     setVisualBusy(true)
     setVisualError('')
-    const previous = visualMatch?.searchKey === visualSearchKey ? visualMatch : undefined
-    const results = new Map<string, AiVisualMatchResult>(previous?.results.map(result => [result.id, result]))
-    const unchecked = visualCandidates.filter(candidate => !results.has(candidate.id))
-    const candidatesToCheck = automatic ? unchecked.filter(item => !failedPhotoIds.current.has(item.id))
-      : unchecked.length ? unchecked : visualCandidates
-    if (!candidatesToCheck.length) { setVisualBusy(false); return }
     const work = { scope, total: candidatesToCheck.length, completed: 0, active: 0, failed: 0 }
     let source = previous?.source ?? 'multimodal'
     try {
-      let incomplete = false
       const batchSize = referenceSearch ? LOST_REFERENCE_BATCH_SIZE : VISUAL_BATCH_ROWS
       const windowSize = referenceSearch ? batchSize : batchSize * VISUAL_PARALLEL_BATCHES
       for (let start = 0; start < candidatesToCheck.length; start += windowSize) {
@@ -808,6 +833,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
         setPhotoWork({ ...work })
         await Promise.allSettled(chunks.map(async candidates => {
           let checked = 0
+          let failures: Record<string, PhotoFailure> = {}
           try {
             const query = draft.aiPlan?.originalQuery || draft.query || draft.aiPlan?.channels.image.query || ''
             const reply = referenceSearch && referenceRun ? await referenceRun.compare(query, candidates, current.controller.signal)
@@ -817,10 +843,11 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
               candidates,
             }, current.controller.signal)
             if (requestId !== visualRequestSequence.current) return
+            failures = reply.failures ?? {}
             const requested = new Set(candidates.map(candidate => candidate.id))
             for (const result of reply.results) {
               if (result.basis !== 'photo' || !requested.delete(result.id)) continue
-              failedPhotoIds.current.delete(result.id)
+              photoFailures.current.delete(result.id)
               results.set(result.id, result)
               checked += 1
             }
@@ -833,11 +860,15 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
           }
           finally {
             if (requestId === visualRequestSequence.current) {
-              for (const candidate of candidates) if (!results.has(candidate.id)) failedPhotoIds.current.add(candidate.id)
+              for (const candidate of candidates) {
+                if (results.has(candidate.id)) continue
+                const old = photoFailures.current.get(candidate.id)
+                const reason = failures[candidate.id] ?? 'inference'
+                photoFailures.current.set(candidate.id, { reason, attempts: (old?.attempts ?? 0) + 1 })
+              }
               work.active -= candidates.length
               work.completed += checked
               work.failed += candidates.length - checked
-              if (checked < candidates.length) incomplete = true
               setPhotoWork({ ...work })
             }
           }
@@ -845,9 +876,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
       }
       if (requestId !== visualRequestSequence.current) return
       setVisualMatch({ scope, searchKey: visualSearchKey, results: [...results.values()], source })
-      if (incomplete || !results.size) setVisualError(previous => previous || '일부 공개 사진을 비교하지 못했어요.')
     } finally {
-      if (requestId === visualRequestSequence.current) setVisualBusy(false)
+      if (requestId === visualRequestSequence.current) { visualInFlight.current = undefined; setVisualBusy(false) }
     }
   }
   function rankCurrentContext() {
@@ -878,20 +908,19 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     const waitingForMore = full && !shown.length && live.loadingMore
     const failedBeyondLastPage = full && page > pages && live.moreFailed
     const busy = channelBusy[which]
-    const holdEmpty = !shown.length && !live.error && (extendLookup
-      || (which === 'context' && (awaitingPhotos || visualRunning) && !stopped))
+    const holdEmpty = !shown.length && !live.error && extendLookup
     const available = (status === 'success' || status === 'partial') && (!busy || shown.length > 0)
-    const photoComparisonIncomplete = which !== 'context' && (!!visualError || failedPhotoIds.current.size > 0) && uncheckedPhotos > 0
+    const photoComparisonIncomplete = which === 'image' && !busy && (hasPhotoFailures || !!visualError)
     const photoComparisonPending = which === 'image' && !busy && !stopped && !live.error
-      && !visualError && uncheckedPhotos > 0
+      && !visualError && newPhotoCount > 0
     let emptyTitle = hasMore ? '조회한 범위에 맞는 후보가 없어요' : '조건에 맞는 후보가 없어요'
     let emptyDescription = hasMore && (full || which === 'combined') ? '더 확인할 공개 목록이 있어요.' : undefined
     if (photoComparisonIncomplete) {
       emptyTitle = '아직 확인하지 못한 사진이 있어요'
-      emptyDescription = '사진 비교를 다시 시도할 수 있어요.'
+      emptyDescription = comparableAgain ? '다시 확인할 수 있는 사진만 비교해요.' : '등록 설명에서 찾은 후보는 볼 수 있어요.'
     } else if (photoComparisonPending) {
-      emptyTitle = '아직 비교하지 않은 공개 사진이 있어요'
-      emptyDescription = `공개 사진 ${uncheckedPhotos}장을 더 비교할 수 있어요.`
+      emptyTitle = analyzePublicPhotos ? '아직 비교하지 않은 공개 사진이 있어요' : '이번에는 등록 내용을 비교했어요'
+      emptyDescription = `원하면 공개 사진 ${newPhotoCount}장을 비교할 수 있어요.`
     } else if (which === 'image' && !stopped && visualCandidates.length > 0 && uncheckedPhotos === 0) {
       emptyDescription = `공개 사진 ${visualCandidates.length}장을 비교했어요.${hasMore ? ' 더 확인할 공개 목록이 있어요.' : ''}`
     }
@@ -907,8 +936,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
         <button type="button" className="button button--secondary" disabled={rankBusy} onClick={rankCurrentContext}><Sparkles aria-hidden="true" />{activeRank ? '다시 비교' : '비슷한 물건 찾기'}</button>
         <span>이 페이지 후보 {contextPageCandidates.length}개 · 원할 때만 비교</span>
       </div>}
-      {full && which === 'image' && !live.loading && !live.error && visualCandidates.length > 0 && <div className="lost-context-ranker">
-        <button type="button" className="button button--secondary" disabled={visualBusy || live.loadingMore || stopped} onClick={() => startVisualRanking(visualRankScope)}><Sparkles aria-hidden="true" />{activeVisual ? uncheckedPhotos ? '남은 사진 비교' : '다시 비교' : '사진 특징으로 비교'}</button>
+      {full && which === 'image' && !live.loading && !live.error && newPhotoCount > 0 && <div className="lost-context-ranker">
+        <button type="button" className="button button--secondary" disabled={visualBusy || live.loadingMore || stopped} onClick={() => startVisualRanking(visualRankScope)}><Sparkles aria-hidden="true" />{activeVisual ? '남은 사진 비교' : '사진 특징으로 비교'}</button>
         <span>공개 사진 {visualCandidates.length - uncheckedPhotos}/{visualCandidates.length}장 비교</span>
       </div>}
       {!full && photoComparisonPending && shown.length > 0 && <div className="lost-context-ranker">
@@ -982,7 +1011,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     {live.partial && !live.loading && <p className="lost-results__partial" role="status">일부 공개 목록을 불러오지 못했어요. <button type="button" disabled={live.loadingMore} onClick={live.periodCursor && hasMore ? loadNextPage : retry}>다시 시도</button></p>}
     {live.coverage && <div className="lost-results__coverage">
       <PublicSearchScope coverage={live.coverage} />
-      <span className="field__help">{live.periodRows !== undefined && `${live.periodRows.toLocaleString('ko-KR')}건 조회 · `}사진 {visualCandidates.length - uncheckedPhotos}/{visualCandidates.length}장 비교{failedPhotoIds.current.size > 0 && ` · 실패 ${failedPhotoIds.current.size}장`}</span>
+      <span className="field__help">{live.periodRows !== undefined && `${live.periodRows.toLocaleString('ko-KR')}건 조회`}{(analyzePublicPhotos || visualMatch || visualRunning) && visualCandidates.length > 0 && <> · 사진 {visualCandidates.length - uncheckedPhotos}/{visualCandidates.length}장 비교</>}{hasPhotoFailures && ` · 확인 제한 ${uncheckedPhotos - newPhotoCount}장`}</span>
       {hasMore && !channel && !stopped && !(live.autoCompare && searchMotionPending) && <button type="button" className="button button--secondary" disabled={live.loadingMore} onClick={loadNextPage}>{live.loadingMore ? '공개 목록 확인 중…' : '공개 목록 더 확인'}</button>}
       {live.moreFailed && !live.loadingMore && <span className="field__help" role="status">다음 목록을 확인하지 못해 자동 조회를 멈췄어요.</span>}
     </div>}
@@ -994,7 +1023,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     {!searchMotionPending && visualRunning && photoProgress && <div className="lost-context-rank-status" role="status">
       <SearchProgressDetails metrics={[photoProgress]} />
     </div>}
-    {!stopped && (visualError || (!searchMotionPending && failedPhotoIds.current.size > 0)) && <p className="lost-context-rank-status lost-context-rank-status--error" role="alert">{visualError || '일부 공개 사진을 비교하지 못했어요.'}{visualCandidates.length > 0 && <button type="button" disabled={visualBusy || live.loadingMore} onClick={() => startVisualRanking(visualRankScope)}>다시 시도</button>}</p>}
+    {!stopped && !visualBusy && (visualError || hasPhotoFailures) && <p className="lost-context-rank-status lost-context-rank-status--error" role="status">{visualError || '일부 공개 사진을 비교하지 못했어요. 등록 내용으로 찾은 후보는 볼 수 있어요.'}{comparableAgain && <button type="button" onClick={() => startVisualRanking(visualRankScope, 'retry')}>사진만 다시 비교</button>}</p>}
     {params.get('state') === 'stale' && <p className="inline-error">공식 기록이 변경된 상태 예시예요.</p>}
     {visibleNewItems.length > 0 && <section className="gallery-result-section lost-result-section" aria-labelledby={id + '-new'}>
       <div className="gallery-result-section__heading"><div><h2 id={id + '-new'}>신규</h2><p>마지막 검색·새로고침 이후 새로 확인된 공개 후보예요.</p></div>

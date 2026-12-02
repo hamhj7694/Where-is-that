@@ -220,6 +220,7 @@ class LostFoundBrowseRequest(BaseModel):
     filters: dict[str, str] = Field(default_factory=dict)
     # 더 찾아보기: 이미 분석한 최신 사진 수만큼 건너뛰고 오래된 사진을 본다.
     skipVisual: int = Field(default=0, ge=0, le=600)
+    retryPhotos: bool = False
     previousJobId: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     # 앞선 탐색에서 이미 찾은 사진 점수. 새 탐색에서 사라지지 않도록 되살린다.
     priorVisualScores: dict[str, int] = Field(default_factory=dict, max_length=200)
@@ -333,6 +334,7 @@ class LostFoundBrowseResponse(LostFoundSearchResponse):
     visualAnalyzed: bool = False
     visualScanned: int = 0
     visualMore: bool = False
+    visualRetryable: int = 0
     visualIncomplete: bool = False
     # 현재 페이지 밖 항목의 사진 점수도 '더 찾아보기'로 이어가기 위해 함께 돌려준다.
     visualScores: dict[str, int] = Field(default_factory=dict)

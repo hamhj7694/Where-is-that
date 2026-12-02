@@ -72,6 +72,7 @@ class PublicVisualInput(BaseModel):
     query: str = Field(max_length=300)
     imageFeatures: list[str] = Field(default_factory=list, max_length=8)
     candidates: list[PublicVisualCandidate] = Field(min_length=1, max_length=12)
+    reportPhotoFailures: bool = False
 
 
 @router.post("/vision/match-public-local")
@@ -82,6 +83,7 @@ def match_public_locally(request: PublicVisualInput) -> dict:
         return match_visual_features(AiVisualMatchRequest(
             query=request.query, imageFeatures=request.imageFeatures,
             candidates=request.candidates, localOnly=True, photoOnly=True, intentEvidence=True,
+            reportPhotoFailures=request.reportPhotoFailures,
         )).model_dump()
     except AiPipelineError as error:
         raise _http_error(error) from error

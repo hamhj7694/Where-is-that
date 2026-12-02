@@ -18,6 +18,8 @@
 - DATA-002, AI-QUALITY, SEARCH, API 및 이후 검색 복구는 [DEVELOPMENT_WORKFLOW.md](DEVELOPMENT_WORKFLOW.md)를 따른다. 기능마다 기준 커밋과 검증 근거를 선택하고, 현재 정상 구현에 같은 함수가 남아 있으면 그 함수를 계속 사용한다.
 - 개발 순서는 BASELINE → CHECKPOINT → IMPLEMENT → TEST → REGRESSION → GATE → RECORD → NEXT다. 이전 코드의 외부 호출·저장 경계는 현행 승인 기준으로 검사한다. 사용자 승인 없이 Git 커밋·푸시, 운영 배포, 데이터 이전·삭제 또는 미승인 외부 AI 실행을 하지 않는다.
 
+- 공개 목록 조회·설명 점수·사진 비교는 검색 세션 안에서 별도의 작업으로 추적한다. 사용자 입력에 필요한 분석만 실행하고 확인한 후보를 즉시 제공한다. 실패 후에는 같은 세션의 재시도 가능한 작업만 반복한다.
+
 ## 현재 디자인 범위와 작업 방식
 - 기존 파일만 사용: `https://www.figma.com/design/bqwNyHCTJxCNpneSnssOKr`.
 - 현재 우선 작업은 `02_Screens & States` 개선. `00_Brand`는 비교·자산 참조 대상으로 검수한다. 새 파일/페이지를 임의 생성하지 않는다.

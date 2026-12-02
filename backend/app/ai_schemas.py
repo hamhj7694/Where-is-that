@@ -265,6 +265,7 @@ class AiVisualMatchRequest(BaseModel):
     localOnly: bool = False
     preferSemantic: bool = False
     intentEvidence: bool = False
+    reportPhotoFailures: bool = False
 
     @model_validator(mode="after")
     def validate_visual_match_input(self) -> AiVisualMatchRequest:
@@ -288,6 +289,7 @@ class AiVisualMatchResult(BaseModel):
 
 class AiVisualMatchResponse(BaseModel):
     results: list[AiVisualMatchResult]
+    failures: dict[str, str] | None = None
     source: Literal["vision-model", "multimodal"]
     usedFeatures: list[str] = Field(default_factory=list, max_length=8)
 

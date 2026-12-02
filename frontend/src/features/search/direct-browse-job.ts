@@ -35,13 +35,18 @@ function waitForNextPoll(signal: AbortSignal) {
 export async function watchDirectBrowseJob(jobId: string, signal: AbortSignal,
   onStatus: (status: BrowseJobStatus) => void, initialVersion = 0) {
   let version = initialVersion
+  // One server round may fetch up to 60 photos in batches. A stuck job must settle
+  // without throwing away the candidates already published by the server.
+  const deadline = AbortSignal.timeout(600_000)
+  const polling = AbortSignal.any([signal, deadline])
   while (!signal.aborted) {
-    const status = await getBrowseJob(jobId, AbortSignal.any([signal, AbortSignal.timeout(20_000)]), version)
+    if (deadline.aborted) throw new Error('이번 공개 목록 확인을 마치지 못했어요. 아래에서 이어서 확인할 수 있어요.')
+    const status = await getBrowseJob(jobId, AbortSignal.any([polling, AbortSignal.timeout(20_000)]), version)
     if (signal.aborted) return
     if (status.jobId !== jobId) throw new Error('현재 검색 작업의 응답을 확인하지 못했어요.')
     if (status.status === 'done' || status.status === 'error') return status
     version = status.resultVersion ?? version
     onStatus(status)
-    await waitForNextPoll(signal)
+    await waitForNextPoll(polling)
   }
 }

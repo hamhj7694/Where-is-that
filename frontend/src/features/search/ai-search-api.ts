@@ -1,3 +1,4 @@
+import { PUBLIC_BATCH_TIMEOUT, PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
 import type { AiSearchCriteria } from './ai-match-model'
 
 export type AiPipelineMode = 'gallery' | 'lost' | 'direct'
@@ -26,6 +27,7 @@ export interface AiSearchPlan {
   }
   /** 자연어·사진에서 분리한 AND/OR/NOT·API 탐색어. 이전 응답에는 없을 수 있다. */
   criteria?: AiSearchCriteria
+  intent?: { requiresPublicPhoto?: boolean }
   clarificationQuestions: string[]
 }
 
@@ -106,7 +108,7 @@ export async function prepareAiSearch(
     response = await fetch('/api/ai/search/prepare-local', {
       method: 'POST',
       credentials: 'omit',
-      signal,
+      signal: searchSignal(signal, PUBLIC_LIST_TIMEOUT),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: query.slice(0, 300), filters }),
     })
@@ -144,6 +146,15 @@ export interface AiVisualMatchResponse {
   results: AiVisualMatchResult[]
   source: 'vision-model' | 'multimodal'
   usedFeatures: string[]
+  failures?: Record<string, PhotoFailure>
+}
+
+const retryablePhotoFailures = ['download', 'inference', 'network', 'timeout', 'rate_limit', 'upstream'] as const
+const finalPhotoFailures = ['unavailable', 'invalid', 'decode', 'missing', 'forbidden', 'not_found', 'gone', 'mime', 'size', 'resource'] as const
+export type PhotoFailure = typeof retryablePhotoFailures[number] | typeof finalPhotoFailures[number]
+
+export function canRetryPhoto(reason: PhotoFailure) {
+  return retryablePhotoFailures.some(value => value === reason)
 }
 
 /** Compare only photos from public found-item records. */
@@ -163,12 +174,13 @@ export async function matchPublicItemImages(input: {
     response = await fetch('/api/ai/vision/match-public-local', {
       method: 'POST',
       credentials: 'omit',
-      signal,
+      signal: searchSignal(signal, PUBLIC_BATCH_TIMEOUT),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: input.query,
         imageFeatures: input.imageFeatures,
         candidates,
+        reportPhotoFailures: true,
       }),
     })
   } catch {
@@ -196,7 +208,12 @@ export async function matchPublicItemImages(input: {
   const usedFeatures = 'usedFeatures' in body && Array.isArray(body.usedFeatures)
     ? body.usedFeatures.filter((item): item is string => typeof item === 'string').slice(0, 8)
     : []
-  return { results, source, usedFeatures }
+  const allowed = new Set<string>([...retryablePhotoFailures, ...finalPhotoFailures])
+  const ids = new Set(candidates.map(candidate => candidate.id))
+  const failures = 'failures' in body && body.failures && typeof body.failures === 'object'
+    ? Object.fromEntries(Object.entries(body.failures).filter(([id, value]) => ids.has(id) && allowed.has(value)))
+    : undefined
+  return { results, source, usedFeatures, failures }
 }
 
 export async function rankLostContextCandidates(input: {
@@ -212,7 +229,7 @@ export async function rankLostContextCandidates(input: {
     response = await fetch('/api/ai/search/rank-context-local', {
       method: 'POST',
       credentials: 'omit',
-      signal,
+      signal: searchSignal(signal, PUBLIC_LIST_TIMEOUT),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ originalQuery: input.originalQuery, searchQuery: input.searchQuery, candidates: input.candidates }),
     })

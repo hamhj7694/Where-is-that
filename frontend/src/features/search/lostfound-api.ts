@@ -1,3 +1,4 @@
+import { PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
 import type { Candidate, PlaceInfo } from './catalog-model'
 
 export type LostFoundSource = 'police' | 'portal'
@@ -136,6 +137,7 @@ export function formatDescription(value: string | null | undefined): string {
 }
 
 export interface LostSearchHints extends Record<string, unknown> {
+  selectivePhotos?: boolean
   apiKeywords?: string[]
   include?: string[]
   any?: string[]
@@ -147,6 +149,7 @@ export interface LostSearchHints extends Record<string, unknown> {
 }
 
 export interface PublicPeriodCursor {
+  pageSizes?: Record<string, number>
   scope: string
   pages: Record<string, number>
   nameScope?: string | null
@@ -203,6 +206,7 @@ export interface BrowsePayload extends SearchPayload {
   visualScanned?: number
   /** 아직 보지 않은 오래된 사진이 남아 있는지. */
   visualMore?: boolean
+  visualRetryable?: number
   visualIncomplete?: boolean
   /** 현재 페이지 밖을 포함해 찾은 사진 점수. 다음 탐색에 되돌려 준다. */
   visualScores?: Record<string, number>
@@ -272,7 +276,7 @@ export interface LostPhotoSearchOptions {
 export function searchLostFound(keyword: string, page = 1, rows = 40, hints?: LostSearchHints, options?: LostPhotoSearchOptions, signal?: AbortSignal): Promise<SearchPayload> {
   return request<SearchPayload>('/lostfound/search', {
     method: 'POST',
-    signal,
+    signal: searchSignal(signal, PUBLIC_LIST_TIMEOUT),
     body: JSON.stringify({ keyword: keyword.slice(0, 100), page, rows, ...(hints ? { hints } : {}), ...options }),
   })
 }
@@ -336,7 +340,7 @@ function browseBody(
   priorVisualScores?: Record<string, number>,
   searchMode?: 'basic' | 'ai',
   previousJobId?: string,
-  period?: { cursor?: PublicPeriodCursor },
+  period?: { cursor?: PublicPeriodCursor; retryPhotos?: boolean },
 ): string {
   return JSON.stringify({
     keyword: keyword.slice(0, 100), page, rows, maxPages, skipVisual,
@@ -346,7 +350,7 @@ function browseBody(
     ...(searchMode ? { searchMode } : {}),
     ...(previousJobId ? { previousJobId } : {}),
     // 일반 검색 미리보기는 별도의 짧은 조회를 계속 사용한다.
-    ...(period ? { periodSearch: true, periodCursor: period.cursor } : {}),
+    ...(period ? { periodSearch: true, periodCursor: period.cursor, retryPhotos: period.retryPhotos } : {}),
   })
 }
 
@@ -357,12 +361,12 @@ export function startBrowseJob(
   priorVisualScores?: Record<string, number>,
   searchMode?: 'basic' | 'ai',
   previousJobId?: string,
-  period?: { cursor?: PublicPeriodCursor },
+  period?: { cursor?: PublicPeriodCursor; retryPhotos?: boolean },
   signal?: AbortSignal,
 ): Promise<BrowseJobStart> {
   return request<BrowseJobStart>('/lostfound/browse/jobs', {
     method: 'POST',
-    signal,
+    signal: searchSignal(signal, PUBLIC_LIST_TIMEOUT),
     body: browseBody(keyword, page, rows, hints, filters, maxPages, skipVisual, priorVisualScores, searchMode, previousJobId, period),
   })
 }

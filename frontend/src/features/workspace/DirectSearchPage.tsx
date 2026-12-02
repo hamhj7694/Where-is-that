@@ -10,6 +10,7 @@ import {
 import { prepareAiSearch } from '../search/ai-search-api'
 import { copy } from '../search/copy'
 import { criteriaFromPlan, criteriaLabels, criteriaToHints, EMPTY_SEARCH_CRITERIA, hasSearchCriteria, normalizeCriteria, type AiSearchCriteria } from '../search/ai-match-model'
+import { PUBLIC_AUTO_ROUNDS, publicSearchPosition } from '../search/public-search-work'
 import { InlineSearchMotion, SearchMotion, SearchWaitStopped, type SearchProgressMetric } from '../motion/SearchMotion'
 import { captureResultAnchor, type ResultAnchor } from '../motion/loading-exit'
 import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates, watchDirectBrowseJob } from '../search/direct-browse-job'
@@ -98,6 +99,7 @@ interface LiveState {
   criteriaApplied: boolean
   visualScanned: number
   visualMore: boolean
+  visualRetryable?: number
   visualIncomplete?: boolean
   visualComparedTotal?: number
   visualAvailable?: number
@@ -113,6 +115,7 @@ interface LiveState {
   visualOffset?: number
   extensionError?: string
   nextRoundPending?: boolean
+  automaticRounds?: number
 }
 const initialLive = (loading: boolean): LiveState => ({
   raw: [], total: 0, scanned: 0, scanLimitReached: false,
@@ -263,6 +266,8 @@ export default function DirectSearchPage() {
   const resolvedResults = useRef<string | null>(restoreSearchRef.current)
   const resumeSnapshot = useRef(restored?.live.loading ? restoredSearchSignature : null)
   const continuationRef = useRef<string | null>(restored?.continuing ? restoredSearchSignature : null)
+  const manualContinuation = useRef(false)
+  const photoRetry = useRef(false)
   const pageParam = params.get('page')
   const pages = Math.max(1, Math.ceil(live.total / API_ROWS))
   const requestedPage = pageParam && /^[0-9]+$/.test(pageParam) ? Number(pageParam) : 1
@@ -333,6 +338,7 @@ export default function DirectSearchPage() {
   }, [keyword, mode, scope, stopped])
 
   const hints = useMemo<LostSearchHints>(() => ({
+    ...(mode === 'ai' ? { selectivePhotos: true } : {}),
     ...criteriaToHints(mode === 'basic' ? EMPTY_SEARCH_CRITERIA : criteria),
     ...(mode === 'ai' && (aiDates.from || aiDates.to) ? { fromDate: aiDates.from, toDate: aiDates.to } : {}),
     ...(mode === 'ai' && aiCategory ? { itemCategory: aiCategory } : {}),
@@ -382,6 +388,7 @@ export default function DirectSearchPage() {
   useEffect(() => {
     if (!scope || stopped || restoreSearchRef.current === resultSignature) return
     const previous = continuationRef.current === resultSignature ? live : null
+    const retryingPhotos = !!previous && photoRetry.current
     const resume = resumeSnapshot.current === resultSignature
     if (!previous) continuationRef.current = null
     const offset = previous ? skipVisual : 0
@@ -412,6 +419,8 @@ export default function DirectSearchPage() {
     const clearIfCurrent = (jobId: string) => {
       if (readStoredJob(scope)?.jobId === jobId) clearStoredJob(scope)
     }
+    const nextRound = (manualContinuation.current ? 0 : previous?.automaticRounds ?? 0) + 1
+    manualContinuation.current = false
     const finish = (payload: BrowsePayload, jobId: string) => {
       if (signal.aborted) return
       clearIfCurrent(jobId)
@@ -419,15 +428,15 @@ export default function DirectSearchPage() {
       const ranked = payload.allItems?.length ? payload.allItems : payload.items
       const allRaw = mergeDirectBrowseItems(latest.raw, ranked).sort(compareDirectCandidates)
       const photoTotal = payload.visualComparedTotal ?? ((previous?.visualComparedTotal ?? previous?.visualScanned ?? 0) + (payload.visualScanned ?? 0))
-      const cursorAdvanced = JSON.stringify(previous?.periodCursor) !== JSON.stringify(payload.periodCursor)
+      const cursorAdvanced = publicSearchPosition(previous?.periodCursor) !== publicSearchPosition(payload.periodCursor)
       const photoProgressed = previous && (photoTotal > (previous.visualComparedTotal ?? previous.visualScanned)
         || (payload.visualUnattempted != null && previous.visualUnattempted !== undefined
           && payload.visualUnattempted < previous.visualUnattempted))
       const morePhotos = payload.visualUnattempted != null ? payload.visualUnattempted > 0
         : !!payload.visualMore && (payload.visualScanned ?? 0) > 0
-      const stalled = previous && (payload.hasMore || morePhotos) && !cursorAdvanced && !photoProgressed
+      const stalled = !retryingPhotos && previous && (payload.hasMore || morePhotos) && !cursorAdvanced && !photoProgressed
       const continuePeriod = mode === 'ai' && !!keyword && !!payload.periodCursor
-        && !payload.errors.length && !stalled && !!(payload.hasMore || morePhotos)
+        && !retryingPhotos && !payload.errors.length && !stalled && nextRound < PUBLIC_AUTO_ROUNDS && !!(payload.hasMore || morePhotos)
       const value: LiveState = {
         raw: allRaw,
         total: allRaw.length,
@@ -440,7 +449,9 @@ export default function DirectSearchPage() {
         visualUnattempted: payload.visualUnattempted ?? undefined,
         extensionError: stalled ? '공개 목록의 다음 위치를 확인하지 못했어요.' : undefined,
         nextRoundPending: continuePeriod,
+        automaticRounds: nextRound,
         visualMore: payload.visualMore ?? false,
+        visualRetryable: payload.visualRetryable,
         visualIncomplete: payload.visualIncomplete,
         hasMore: payload.hasMore ?? undefined,
         coverage: payload.coverage ?? undefined,
@@ -453,6 +464,7 @@ export default function DirectSearchPage() {
         visualOffset: offset,
       }
       resolvedResults.current = resultSignature
+      photoRetry.current = false
       continuationRef.current = null
       updateView(value)
       remember(value)
@@ -469,6 +481,7 @@ export default function DirectSearchPage() {
     const fail = (message: string, jobId?: string) => {
       if (signal.aborted) return
       if (jobId) clearIfCurrent(jobId)
+      photoRetry.current = false
       const retain = latest.raw.length > 0
       const value: LiveState = {
         ...latest, loading: false, nextRoundPending: false, jobId: previous?.jobId, error: retain || previous ? null : message,
@@ -508,7 +521,7 @@ export default function DirectSearchPage() {
         const job = resumable && stored
           ? { jobId: stored.jobId, status: 'pending' }
           : await startBrowseJob(keyword, 1, API_ROWS, hints, filters, 200, offset, priorVisualScores, mode, previous?.jobId,
-            keyword || filters.from || filters.to ? { cursor: previous?.periodCursor } : undefined, controller.signal)
+            keyword || filters.from || filters.to ? { cursor: previous?.periodCursor, retryPhotos: retryingPhotos || undefined } : undefined, controller.signal)
         if (signal.aborted) return
         resumeSnapshot.current = null
         writeStoredJob(scope, {
@@ -753,9 +766,19 @@ export default function DirectSearchPage() {
   function lookDeeper() {
     if (searching || resolvedResults.current !== resultSignature || continuationRef.current === resultSignature) return
     continuationRef.current = resultSignature
+    manualContinuation.current = true
     restoreSearchRef.current = null
     // 이전 작업 ID가 없는 방문 기록에서도 기존 오프셋과 결과를 이어 쓴다.
+    photoRetry.current = false
     setSkipVisual(Math.min(600, (live.visualOffset ?? 0) + live.visualScanned))
+    setReloadToken(token => token + 1)
+  }
+
+  function retryFailedPhotos() {
+    if (searching || !live.jobId || !live.visualRetryable || continuationRef.current) return
+    continuationRef.current = resultSignature
+    restoreSearchRef.current = null
+    photoRetry.current = true
     setReloadToken(token => token + 1)
   }
 
@@ -816,7 +839,7 @@ export default function DirectSearchPage() {
       </form>
       <div className="direct-search__filters"><LostResultFilters compact colorOptions={colorOptions} showDirection={false} customDropdowns /></div>
     </div>
-    <SearchMotion key={resultSignature + ':' + basicAttempt} kind="direct" pending={searching && !extending && !basicOnlyRetry}
+    <SearchMotion key={resultSignature} kind="direct" pending={searching && !extending && !basicOnlyRetry}
       partial={hasCandidates} progress={searchProgress} results={results} anchor={resultAnchor} onStop={stopWaiting} />
     <div ref={results} className="direct-search__results" onFocus={event => {
       if (event.target instanceof Element && event.target.closest('a.found-card')) protectedView.current = true
@@ -839,7 +862,9 @@ export default function DirectSearchPage() {
       </form>)}
     </div>}
     {live.partial && <p className="lost-results__partial" role="status">일부 공개 목록을 불러오지 못했어요.</p>}
-    {live.visualIncomplete && <p className="lost-results__partial" role="status">일부 사진을 비교하지 못했어요.</p>}
+    {live.visualIncomplete && <p className="lost-results__partial" role="status">일부 사진을 비교하지 못했어요. 등록 내용으로 찾은 결과는 볼 수 있어요.
+      {!!live.visualRetryable && <button type="button" disabled={searching || stopped} onClick={retryFailedPhotos}>사진만 다시 비교</button>}
+    </p>}
     {extending && !live.raw.length && live.loading && <div className="direct-search__deeper">
       <InlineSearchMotion label="다음 공개 목록과 사진을 확인하고 있어요" progress={[primaryProgress]} />
       <button type="button" className="button button--secondary" onClick={stopWaiting}>대기 중단</button>
