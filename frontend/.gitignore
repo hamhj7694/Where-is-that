@@ -8,3 +8,4 @@ dist/
 coverage/
 test-results/
 artifacts/
+/public/local-models/

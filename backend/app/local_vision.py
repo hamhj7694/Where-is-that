@@ -13,13 +13,16 @@ import importlib.util
 import io
 import logging
 import math
+import os
 import re
+from pathlib import Path
 import threading
 from collections import OrderedDict
 from functools import lru_cache
 from typing import Any
 
 from . import config
+from .public_object_labels import OBJECT_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +35,7 @@ _GALLERY_VECTOR_LIMIT = 2048
 # 자연어에 자주 나오는 습득물·시각 특징을 YOLOE/CLIP이 잘 아는 영어 라벨로 바꾼다.
 # 모델은 영어 텍스트 프롬프트에 훨씬 강하므로 한국어 입력을 여기서 번역한다.
 _LABEL_MAP = {
-    "지갑": "wallet", "돈지갑": "wallet", "재갑": "wallet",
+    "지갑": "wallet", "돈지갑": "wallet", "재갑": "wallet", "필통": "pencil case",
     "지폐": "banknote", "돈": "money", "동전": "coin",
     "카드": "card", "신용카드": "credit card", "교통카드": "transit card",
     "우산": "umbrella", "장우산": "umbrella",
@@ -50,8 +53,25 @@ _LABEL_MAP = {
     "여권": "passport", "주민등록증": "identity card", "운전면허증": "driver license", "우표": "stamp",
     "딸기": "strawberry", "사과": "apple", "바나나": "banana", "오렌지": "orange",
     "고양이": "cat", "강아지": "dog", "꽃": "flower", "인형": "stuffed toy", "열매": "fruit",
+    "오징어": "squid", "문어": "octopus", "물고기": "fish", "토끼": "rabbit", "과일": "fruit",
     "손": "hand", "사람": "person", "책상": "desk", "의자": "chair", "컴퓨터 본체": "computer",
 }
+
+
+def is_public_object_name(word: str) -> bool:
+    """Only recognized standalone object words may leave the device as public name lookups."""
+    return (word in OBJECT_LABELS or word in _LABEL_MAP) and word not in {"손", "사람"}
+
+
+def _object_label(token: str) -> str | None:
+    # A whole noun or a noun with a case particle; never translate part of an unknown word.
+    for word in (token, re.sub(r"(?:에서|에는|으로|이나|하고|처럼|을|를|은|는|이|가|에|와|과|도)$", "", token)):
+        label = _LABEL_MAP.get(word) or OBJECT_LABELS.get(word)
+        if label:
+            return label
+    return None
+
+
 _SKIP_LABELS = {
     "black", "white", "red", "blue", "color", "photo", "picture", "image",
     "with", "drawing", "and", "the", "for",
@@ -72,7 +92,7 @@ _VISUAL_FEATURE_MAP = {
     "검정": "black", "검은": "black", "블랙": "black",
     "하양": "white", "하얀": "white", "흰": "white", "화이트": "white",
     "빨강": "red", "빨간": "red", "레드": "red",
-    "파랑": "blue", "파란": "blue", "블루": "blue",
+    "파랑": "blue", "파란": "blue", "블루": "blue", "남색": "blue", "네이비": "blue",
     "노랑": "yellow", "노란": "yellow", "옐로": "yellow",
     "초록": "green", "녹색": "green", "그린": "green",
     "갈색": "brown", "브라운": "brown", "회색": "gray", "그레이": "gray",
@@ -124,6 +144,10 @@ def target_labels(hints: str) -> tuple[str, ...]:
     if not text:
         return ()
     labels: list[str] = []
+    for token in re.findall(r"[가-힣]+", text):
+        label = _object_label(token)
+        if label and label not in labels:
+            labels.append(label)
     for korean, english in _LABEL_MAP.items():
         if korean in text and english not in labels:
             labels.append(english)
@@ -135,6 +159,35 @@ def target_labels(hints: str) -> tuple[str, ...]:
 
 
 @lru_cache(maxsize=256)
+def direct_object_labels(query: str) -> tuple[str, ...]:
+    """Only object names in the submitted query can anchor a direct photo match."""
+    labels = []
+    for token in re.findall(r"[가-힣]+|[a-zA-Z]+", query.lower()):
+        if token.endswith("색") and requested_colors((token,)):
+            continue
+        label = _object_label(token)
+        if label:
+            labels.append(label)
+            continue
+        matches = [key for key in _LABEL_MAP if token == key or (len(key) > 1 and key in token)]
+        if matches:
+            labels.append(_LABEL_MAP[max(matches, key=len)])
+        elif token in _LABEL_MAP.values():
+            labels.append(token)
+    return tuple(dict.fromkeys(labels))
+
+
+def direct_subject_labels(query: str) -> tuple[str, ...]:
+    # In 'X 모양의 Y', Y identifies the physical object and X describes it.
+    parts = re.split(r"(?:모양|그림|무늬|문양|로고)(?:의|이|가)?\s+(?:있는\s+|그려진\s+|달린\s+)?", query)
+    if len(parts) > 1:
+        subject = direct_object_labels(parts[-1])
+        if subject:
+            return subject
+    return direct_object_labels(query)
+
+
+@lru_cache(maxsize=256)
 def text_prompts(texts: tuple[str, ...], targets: str) -> tuple[str, ...]:
     """CLIP 텍스트 임베딩용 영어 프롬프트를 만든다(한국어 특징도 라벨로 변환)."""
     combined = " ".join([*texts, targets])
@@ -142,7 +195,7 @@ def text_prompts(texts: tuple[str, ...], targets: str) -> tuple[str, ...]:
     prompts = [f"a photo of {label}" for label in labels]
     features: list[str] = []
     for korean, english in _VISUAL_FEATURE_MAP.items():
-        if korean in combined and english not in features:
+        if _contains_visual_phrase(combined, korean) and english not in features:
             features.append(english)
     for feature in features:
         prompts.append(
@@ -155,12 +208,19 @@ def text_prompts(texts: tuple[str, ...], targets: str) -> tuple[str, ...]:
     return tuple(unique[:8]) or labels or texts[:8]
 
 
+def _contains_visual_phrase(text: str, phrase: str) -> bool:
+    if phrase == "은색":
+        # '검은색', '밝은색' and similar compounds don't describe silver.
+        return bool(re.search(r"(?<![가-힣])은색", text))
+    return phrase in text
+
+
 def requested_colors(texts: tuple[str, ...] | list[str], targets: str = "") -> tuple[str, ...]:
     """검색어·시각 특징에서 명시적으로 요청한 색상만 뽑는다."""
     combined = " ".join([*texts, targets])
     colors: list[str] = []
     for korean, english in _VISUAL_FEATURE_MAP.items():
-        if english in _COLOR_WORDS and korean in combined and english not in colors:
+        if english in _COLOR_WORDS and _contains_visual_phrase(combined, korean) and english not in colors:
             colors.append(english)
     return tuple(colors)
 
@@ -219,8 +279,24 @@ def _clip_bundle() -> Any:
     with _MODEL_LOCK:
         import open_clip
 
+        weights = config.LOCAL_CLIP_PRETRAINED
+        if os.environ.get("DASICHATDA_DEVICE_PROCESS") == "1" and not Path(weights).is_file():
+            from huggingface_hub import try_to_load_from_cache
+
+            metadata = open_clip.get_pretrained_cfg(config.LOCAL_CLIP_MODEL, weights)
+            # open_clip uses a repo ID of the form publisher/model[/filename].
+            parts = (metadata.get("hf_hub") or "").strip("/").split("/")
+            cached = None
+            if len(parts) in {2, 3} and all(parts):
+                repository = "/".join(parts[:2])
+                filenames = [parts[2]] if len(parts) == 3 else ["open_clip_model.safetensors", "open_clip_pytorch_model.bin"]
+                cached = next((path for name in filenames
+                               if isinstance(path := try_to_load_from_cache(repository, name), str)), None)
+            if not cached:
+                raise OSError("Local CLIP weights are not available")
+            weights = cached
         model, _, preprocess = open_clip.create_model_and_transforms(
-            config.LOCAL_CLIP_MODEL, pretrained=config.LOCAL_CLIP_PRETRAINED
+            config.LOCAL_CLIP_MODEL, pretrained=weights
         )
         tokenizer = open_clip.get_tokenizer(config.LOCAL_CLIP_MODEL)
         model.eval()
@@ -230,18 +306,47 @@ def _clip_bundle() -> Any:
 @lru_cache(maxsize=1)
 def _yoloe_model() -> Any:
     with _MODEL_LOCK:
+        if not importlib.util.find_spec("clip"):
+            raise ImportError("Local YOLOE tokenizer is unavailable")
         from ultralytics import YOLOE
+        from ultralytics.nn import text_model
+        from torch.jit._serialization import load as load_script
 
-        return YOLOE(config.YOLOE_MODEL)
+        class LocalYOLOE(YOLOE):
+            def get_text_pe(self, texts):
+                return self.model.get_text_pe(texts, cache_clip_model=True)
+
+        model_path = Path(config.YOLOE_MODEL).resolve()
+        if not model_path.is_file():
+            raise OSError("Local YOLOE weights are unavailable")
+        model = LocalYOLOE(str(model_path))
+        variant = getattr(model.model, "text_model", "mobileclip:blt")
+        filename = {"mobileclip:blt": "mobileclip_blt.ts", "mobileclip2:b": "mobileclip2_b.ts"}.get(variant)
+        encoder = model_path.with_name(filename) if filename else None
+        if not encoder or not encoder.is_file():
+            raise OSError("Local YOLOE text encoder is unavailable")
+        device = next(model.model.parameters()).device
+        # The vendor constructor feeds a path string to TorchScript. A file handle
+        # preserves Unicode Windows paths and avoids its optional download path.
+        classifier = text_model.MobileCLIPTS.__new__(text_model.MobileCLIPTS)
+        text_model.TextModel.__init__(classifier)
+        with encoder.open("rb") as handle:
+            classifier.encoder = load_script(handle, map_location=device)
+        classifier.device = device
+        classifier.tokenizer = text_model.clip.clip.tokenize
+        model.model.clip_model = classifier
+        return model
 
 
-def _decode(data_url: str):
+def _decode(data_url: str, *, max_pixels: int | None = None):
     if not isinstance(data_url, str) or not _DATA_URL.fullmatch(data_url):
         raise ValueError("invalid data url")
     from PIL import Image, ImageOps
 
     raw = base64.b64decode(data_url.split(",", 1)[1])
     with Image.open(io.BytesIO(raw)) as original:
+        if max_pixels is not None and original.width * original.height > max_pixels:
+            raise ValueError("Photo exceeds the pixel limit")
         return ImageOps.exif_transpose(original).convert("RGB")
 
 
@@ -351,6 +456,10 @@ def embed_image(data_url: str) -> tuple[float, ...]:
 
 @lru_cache(maxsize=256)
 def embed_text(prompt: str) -> tuple[float, ...]:
+    return embed_transient_text(prompt)
+
+
+def embed_transient_text(prompt: str) -> tuple[float, ...]:
     import torch
 
     model, _, tokenizer = _clip_bundle()
@@ -358,6 +467,27 @@ def embed_text(prompt: str) -> tuple[float, ...]:
         vector = model.encode_text(tokenizer([prompt[:120]]))
         vector = vector / vector.norm(dim=-1, keepdim=True)
         return tuple(float(value) for value in vector[0])
+
+
+def embed_transient_photos(images: dict[str, str], *, grayscale: bool = False) -> dict[str, tuple[float, ...]]:
+    """Encode bounded F2 thumbnails without the gallery or public-image caches."""
+    import torch
+    from PIL import Image, ImageOps
+
+    model, preprocess, _ = _clip_bundle()
+    tensors = {}
+    for item_id, data in images.items():
+        try:
+            image = _decode(data, max_pixels=448 * 448)
+            tensors[item_id] = preprocess(ImageOps.grayscale(image).convert("RGB") if grayscale else image)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+    if not tensors:
+        return {}
+    with _GALLERY_VECTOR_LOCK, torch.inference_mode():
+        encoded = model.encode_image(torch.stack(list(tensors.values())))
+        vectors = torch.nn.functional.normalize(encoded, dim=-1).tolist()
+    return {item_id: tuple(vector) for item_id, vector in zip(tensors, vectors)}
 
 
 def embed_gallery_images(images: dict[str, str]) -> dict[str, tuple[float, ...]]:
@@ -465,6 +595,8 @@ def score_text_image_similarity(
     candidates: dict[str, str],
     targets: str = "",
     vlm_multi: dict[str, bool] | None = None,
+    *, object_query: str = "",
+    evidence_out: dict[str, list[dict]] | None = None,
 ) -> dict[str, int]:
     """텍스트 시각 특징을 영어 프롬프트로 바꿔 공개 사진(크롭)과 비교한다."""
     clean_texts = tuple(text.strip()[:120] for text in texts if isinstance(text, str) and text.strip())
@@ -472,22 +604,54 @@ def score_text_image_similarity(
         return {}
     labels = target_labels(" ".join(clean_texts) + " " + targets)
     prompts = text_prompts(clean_texts, targets)
+    object_labels = direct_subject_labels(object_query)
+    anchor_prompts = tuple(f"a photo of {name}" for name in object_labels)
+    if object_query and not anchor_prompts:
+        anchor_prompts = text_prompts((object_query,), "")
+    explicit_colors = requested_colors((object_query,)) if object_query else _COLOR_WORDS
     flags = vlm_multi or {}
     color_vectors = [
         index for index, prompt in enumerate(prompts)
-        if " with " in prompt and prompt.split(" with ", 1)[1] in _COLOR_WORDS
+        if " with " in prompt and prompt.split(" with ", 1)[1] in explicit_colors
     ]
     try:
         text_vectors = [embed_text(prompt) for prompt in prompts]
+        anchor_vectors = [embed_text(prompt) for prompt in anchor_prompts]
+        clue_vectors = []
+        if evidence_out is not None:
+            from .search_intent import visual_clues
+            clues = visual_clues(object_query)
+            subject = next((clue.visual for clue in clues if clue.role == "target"), "")
+            for clue in clues:
+                base = subject if clue.role not in {"target", "scene"} else ""
+                phrase = f"{base} with {clue.visual}" if base else clue.visual
+                detail = embed_text("a close-up of " + clue.visual) if clue.role == "distinguishing" and base else None
+                clue_vectors.append((clue, embed_text("a photo of " + phrase), detail))
         scores: dict[str, int] = {}
         for candidate_id, image in candidates.items():
-            vector = embed_image(crop_target(image, labels, flags.get(image, False))[0])
+            vector = embed_image(crop_target(image, object_labels or labels, flags.get(image, False))[0])
             score = _score(vector, text_vectors)
+            if anchor_vectors:
+                # Inferred attributes can refine an object match but cannot establish one.
+                object_score = _score(vector, anchor_vectors)
+                score = min(object_score, round(0.8 * object_score + 0.2 * score))
             # 색상을 직접 말했으면 색상 프롬프트도 맞아야 높은 점수를 받는다.
             # 파란 카드에 '하얀 카드'라고 한 경우 객체 프롬프트만으로 90점이 나오지 않게 한다.
             if color_vectors:
                 score = min(score, _score(vector, [text_vectors[index] for index in color_vectors]))
             scores[candidate_id] = score
+            if evidence_out is not None:
+                evidence_out[candidate_id] = []
+                for clue, clue_vector, detail in clue_vectors:
+                    compared = embed_image(image) if clue.role == "scene" else vector
+                    relevance = _score(compared, [clue_vector])
+                    if detail:
+                        relevance = min(relevance, _score(compared, [detail]))
+                    # An embedding comparison is a weak signal even when the score is high.
+                    evidence_out[candidate_id].append({
+                        "id": clue.id, "role": clue.role, "basis": "photo", "state": "unknown",
+                        "similarity": relevance,
+                    })
         return scores
     except (ValueError, OSError, RuntimeError, ImportError) as error:
         logger.warning("local vision text similarity failed: %s", error)

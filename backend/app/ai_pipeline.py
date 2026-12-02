@@ -296,12 +296,12 @@ def _fetch_public_image(url: str) -> str | None:
     if parsed.scheme not in {"http", "https"} or (parsed.hostname or "").lower() not in config.VISUAL_MATCH_ALLOWED_HOSTS:
         return None
     try:
-        response = httpx.get(url, timeout=config.VISUAL_MATCH_FETCH_TIMEOUT, follow_redirects=True)
+        response = httpx.get(url, timeout=config.VISUAL_MATCH_FETCH_TIMEOUT, follow_redirects=False)
         response.raise_for_status()
         mime = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if mime not in _IMAGE_MIME_TYPES or len(response.content) > config.VISUAL_MATCH_MAX_BYTES:
             return None
-        # 리다이렉트가 다른 호스트로 빠지면 분석하지 않는다(SSRF 방지).
+        # 공개 사진의 최종 응답도 승인된 출처만 허용한다.
         final_host = (urlparse(str(response.url)).hostname or "").lower()
         if final_host not in config.VISUAL_MATCH_ALLOWED_HOSTS:
             return None

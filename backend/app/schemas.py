@@ -4,7 +4,7 @@ import json
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 from .config import LOSTFOUND_SEARCH_MAX_PAGES
 
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -149,72 +149,14 @@ class DeleteAccountRequest(BaseModel):
     confirmation: str = Field(max_length=100)
 
 
-class ContentImageFile(BaseModel):
-    name: str = Field(max_length=200)
-    dataUrl: RequiredImageDataUrl
-
-
-class ContentPhoto(BaseModel):
-    id: str = Field(max_length=120)
-    name: str = Field(max_length=200)
-    dataUrl: ImageDataUrl = None
-    sampleUrl: str | None = Field(default=None, max_length=500)
-    kind: Literal["photo", "screenshot"] = "photo"
-    photoView: str | None = Field(default=None, max_length=20)
-    path: str | None = Field(default=None, max_length=500)
-    updatedAt: int | None = None
-
-
-class ContentValuable(BaseModel):
-    id: str = Field(max_length=120)
-    name: str = Field(min_length=1, max_length=100)
-    notes: str = Field(default="", max_length=2000)
-    category: str = Field(default="기타", max_length=50)
-    status: Literal["kept", "lost", "found"]
-    photos: list[ContentPhoto] = Field(default_factory=list, max_length=200)
-    createdAt: int | None = None
-    viewedAt: int | None = None
-    updatedAt: int
-
-
-class ContentDraft(BaseModel):
-    query: str = Field(default="", max_length=4000)
-    photoDataUrl: ImageDataUrl = None
-    photoName: str = Field(default="", max_length=200)
-    photos: list[ContentImageFile] = Field(default_factory=list, max_length=6)
-    photoViews: list[str] = Field(default_factory=list, max_length=6)
-
-
-class ContentGallery(BaseModel):
-    name: str = Field(max_length=200)
-    files: list[ContentImageFile] = Field(default_factory=list, max_length=300)
-
-
-class ContentRecord(BaseModel):
-    id: str = Field(max_length=120)
-    mode: Literal["gallery", "lost"]
-    createdAt: int
-    draft: ContentDraft
-    gallery: ContentGallery | None = None
-    assistant: dict[str, Any] | None = None
-    parentRecordId: str | None = Field(default=None, max_length=120)
-    assistantBaseQuery: str | None = Field(default=None, max_length=4000)
-
-    @field_validator("assistant")
-    @classmethod
-    def validate_assistant(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        if value is not None and len(json.dumps(value, ensure_ascii=False)) > 100_000:
-            raise ValueError("검색 도우미 정보를 확인해 주세요.")
-        return value
-
-
-class ContentPayload(BaseModel):
-    valuables: list[ContentValuable] = Field(default_factory=list, max_length=500)
-    records: list[ContentRecord] = Field(default_factory=list, max_length=500)
-
-
 class PeriodCursor(BaseModel):
     scope: str = Field(pattern=r"^[a-f0-9]{64}$")
+    nameScope: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    namePage: int | None = Field(default=None, ge=0, le=LOSTFOUND_SEARCH_MAX_PAGES)
+    namePages: dict[Annotated[str, Field(pattern=r"^(police|portal):[0-2]$")],
+                    Annotated[int, Field(ge=0, le=LOSTFOUND_SEARCH_MAX_PAGES)]] | None = Field(default=None, max_length=6)
+    pageSignatures: dict[Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
+                         Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] | None = Field(default=None, max_length=64)
     pages: dict[
         Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
         Annotated[int, Field(ge=-9999, le=10000)],
@@ -229,11 +171,13 @@ class PeriodCursor(BaseModel):
 
 
 class LostFoundSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     keyword: str = Field(default="", max_length=100)
     page: int = Field(default=1, ge=1, le=LOSTFOUND_SEARCH_MAX_PAGES)
     rows: int = Field(default=20, ge=1, le=40)
     hints: dict[str, Any] | None = None
-    originalQuery: str = Field(default="", max_length=100)
+    originalQuery: str = Field(default="", max_length=300)
     photoSearch: bool = False
     photoCategory: str = Field(default="", max_length=100)
     periodSearch: bool = False
@@ -305,6 +249,8 @@ class AiMatchInfo(BaseModel):
 
 class FoundItem(BaseModel):
     id: str
+    searchEvidence: list[dict] | None = None
+    searchContextScore: float | None = None
     source: Literal["police", "portal"]
     atcId: str
     fdSn: str
@@ -356,6 +302,7 @@ class FoundItemDetail(FoundItem):
 
 class LostFoundSearchResponse(BaseModel):
     query: str
+    periodRows: int | None = Field(default=None, ge=0)
     sources: list[str] = Field(default_factory=list)
     total: int = 0
     hasMore: bool | None = None
@@ -371,6 +318,9 @@ class LostFoundSearchResponse(BaseModel):
 
 
 class LostFoundBrowseResponse(LostFoundSearchResponse):
+    visualAvailable: int | None = None
+    visualComparedTotal: int | None = None
+    visualUnattempted: int | None = None
     page: int = 1
     rows: int = 40
     scanned: int = 0
@@ -381,6 +331,7 @@ class LostFoundBrowseResponse(LostFoundSearchResponse):
     visualAnalyzed: bool = False
     visualScanned: int = 0
     visualMore: bool = False
+    visualIncomplete: bool = False
     # 현재 페이지 밖 항목의 사진 점수도 '더 찾아보기'로 이어가기 위해 함께 돌려준다.
     visualScores: dict[str, int] = Field(default_factory=dict)
     # 화면에서 페이지만 잘라 바로 넘길 수 있도록 필터·정렬을 마친 전체 후보다.
@@ -405,6 +356,9 @@ class BrowseJobStatus(BaseModel):
     visualTotal: int = 0
     visualMore: bool = False
     photoMatches: list[FoundItem] = Field(default_factory=list)
+    resultVersion: int = 0
+    scanned: int = 0
+    candidateChanges: list[FoundItem] = Field(default_factory=list)
 
 
 class MapConfigResponse(BaseModel):

@@ -246,6 +246,29 @@ function termMatches(term: string, text: string): boolean {
   return maskedNameMatch(needle, text)
 }
 
+// Mirrors the public period search so previously saved results follow the same admission rule.
+const lostQueryWords = /[0-9a-z가-힣]+(?:[*●○×?][0-9a-z가-힣]+)*/g
+const lostQueryFiller = /^(?:혹시|제가|제|내|저는|나는|저|분실물|물건|것|같은|같아요|있어요|있는|잃어\S*|잃었\S*|분실했\S*|분실한|놓고|두고|찾아\S*|찾고|싶어요|해주세요|부탁\S*|어제|그제|그저께|오늘|지난\S*|이번\S*|최근|쯤|근처|인근|\d+(?:년|월|일|시|분|주|달|개월|일에|월에)?)$/
+const lostQueryModifier = /^(?:(?:검정|검은|까만|흰|하얀|하양|파란|파랑|푸른|남|빨간|빨강|노란|노랑|초록|녹|하늘|갈|분홍|보라|주황|회|은|금)(?:색)?|작은|큰|가죽|금속|플라스틱|그림|무늬|로고)$/
+
+export function lostTextEvidenceTerms(query: string): string[] {
+  const words = (query.normalize('NFKC').toLowerCase().match(lostQueryWords) ?? []).flatMap(word => {
+    if (lostQueryFiller.test(word)) return []
+    const stem = word.replace(/(?:에서|에는|으로|이나|하고|처럼|을|를|은|는|이|가|에|와|과|도)$/, '')
+    if (stem.length >= 2) return [stem]
+    return word.length >= 2 || ['책', '키', '컵'].includes(word) ? [word] : []
+  })
+  const anchors = words.filter(word => !lostQueryModifier.test(word))
+  return [...new Set(anchors.length ? anchors : words)]
+}
+
+export function hasLostTextEvidence(item: TextSource, terms: readonly string[]): boolean {
+  const fields = [item.name, item.subject, item.notes, item.category]
+  if (terms.length && terms.every(term => lostQueryModifier.test(term))) fields.push(item.color)
+  const text = fields.join(' ').normalize('NFKC').replace(/\s+/g, ' ').toLowerCase()
+  return terms.some(term => termMatches(term, text))
+}
+
 export interface CriteriaMatch {
   /** NOT 조건에 걸려 제외된 표현. null이면 통과. */
   excludedBy: string | null

@@ -1,16 +1,17 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { AlignLeft, ArrowLeft, ArrowRight, Bot, Check, CreditCard, Image as ImageIcon, ImageOff, Info, KeyRound, MapPin, RotateCcw, ScanSearch, Search, ShieldCheck, Smartphone, Wallet, Watch } from 'lucide-react'
+import { AlignLeft, ArrowLeft, ArrowRight, Check, Image as ImageIcon, ImageOff, Info, MapPin, RotateCcw, ScanSearch, ShieldCheck } from 'lucide-react'
 import '../../styles/ai-searching.css'
 import Modal from '../../components/Modal'
 import { usePhotoPreview } from '../search/SearchComposer'
+import { canUseLostReferenceSearch } from '../search/lost-reference-run'
 import { MAX_LOST_REFERENCE_PHOTOS, REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from '../search/model'
 import { canShowMap, transferPayloads, type Candidate, type CandidateLocation } from '../search/catalog-model'
 import { localPhotoId, OFFICIAL_SEARCH_URL, photoFromFile, type AppPhoto } from './data'
-import { categoryIcon } from './category-icon'
+import ObjectIllustration from './ObjectIllustration'
 
 export function PageHeading({ title, description, action, back }: { title: string; description?: string; action?: ReactNode; back?: { to: string; label: string } }) {
-  useEffect(() => { document.title = title + ' — 그거어디?' }, [title])
+  useEffect(() => { document.title = title + ' — 다시찾다.' }, [title])
   return <>{back && <Link className="page-back" to={back.to}><ArrowLeft aria-hidden="true" />{back.label}</Link>}
     <div className="content-heading"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div></>
 }
@@ -34,9 +35,11 @@ export function DemoNotice({ children = '샘플 화면 · 실제 검색 결과�
   return <p className="demo-banner"><Info aria-hidden="true" /><span>{children}</span></p>
 }
 
-export function EmptyState({ title, description, children, error = false }: { title: string; description?: string; children?: ReactNode; error?: boolean }) {
-  return <div className={error ? 'empty-state inline-error' : 'empty-state'} role={error ? 'alert' : undefined}>
-    {error ? <Info aria-hidden="true" /> : <ImageOff aria-hidden="true" />}<h2>{title}</h2>{description && <p>{description}</p>}{children && <div className="button-row">{children}</div>}
+export function EmptyState({ title, description, children, error = false, search = false }: { title: string; description?: string; children?: ReactNode; error?: boolean; search?: boolean }) {
+  const style = error ? ' inline-error' : search ? ' empty-state--search' : ''
+  return <div className={'empty-state' + style} role={error ? 'alert' : undefined}>
+    {error ? <Info aria-hidden="true" /> : search ? <SearchFocus /> : <ImageOff aria-hidden="true" />}
+    <h2>{title}</h2>{description && <p>{description}</p>}{children && <div className="button-row">{children}</div>}
   </div>
 }
 
@@ -93,27 +96,31 @@ export function PhotoViewer({ photo, open, onClose, footer, className = '' }: { 
   return <Modal open={open} title={photo.name} focusKey={'viewer-' + photo.id} className={'photo-viewer ' + className} onClose={onClose} footer={footer}><div className="viewer-photo"><PhotoImage photo={photo} /></div></Modal>
 }
 
-/** 사진이 없는 물건은 긴 설명 대신 품목 아이콘만 크게 보여준다. 설명은 스크린리더 라벨로만 남긴다. */
-export function NoPhoto({ message = '등록된 사진 없음', category }: { message?: string; category?: string | null }) {
-  const label = category?.trim() ? category.trim() + ' 품목 아이콘' : message
-  const Icon = category?.trim() ? categoryIcon(category) : ImageOff
-  return <div className={category?.trim() ? 'no-photo no-photo--category' : 'no-photo'} role="img" aria-label={label}>
-    <Icon aria-hidden="true" />
+export function NoPhoto({ message, category, unavailable = false }: { message?: string; category?: string | null; unavailable?: boolean }) {
+  return <div className={unavailable ? 'no-photo' : 'no-photo no-photo--illustrated'}>
+    {unavailable ? <ImageOff aria-hidden="true" /> : <ObjectIllustration category={category ?? undefined} />}
+    <span>{message ?? (unavailable ? '사진을 확인할 수 없어요' : '사진 없음')}</span>
   </div>
 }
 
-const AI_SEARCH_ITEMS = [ImageIcon, CreditCard, Smartphone, Wallet, Watch, KeyRound]
+function SearchFocus() {
+  return <div className="search-focus" aria-hidden="true">
+    <svg viewBox="0 0 420 120">
+      <path className="search-focus__trace" d="M30 81c74-4 115-60 180-21S331 78 390 41" />
+      <circle className="search-focus__dot search-focus__dot--secondary" cx="94" cy="62" r="2" />
+      <circle className="search-focus__dot search-focus__dot--secondary" cx="150" cy="42" r="2" />
+      <circle className="search-focus__dot search-focus__dot--secondary" cx="289" cy="72" r="2" />
+      <circle className="search-focus__dot search-focus__dot--secondary" cx="344" cy="59" r="2" />
+      <circle className="search-focus__ring" cx="210" cy="60" r="16" />
+      <circle className="search-focus__dot search-focus__dot--center" cx="210" cy="60" r="3.5" />
+    </svg>
+  </div>
+}
 
-/** 검색 중 빈칸 대신: 로봇이 선반의 물건을 돋보기로 훑으며 뒤지는 장면. */
 export function AiSearching({ label = '물건을 찾고 있어요', compact = false, detail }: { label?: string; compact?: boolean; detail?: ReactNode }) {
-  return <div className={compact ? 'ai-search ai-search--compact' : 'ai-search'} role="status" aria-live="polite">
-    <div className="ai-search__scene" aria-hidden="true">
-      <div className="ai-search__shelf">
-        {AI_SEARCH_ITEMS.map((Icon, index) => <span className="ai-search__item" key={index}><Icon /></span>)}
-      </div>
-      <div className="ai-search__bot"><Bot /><span className="ai-search__lens"><Search /></span></div>
-    </div>
-    <p className="ai-search__caption">{label}<span className="ai-search__dots" aria-hidden="true"><i /><i /><i /></span></p>
+  return <div className={compact ? 'ai-search ai-search--compact' : 'ai-search'} role="status">
+    <SearchFocus />
+    <p className="ai-search__caption">{label}</p>
     {detail && <small className="ai-search__detail">{detail}</small>}
   </div>
 }
@@ -133,9 +140,10 @@ const friendlyMatchLabels: Record<string, string> = {
 
 const tierFallbackLabels = ['내용·사진·조건이 모두 맞아요', '적어둔 특징이 맞아요', '적어둔 말이 맞아요', '조건이 맞아요', '일부 내용이 맞아요', '공개 정보에서 찾았어요']
 
-export function FoundCard({ item, to, context = false, hideSourceBadge = false, ranking }: {
+export function FoundCard({ item, to, context = false, hideSourceBadge = false, ranking, evidenceLabel }: {
   item: Candidate; to: string; context?: boolean; hideSourceBadge?: boolean
   ranking?: { score: number; basis: string; tier?: number }
+  evidenceLabel?: string
 }) {
   const [failed, setFailed] = useState(false)
   const photo = item.photoStatus === 'verified_photo' && item.image && !failed
@@ -143,8 +151,9 @@ export function FoundCard({ item, to, context = false, hideSourceBadge = false, 
   const showMatchLabel = !context && matchLabel && (!hideSourceBadge || matchLabel !== friendlyMatchLabels['공개 원문'])
   return <Link to={to} className={context ? 'context-card' : 'found-card'}
     data-rank-score={ranking?.score} data-rank-basis={ranking?.basis} data-rank-tier={ranking?.tier}>
-    <div className={context ? 'context-card__image' : 'found-card__image'}>{photo ? <img src={item.image!} alt={item.title + ' 사진'} loading="lazy" onError={() => setFailed(true)} /> : <NoPhoto message={failed ? '사진 표시 오류' : undefined} category={item.category} />}</div>
-    <div className={context ? 'context-card__body' : 'found-card__body'}><h3>{item.title}</h3>{showMatchLabel && <span className={'found-card__tier found-card__tier--' + (item.matchTier ?? 5)}>{matchLabel}</span>}{!context && typeof item.visualScore === 'number' && <span className="found-card__visual">사진 특징 반영</span>}{!context && <p>{item.color} · {item.category}</p>}
+    <div className={context ? 'context-card__image' : 'found-card__image'}>{photo ? <img src={item.image!} alt={item.title + ' 사진'} loading="lazy" onError={() => setFailed(true)} /> : <NoPhoto unavailable={failed || item.photoStatus !== 'no_photo'} message={failed ? '사진 표시 오류' : undefined} category={[item.category, item.title].filter(Boolean).join(' ')} />}</div>
+    <div className={context ? 'context-card__body' : 'found-card__body'}><h3>{item.title}</h3>{showMatchLabel && <span className={'found-card__tier found-card__tier--' + (item.matchTier ?? 5)}>{matchLabel}</span>}{!context && typeof item.visualScore === 'number' && <span className="found-card__visual">사진 특징 반영</span>}{!context && (item.color || item.category) && <p>{[item.color, item.category].filter(Boolean).join(' · ')}</p>}
+      {evidenceLabel && <small className="found-card__visual">{evidenceLabel}</small>}
       {context && <><div className="match-reasons">{item.matchReasons.map(reason => <span key={reason}>{reason}</span>)}</div><p>{item.foundPlace}</p></>}
       <small>{item.foundAt}</small></div>
     {context && <ArrowRight className="context-card__actions" aria-label="상세 보기" />}
@@ -225,12 +234,11 @@ export function TransferDialog({ photos, open, onClose, onTransfer, initialPhoto
   }
   if (!activePhoto) return null
   const selectedPhotos = availablePhotos.filter(photo => selectedIds.includes(photo.id))
-  return <Modal open={open} title="분실물 찾기에 사용할 사진" focusKey={'transfer-' + activePhoto.id} onClose={() => { if (!busy) onClose() }}>
+  return <Modal open={open} title="분실물 검색의 참고 사진" focusKey={'transfer-' + activePhoto.id} onClose={() => { if (!busy) onClose() }}>
     <PhotoImage photo={activePhoto} className="transfer-photo" />
     {availablePhotos.length > 1 && <><p className="transfer-photo-picker__label">검색에 사용할 사진 <span>{selectedPhotos.length}/{MAX_LOST_REFERENCE_PHOTOS}</span></p><div className="transfer-photo-picker" role="group" aria-label="분실물 검색에 사용할 사진 선택">{availablePhotos.map((photo, index) => { const selected = selectedIds.includes(photo.id); return <button type="button" key={photo.id} className={'transfer-photo-picker__item' + (selected ? ' is-selected' : '')} aria-pressed={selected} aria-label={'사진 ' + (index + 1) + (selected ? ' 선택 해제' : ' 선택')} onClick={() => togglePhoto(photo.id)}><PhotoImage photo={photo} /><span className="transfer-photo-picker__mark">{selected ? <Check aria-hidden="true" /> : index + 1}</span></button> })}</div></>}
-    <p>선택한 사진 {selectedPhotos.length}장으로 새 검색을 시작해요.</p>
-    <p className="storage-note">정식 검색에서는 선택한 사진만 서버에서 일시 처리해요. 사진 보관함에 자동 저장하지 않아요.</p>
-    <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />선택한 사진만 분실물 검색에 사용해요</label>
+    <p>{canUseLostReferenceSearch() ? '분실물 화면에서 검색을 누르면 선택한 사진만 이 기기에서 비교해요.' : '선택한 사진은 미리 볼 수 있어요. 이 환경에서는 글로 검색해요.'}</p>
+    <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />선택한 사진 {selectedPhotos.length}장 가져가기</label>
     {error && <p role="alert" className="form-error">{error}</p>}
     <div className="button-row"><button type="button" className="button button--secondary" onClick={onClose} disabled={busy}>취소</button>
       <button type="button" className="button button--primary" disabled={!confirmed || !selectedPhotos.length || busy} onClick={async () => {
@@ -238,8 +246,8 @@ export function TransferDialog({ photos, open, onClose, onTransfer, initialPhoto
         if (!payload) return
         setBusy(true)
         try { await onTransfer(selectedPhotos) } catch { setError('사진을 열지 못했어요. 다시 선택해 주세요.') } finally { setBusy(false) }
-      }}>{busy ? '사진 준비 중' : selectedPhotos.length > 1 ? `사진 ${selectedPhotos.length}장으로 찾기` : '이 사진으로 찾기'}</button></div>
-    <p className="field__help"><ShieldCheck aria-hidden="true" />현재 체험에서는 서버 전송이 없어요.</p>
+      }}>{busy ? '사진 준비 중' : '분실물 검색 화면으로'}</button></div>
+    <p className="field__help"><ShieldCheck aria-hidden="true" />참고 사진은 브라우저에 일시 표시돼요.</p>
   </Modal>
 }
 

@@ -1,5 +1,5 @@
 import { snapshotSearchDraft, validateSearch, type GallerySource, type SearchDraft, type SearchMode } from './model'
-import { combineGalleryQuery, createGalleryAssistantState, galleryRankSignature, galleryResultItems, sortGalleryByRank, uniqueGalleryItems, type GalleryAssistantState, type GalleryRankMap } from './gallery-search-model'
+import { AI_GALLERY_RANK_LIMIT, combineGalleryQuery, createGalleryAssistantState, galleryRankSignature, galleryResultItems, sortGalleryByRank, uniqueGalleryItems, type GalleryAssistantState, type GalleryRankMap } from './gallery-search-model'
 import { findIdenticalGalleryFiles } from './gallery-deduplication'
 import { localPhotoId } from '../workspace/data'
 import type { AiContextRankedCandidate, AiVisualMatchResult } from './ai-search-api'
@@ -15,6 +15,7 @@ export interface SearchRecord {
   assistant?: GalleryAssistantState
   parentRecordId?: string
   assistantBaseQuery?: string
+  galleryResult?: GalleryRankSnapshot
 }
 
 /**
@@ -26,11 +27,13 @@ export interface LostResultsSnapshot {
   savedAt: number
   keyword: string
   hintsKey: string
+  requestKey?: string
   params: string
   raw: FoundItem[]
   photoRaw?: FoundItem[]
   contextRaw?: FoundItem[]
   fetched: number
+  periodRows?: number
   total: number
   apiPage: number
   hasMore?: boolean
@@ -85,24 +88,62 @@ export function clearLostResultsSnapshot(key: string): void {
   try { window.localStorage.removeItem(LOST_RESULTS_KEY + key) } catch { /* 무시 */ }
 }
 
-interface GalleryRankSnapshot {
+export interface GalleryRankSnapshot {
   signature: string
   ranking: GalleryRankMap
   descriptions: string[]
   count: number
+  coverage?: {
+    failedIds: string[]
+    exactIds: string[]
+    state: 'complete' | 'partial' | 'stopped'
+    modelRevision?: string
+    hashChecked?: boolean
+  }
 }
 
 const GALLERY_RANK_KEY = 'geugeo-eodi:gallery-rank:'
 
-export function readGalleryRankSnapshot(id: string, signature: string): GalleryRankSnapshot | null {
+export function readLegacyGalleryRank(id: string): GalleryRankSnapshot | null {
   try {
     const value = JSON.parse(window.localStorage.getItem(GALLERY_RANK_KEY + id) ?? 'null') as GalleryRankSnapshot | null
-    return value?.signature === signature && value.ranking && Array.isArray(value.descriptions) ? value : null
+    return typeof value?.signature === 'string' && value.ranking && typeof value.ranking === 'object' && Array.isArray(value.descriptions)
+      ? value : null
   } catch { return null }
 }
 
-export function saveGalleryRankSnapshot(id: string, snapshot: GalleryRankSnapshot) {
-  try { window.localStorage.setItem(GALLERY_RANK_KEY + id, JSON.stringify(snapshot)) } catch { /* Keep the current result in memory. */ }
+export function resolveGalleryRank(
+  saved: GalleryRankSnapshot | undefined, id: string, query: string, referenceId: string, candidateIds: readonly string[],
+): GalleryRankSnapshot | null {
+  const signature = galleryRankSignature(query, referenceId, candidateIds)
+  const snapshot = saved ?? readLegacyGalleryRank(id)
+  if (!snapshot) return null
+  const legacy = JSON.stringify([query, referenceId, candidateIds.slice(0, AI_GALLERY_RANK_LIMIT)])
+  if (snapshot.signature !== signature && snapshot.signature !== legacy) return null
+  const entries = candidateIds.flatMap(id => {
+    const score = snapshot.ranking?.[id]
+    return score && [score.score, score.imageSimilarity, score.contextRelevance].every(Number.isFinite) ? [[id, score] as const] : []
+  })
+  const savedExactIds = Array.isArray(snapshot.coverage?.exactIds) ? snapshot.coverage.exactIds : []
+  const exactIds = candidateIds.filter(candidateId => savedExactIds.includes(candidateId))
+  if (!entries.length && !exactIds.length) return null
+  const savedFailedIds = Array.isArray(snapshot.coverage?.failedIds) ? snapshot.coverage.failedIds : []
+  const rankedIds = new Set(entries.map(([id]) => id))
+  const state = snapshot.coverage?.state === 'stopped' ? 'stopped'
+    : entries.length < candidateIds.length || snapshot.coverage?.state === 'partial' ? 'partial' : 'complete'
+  return {
+    signature, ranking: Object.fromEntries(entries), count: entries.length,
+    descriptions: Array.isArray(snapshot.descriptions) ? snapshot.descriptions.filter(text => typeof text === 'string') : [],
+    ...((snapshot.coverage || state === 'partial') && {
+      coverage: {
+        state,
+        failedIds: candidateIds.filter(candidateId => savedFailedIds.includes(candidateId) && !rankedIds.has(candidateId)),
+        exactIds,
+        modelRevision: typeof snapshot.coverage?.modelRevision === 'string' ? snapshot.coverage.modelRevision : undefined,
+        hashChecked: snapshot.coverage?.hashChecked === true,
+      },
+    }),
+  }
 }
 
 export function clearGalleryRankSnapshot(id: string) {
@@ -114,8 +155,7 @@ export async function galleryHistoryPreview(record: SearchRecord, signal?: Abort
   if (record.mode !== 'gallery' || !files?.length) return null
   const reference = record.draft.photo
   const candidates = uniqueGalleryItems(files.map(file => ({ file, id: localPhotoId(file) })))
-  const signature = galleryRankSignature(record.draft.query, reference ? localPhotoId(reference) : '', candidates.map(item => item.id))
-  const snapshot = readGalleryRankSnapshot(record.id, signature)
+  const snapshot = resolveGalleryRank(record.galleryResult, record.id, record.draft.query, reference ? localPhotoId(reference) : '', candidates.map(item => item.id))
   const matches = reference ? await findIdenticalGalleryFiles(reference, files, signal).catch(() => []) : []
   signal?.throwIfAborted()
   const exactMatches = new Set(matches.map(localPhotoId))
@@ -138,10 +178,6 @@ export function recordPath(record: SearchRecord) {
 
 export function findSearchRecord(records: SearchRecord[], id: string | null, mode: SearchMode) {
   return records.find(record => record.id === id && record.mode === mode)
-}
-
-export function disconnectGalleryHistory(records: SearchRecord[]) {
-  return records.filter(record => record.mode !== 'gallery')
 }
 
 export function removeSearchRecord(records: SearchRecord[], id: string) {
@@ -174,6 +210,7 @@ export function refineGalleryRecord(parent: SearchRecord, assistant: GalleryAssi
   return {
     ...parent,
     draft,
+    galleryResult: undefined,
     gallery: { name: parent.gallery.name, files: [...parent.gallery.files] },
     assistantBaseQuery: baseQuery,
     assistant: copyAssistant({ ...assistant, draft: '', conditions, appliedConditions: [...conditions], optimizedQuery: undefined }),
@@ -211,13 +248,15 @@ export function overwriteGallerySearch(records: SearchRecord[], id: string, draf
   return records.map(record => record.id === id && record.mode === 'gallery' ? {
     ...record,
     draft: snapshotSearchDraft('gallery', draft),
+    galleryResult: undefined,
     assistant: createGalleryAssistantState(),
     assistantBaseQuery: query,
   } : record)
 }
 
 export function overwriteLostSearch(records: SearchRecord[], id: string, draft: SearchDraft): SearchRecord[] {
-  if (validateSearch('lost', draft, null)) return records
+  const problem = validateSearch('lost', draft, null)
+  if (problem && !(problem === 'empty' && draft.referenceSearch)) return records
   return records.map(record => record.id === id && record.mode === 'lost' ? {
     ...record,
     draft: snapshotSearchDraft('lost', draft),
@@ -238,7 +277,16 @@ export function resolveLostAssistant(records: readonly SearchRecord[], record: S
 }
 
 function resolveAssistant(records: readonly SearchRecord[], record: SearchRecord, mode: SearchMode): { baseQuery: string; assistant: GalleryAssistantState } {
-  const state = record.assistant ?? { draft: '', conditions: [], messages: [] }
+  const saved = record.assistant
+  const conditionsList = (value: unknown) => Array.isArray(value) ? value.filter((condition): condition is string => typeof condition === 'string') : []
+  const state: GalleryAssistantState = {
+    ...saved,
+    draft: typeof saved?.draft === 'string' ? saved.draft : '',
+    conditions: conditionsList(saved?.conditions),
+    messages: Array.isArray(saved?.messages) ? saved.messages.filter(message => message && typeof message.text === 'string') : [],
+    appliedConditions: Array.isArray(saved?.appliedConditions) ? conditionsList(saved.appliedConditions) : undefined,
+    optimizedQuery: typeof saved?.optimizedQuery === 'string' ? saved.optimizedQuery : undefined,
+  }
   if (state.appliedConditions !== undefined) {
     return { baseQuery: record.assistantBaseQuery ?? record.draft.query, assistant: copyAssistant(state) }
   }

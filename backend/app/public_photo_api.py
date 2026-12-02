@@ -3,12 +3,13 @@ from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
 from typing import Annotated
+import base64
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from PIL import Image, ImageOps
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import config, police_api
 
@@ -25,6 +26,11 @@ _client = httpx.Client(
 
 class PhotoFingerprintRequest(BaseModel):
     urls: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(max_length=16)
+
+
+class PublicThumbnailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    urls: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(min_length=1, max_length=8)
 
 
 def _public_photo_url(url: str) -> str | None:
@@ -54,8 +60,7 @@ def _fingerprint(data: bytes) -> str:
         return "pixels:" + digest.hexdigest()
 
 
-@lru_cache(maxsize=4096)
-def _download_fingerprint(url: str) -> str:
+def _download_public_bytes(url: str) -> bytes:
     with _client.stream("GET", url) as response:
         response.raise_for_status()
         media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -66,7 +71,12 @@ def _download_fingerprint(url: str) -> str:
             if len(data) + len(chunk) > config.VISUAL_MATCH_MAX_BYTES:
                 raise ValueError("Public photo exceeds the byte limit")
             data.extend(chunk)
-    return _fingerprint(bytes(data))
+    return bytes(data)
+
+
+@lru_cache(maxsize=4096)
+def _download_fingerprint(url: str) -> str:
+    return _fingerprint(_download_public_bytes(url))
 
 
 def _identify(url: str) -> tuple[str, str | None]:
@@ -86,3 +96,26 @@ def photo_fingerprints(request: PhotoFingerprintRequest) -> dict[str, dict[str, 
         for url, fingerprint in _workers.map(_identify, dict.fromkeys(request.urls))
         if fingerprint
     }}
+
+
+def _thumbnail(url: str) -> tuple[str, str | None]:
+    public_url = _public_photo_url(url)
+    if not public_url:
+        return url, None
+    try:
+        with Image.open(BytesIO(_download_public_bytes(public_url))) as original:
+            if original.width * original.height > _MAX_PIXELS:
+                return url, None
+            image = ImageOps.exif_transpose(original).convert("RGB")
+        image.thumbnail((448, 448), Image.Resampling.LANCZOS)
+        buffer = BytesIO()
+        image.save(buffer, format="JPEG", quality=86)
+        return url, "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    except (OSError, httpx.HTTPError, ValueError, Image.DecompressionBombError):
+        return url, None
+
+
+@router.post("/photos/local-thumbnails")
+def public_thumbnails(request: PublicThumbnailRequest, response: Response) -> dict[str, dict[str, str]]:
+    response.headers["Cache-Control"] = "no-store"
+    return {"photos": {url: photo for url, photo in _workers.map(_thumbnail, dict.fromkeys(request.urls)) if photo}}

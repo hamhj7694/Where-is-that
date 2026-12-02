@@ -76,7 +76,7 @@ export default function AiQueryOptimizer({ mode, baseQuery, state, onChange, onA
   const action = editable
     ? <button type="button" className="text-button query-optimizer__action" disabled={disabled} aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined} onClick={() => setExpanded(value => !value)}>
-        <Sparkles aria-hidden="true" />AI로 검색어 다듬기<ChevronDown className="query-optimizer__chevron" aria-hidden="true" />
+        <Sparkles aria-hidden="true" />검색어 다듬기<ChevronDown className="query-optimizer__chevron" aria-hidden="true" />
       </button>
     : <button type="button" className="button button--secondary" disabled={busy || applying || disabled} onClick={() => void optimize()}>
         <Sparkles aria-hidden="true" />{busy ? '다듬는 중…' : '다듬어 보기'}

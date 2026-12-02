@@ -1,35 +1,45 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronRight, FolderOpen, Images, Menu, ShieldCheck } from 'lucide-react'
+import { ChevronRight, FolderOpen, Images, LogOut, Menu } from 'lucide-react'
 import Modal from './components/Modal'
-import { fetchContent, saveContent } from './features/account/api'
-import { deserializeContent, serializeContent } from './features/account/content'
+import ThemeToggle, { type Theme } from './components/ThemeToggle'
+import { accountLoadMessage, ContentApiError, fetchValuables, putValuable, deleteValuable, viewValuable } from './features/account/api'
+import { deserializeValuable, serializeValuable } from './features/account/content'
 import SearchComposer from './features/search/SearchComposer'
 import SearchExample from './features/search/SearchExample'
 import GalleryPreview from './features/search/GalleryPreview'
 import GalleryConnection from './features/search/GalleryConnection'
-import { clearGalleryRankSnapshot, clearLostResultsSnapshot, createSearchRecord, disconnectGalleryHistory, overwriteGallerySearch, overwriteLostSearch, recordPath, refineGalleryRecord, refineLostRecord, removeSearchRecord, resolveGalleryAssistant, resolveLostAssistant, updateSearchAssistant, type SearchRecord } from './features/search/history'
-import useGuestHistory from './features/search/useGuestHistory'
-import type { GalleryAssistantState } from './features/search/gallery-search-model'
+import { clearGalleryRankSnapshot, clearLostResultsSnapshot, createSearchRecord, overwriteGallerySearch, overwriteLostSearch, recordPath, refineGalleryRecord, refineLostRecord, removeSearchRecord, resolveGalleryAssistant, resolveLostAssistant, updateSearchAssistant, type GalleryRankSnapshot, type SearchRecord } from './features/search/history'
+import useBrowserHistory from './features/search/useBrowserHistory'
+import { galleryRankSignature, uniqueGalleryItems, type GalleryAssistantState } from './features/search/gallery-search-model'
 import { copy } from './features/search/copy'
-import { appendGallery, collectGallery, getReferencePhotos, getReferencePhotoViews, isImageFile, MAX_LOST_REFERENCE_PHOTOS, snapshotSearchDraft, validateSearch, type GallerySource, type ReferencePhotoView, type SearchDraft, type SearchMode } from './features/search/model'
+import { appendGallery, collectGallery, getReferencePhotos, getReferencePhotoViews, isImageFile, MAX_LOST_REFERENCE_PHOTOS, publicSearchDraft, snapshotSearchDraft, validateSearch, type GallerySource, type ReferencePhotoView, type SearchDraft, type SearchMode } from './features/search/model'
+import { canUseLostReferenceSearch, LOST_REFERENCE_UNAVAILABLE, LostReferenceRun } from './features/search/lost-reference-run'
 import { loadGallery, saveGallery } from './features/search/gallery-store'
 import { prepareGallerySelection } from './features/search/gallery-deduplication'
 import type { GalleryImportOptions, GalleryImportResult } from './features/search/useGalleryImport'
 import { prepareFileLocations, rememberFileLocations, rememberNativeFileLocations, type FileLocationAssignment } from './features/search/file-location-model'
 import { flushPendingBookmarks } from './features/workspace/bookmarks'
 import HomeCover from './features/landing/HomeCover'
+import type { HomeEntry, HomeMotionControls, HomeVisualHandle } from './features/landing/HomeVisual'
+import { useHomeKeyCopy } from './features/landing/useHomeKeyCopy'
+import type { HomeKeyCopy } from './features/landing/home-key-copies'
+import { discoveryFlags } from './features/discovery/flags'
+import PublicDiscovery from './features/discovery/PublicDiscovery'
+import { RecentViewsProvider } from './features/discovery/RecentViews'
 import WorkspaceRouter from './features/workspace/WorkspaceRouter'
 import { useAuth } from './features/auth/AuthContext'
 import { browserScope, type BrowserScope } from './features/auth/browser-scope'
 import { initialValuables, localPhotoId, type AppPhoto, type Valuable } from './features/workspace/data'
+import RouteTransition from './features/motion/RouteTransition'
 import './styles/pages.css'
 
 const modePaths = { gallery: '/gallery', lost: '/lost-found' } as const
+const modeTabOrder = ['lost', 'gallery'] as const
 const LAST_SEARCH_PATH_KEY = 'geugeo-eodi:last-search-path'
 const LAST_DIRECT_SEARCH_PATH_KEY = 'geugeo-eodi:last-direct-search-path'
-type Overlay = 'menu' | 'disconnect' | null
-type AccountSnapshot = { userId: number; items: Valuable[]; records: SearchRecord[] }
+type Overlay = 'menu' | 'account-menu' | 'logout' | 'disconnect' | null
+type AccountSnapshot = { userId: number }
 
 function readLastSearchPath(): '/gallery' | '/lost-found' {
   try { return window.localStorage.getItem(LAST_SEARCH_PATH_KEY) === '/lost-found' ? '/lost-found' : '/gallery' } catch { return '/gallery' }
@@ -46,12 +56,52 @@ function readLastDirectSearchPath(scope: BrowserScope | null): string {
 export default function App() {
   const { ready, user } = useAuth()
   const { pathname } = useLocation()
+  const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === 'black' ? 'black' : 'white')
+  const isHome = pathname === '/'
+  const homeKeyCopy = useHomeKeyCopy(theme, isHome)
+  const homeVisual = useRef<HomeVisualHandle>(null)
+  const [homePaused, setHomePaused] = useState(false)
+  const [homeEntry, setHomeEntry] = useState<HomeEntry | null>(() => isHome ? { theme, cancelled: false } : null)
+
+  // Give this visit one clock before the home artwork mounts. Account remounts share it.
+  if (isHome !== Boolean(homeEntry)) setHomeEntry(isHome ? { theme, cancelled: false } : null)
+
+  useLayoutEffect(() => {
+    if (homeEntry && homeEntry.theme !== theme) homeEntry.cancelled = true
+  }, [homeEntry, theme])
+
+  useEffect(() => {
+    if (!isHome) return
+    function restoreHome(event: PageTransitionEvent) {
+      if (event.persisted) setHomeEntry({ theme, cancelled: false })
+    }
+    window.addEventListener('pageshow', restoreHome)
+    return () => window.removeEventListener('pageshow', restoreHome)
+  }, [isHome, theme])
+
+  const homeMotion: HomeMotionControls = {
+    visual: homeVisual,
+    entry: homeEntry,
+    paused: homePaused,
+    togglePause: () => setHomePaused(value => !value),
+  }
   // Keep the OAuth callback mounted until it redirects to the signed-in workspace.
   const scope = ready && !pathname.startsWith('/auth/') ? browserScope(user?.id ?? null) : null
-  return <WorkspaceApp key={scope ?? 'auth'} scope={scope} />
+  return <>
+    <RecentViewsProvider key={scope ?? 'auth'} scope={scope}>
+      <WorkspaceApp scope={scope} theme={theme} onThemeChange={setTheme} homeKeyCopy={homeKeyCopy} homeMotion={homeMotion} />
+    </RecentViewsProvider>
+    <RouteTransition theme={theme} paused={homePaused} homeVisual={homeVisual} />
+  </>
 }
 
-function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
+function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: {
+  scope: BrowserScope | null
+  theme: Theme
+  onThemeChange: (theme: Theme) => void
+  homeKeyCopy: HomeKeyCopy
+  homeMotion: HomeMotionControls
+}) {
   const { pathname, search, key: locationKey } = useLocation()
   const navigate = useNavigate()
   const mode: SearchMode = pathname.startsWith('/lost-found') ? 'lost' : 'gallery'
@@ -62,52 +112,64 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
   // 상세 페이지가 직접 찾기에서 열렸으면 헤더도 직접 찾기 흐름으로 표시한다.
   const fromDirectSearch = new URLSearchParams(search).get('back')?.startsWith('/direct-search') ?? false
   const [drafts, setDrafts] = useState<Record<SearchMode, SearchDraft>>({ gallery: { query: '', photo: null }, lost: { query: '', photo: null } })
+  const lostReference = useRef<LostReferenceRun | null>(null)
+  const currentBoundary = useRef({ scope, locationKey })
   const [errors, setErrors] = useState<Record<SearchMode, string>>({ gallery: '', lost: '' })
   const [storedGallery, setStoredGallery] = useState<GallerySource | null | undefined>(undefined)
   const [galleryLoaded, setGalleryLoaded] = useState(false)
   const [galleryChanged, setGalleryChanged] = useState(false)
-  const guestHistory = useGuestHistory(scope === 'guest')
-  const [accountRecords, setAccountRecords] = useState<SearchRecord[]>([])
+  const browserHistory = useBrowserHistory(scope)
   const searchSubmitted = useRef(false)
   const [autoRankRecordId, setAutoRankRecordId] = useState<string | null>(null)
   const [galleryRankSeed, setGalleryRankSeed] = useState(0)
   const [galleryError, setGalleryError] = useState('')
   const [showGalleryManager, setShowGalleryManager] = useState(false)
   const [overlay, setOverlay] = useState<Overlay>(null)
+  const [logoutBusy, setLogoutBusy] = useState(false)
+  const [logoutError, setLogoutError] = useState('')
   const [announcement, setAnnouncement] = useState('')
-  const { user, authenticated: session, ready, signOut } = useAuth()
+  const { user, authenticated: session, ready, signOut, refreshSession } = useAuth()
   const [items, setItems] = useState<Valuable[]>(initialValuables)
   const [contentError, setContentError] = useState('')
   const [accountLoadError, setAccountLoadError] = useState('')
   const [accountLoadAttempt, setAccountLoadAttempt] = useState(0)
-  const itemsRef = useRef(items)
-  const recordsRef = useRef(accountRecords)
   const loadedAccount = useRef<AccountSnapshot | null>(null)
   const accountWrites = useRef(Promise.resolve())
   const [settledUserId, setSettledUserId] = useState<number | null>(null)
-  const accountReady = !!user && loadedAccount.current?.userId === user.id
   const accountLoading = !!user && settledUserId !== user.id
-  const historyReady = ready && (session ? !accountLoading : guestHistory.ready)
-  const records = session
-    ? accountReady ? [...accountRecords].sort((a, b) => b.createdAt - a.createdAt) : []
-    : guestHistory.records
-  const setRecords = session ? setAccountRecords : guestHistory.setRecords
-  const restoredGallery = records.find(record => record.mode === 'gallery' && record.gallery?.files.length)?.gallery ?? null
-  const galleryRestored = galleryLoaded && (storedGallery !== undefined || historyReady)
-  const gallery = galleryRestored ? storedGallery === undefined ? restoredGallery : storedGallery : null
+  const historyReady = ready && browserHistory.ready
+  const records = [...browserHistory.records].sort((a, b) => b.createdAt - a.createdAt)
+  const gallery = storedGallery ?? null
   const textarea = useRef<HTMLTextAreaElement>(null)
   const draft = drafts[mode]
   const error = errors[mode]
   const needsGallery = mode === 'gallery' && (!gallery || showGalleryManager)
-  const showGalleryConnectionGuide = mode === 'gallery' && galleryRestored && !gallery
+  const showGalleryConnectionGuide = mode === 'gallery' && galleryLoaded && !gallery
 
   useEffect(() => {
-    if (isHome) document.title = '그거어디? — 내 사진 · 내 물건 찾기'
-    else if (isInputPage) document.title = copy[mode].name + ' — 그거어디?'
+    if (isHome) document.title = '다시찾다. — 내 사진 · 내 물건 찾기'
+    else if (isInputPage) document.title = copy[mode].name + ' — 다시찾다.'
     window.scrollTo(0, 0)
   }, [mode, isHome, isInputPage, pathname])
 
   useEffect(() => { searchSubmitted.current = false }, [locationKey])
+
+  useLayoutEffect(() => {
+    const changedScope = currentBoundary.current.scope !== scope
+    currentBoundary.current = { scope, locationKey }
+    const reference = lostReference.current
+    if (reference && (reference.scope !== scope || (
+      locationKey !== reference.sourceKey
+      && !((pathname === '/lost-found/results' || pathname.startsWith('/lost-found/results/'))
+        && new URLSearchParams(search).get('record') === reference.recordId)
+    ))) {
+      reference.release()
+      lostReference.current = null
+    }
+    if (changedScope) setDrafts(previous => getReferencePhotos(previous.lost).length
+      ? { ...previous, lost: publicSearchDraft(previous.lost) } : previous)
+  }, [locationKey, pathname, scope, search])
+  useEffect(() => () => lostReference.current?.release(), [])
 
   // 해제 예정으로 남아 있던 북마크는 페이지를 떠날 때 정리한다.
   useEffect(() => { if (scope) flushPendingBookmarks(scope) }, [pathname, search, scope])
@@ -128,8 +190,12 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
     try { window.localStorage.setItem(LAST_DIRECT_SEARCH_PATH_KEY + ':' + scope, next) } catch { /* Storage is optional. */ }
   }, [pathname, search, lastDirectSearchPath, scope])
 
-  useEffect(() => { itemsRef.current = items }, [items])
-  useEffect(() => { recordsRef.current = accountRecords }, [accountRecords])
+  useEffect(() => {
+    // Local reference previews do not follow the user into another screen or scope.
+    if (pathname === '/lost-found') return
+    setDrafts(previous => getReferencePhotos(previous.lost).length
+      ? { ...previous, lost: publicSearchDraft(previous.lost) } : previous)
+  }, [pathname])
 
   // 연결한 폴더·사진은 브라우저에 보관해 페이지 이동과 새로고침 후에도 되살린다.
   useEffect(() => {
@@ -145,99 +211,120 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
 
   useEffect(() => {
     if (!scope || !galleryChanged || storedGallery === undefined) return
-    void saveGallery(scope, storedGallery)
+    const controller = new AbortController()
+    void saveGallery(scope, storedGallery, controller.signal)
+    return () => controller.abort()
   }, [scope, galleryChanged, storedGallery])
 
   useEffect(() => {
-    if (!galleryRestored || storedGallery !== undefined || !restoredGallery) return
-    setStoredGallery(previous => previous === undefined ? restoredGallery : previous)
-    setGalleryChanged(true)
-  }, [galleryRestored, restoredGallery, storedGallery])
-
-  useEffect(() => {
     if (!scope || !user) return
-    let active = true
+    const controller = new AbortController()
     loadedAccount.current = null
-    setAccountLoadError('')
-    void fetchContent(user.id).then(account => {
-      if (!active) return
-      const restored = deserializeContent(account)
-      loadedAccount.current = { userId: user.id, items: restored.items, records: restored.records }
-      setItems(restored.items)
-      setAccountRecords(restored.records)
+    void fetchValuables(user.id, controller.signal).then(valuables => {
+      if (controller.signal.aborted) return
+      setItems(valuables.map(deserializeValuable))
+      loadedAccount.current = { userId: user.id }
+      setAccountLoadError('')
       setContentError('')
     }).catch(reason => {
-      if (!active) return
-      setAccountLoadError(reason instanceof Error ? reason.message : '계정 내용을 불러오지 못했어요.')
-    }).finally(() => { if (active) setSettledUserId(user.id) })
-    return () => { active = false; loadedAccount.current = null }
-  }, [scope, user?.id, accountLoadAttempt])
+      if (controller.signal.aborted) return
+      setAccountLoadError(accountLoadMessage(reason))
+      if (reason instanceof ContentApiError && (reason.status === 401 || reason.code === 'account_changed')) {
+        void refreshSession(true)
+      }
+    }).finally(() => { if (!controller.signal.aborted) setSettledUserId(user.id) })
+    return () => { controller.abort(); loadedAccount.current = null }
+  }, [scope, user?.id, accountLoadAttempt, refreshSession])
 
   function retryAccountLoad() {
+    if (!user || accountLoading) return
     setSettledUserId(null)
     setAccountLoadAttempt(attempt => attempt + 1)
   }
 
-  // The account endpoint replaces the entire payload. Send writes in order so
-  // search history and view timestamps cannot overwrite an item save.
-  function writeAccount(account: AccountSnapshot, updateItems?: (previous: Valuable[]) => Valuable[]) {
+  function openLogout() {
+    setLogoutError('')
+    setOverlay('logout')
+  }
+
+  async function confirmLogout() {
+    if (logoutBusy) return
+    setLogoutBusy(true)
+    setLogoutError('')
+    try {
+      await signOut()
+      setOverlay(null)
+      navigate('/', { replace: true })
+    } catch {
+      setLogoutError('서버에서 세션이 종료됐는지 확인하지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.')
+    } finally {
+      setLogoutBusy(false)
+    }
+  }
+
+  function changeValuable(action: (userId: number, checkAccount: () => void) => Promise<void>) {
+    const account = loadedAccount.current
+    const checkAccount = () => {
+      if (!user || account?.userId !== user.id || loadedAccount.current !== account) {
+        throw new Error('보관함을 다시 불러온 뒤 시도해 주세요.')
+      }
+    }
     const write = accountWrites.current.then(async () => {
-      const checkAccount = () => {
-        if (loadedAccount.current !== account) throw new Error('로그인 상태를 다시 확인해 주세요.')
-      }
       checkAccount()
-      const previous = itemsRef.current
-      const recordsToSave = recordsRef.current
-      const nextItems = updateItems ? updateItems(previous) : previous
-      if (!updateItems && account.items === nextItems && account.records === recordsToSave) return
-      const payload = await serializeContent(nextItems, recordsToSave)
+      await action(account!.userId, checkAccount)
       checkAccount()
-      await saveContent(account.userId, payload)
-      checkAccount()
-      account.items = nextItems
-      account.records = recordsToSave
-      if (updateItems) {
-        const committed = itemsRef.current === previous ? nextItems : updateItems(itemsRef.current)
-        itemsRef.current = committed
-        setItems(committed)
-      }
       setContentError('')
     })
     accountWrites.current = write.catch(() => undefined)
     return write
   }
 
-  async function saveValuables(updateItems: (previous: Valuable[]) => Valuable[]) {
-    const account = loadedAccount.current
-    if (!user || account?.userId !== user.id) throw new Error('보관함을 다시 불러온 뒤 시도해 주세요.')
-    await writeAccount(account, updateItems)
-  }
-
   function saveValuable(item: Valuable) {
-    return saveValuables(previous => previous.some(value => value.id === item.id)
-      ? previous.map(value => value.id === item.id ? { ...item, viewedAt: value.viewedAt ?? item.viewedAt } : value)
-      : [...previous, item])
+    return changeValuable(async (userId, checkAccount) => {
+      const payload = await serializeValuable(item)
+      checkAccount()
+      await putValuable(userId, payload)
+      checkAccount()
+      setItems(previous => previous.some(value => value.id === item.id)
+        ? previous.map(value => value.id === item.id ? { ...item, viewedAt: value.viewedAt ?? item.viewedAt } : value)
+        : [...previous, item])
+    })
   }
 
-  useEffect(() => {
-    const account = loadedAccount.current
-    if (!user || account?.userId !== user.id || (items === account.items && accountRecords === account.records)) return
-    let active = true
-    const timer = window.setTimeout(() => {
-      void writeAccount(account)
-        .catch(reason => { if (active) setContentError(reason instanceof Error ? reason.message : '계정에 저장하지 못했어요.') })
-    }, 400)
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [items, accountRecords, user?.id])
+  function removeValuable(id: string) {
+    return changeValuable(async (userId, checkAccount) => {
+      await deleteValuable(userId, id)
+      checkAccount()
+      setItems(previous => previous.filter(value => value.id !== id))
+    })
+  }
+
+  function markValuableViewed(id: string) {
+    void changeValuable(async (userId, checkAccount) => {
+      const { viewedAt } = await viewValuable(userId, id)
+      checkAccount()
+      setItems(previous => previous.map(value => value.id === id ? { ...value, viewedAt } : value))
+    }).catch(() => setContentError('보관함의 마지막 조회 시간을 저장하지 못했어요.'))
+  }
 
   function updateRecord(id: string, update: (previous: SearchRecord[]) => SearchRecord[]) {
-    if (records.some(record => record.id === id)) setRecords(update)
+    if (records.some(record => record.id === id)) browserHistory.setRecords(update)
+  }
+
+  function saveGalleryResult(id: string, galleryResult: GalleryRankSnapshot) {
+    updateRecord(id, previous => previous.map(record => {
+      if (record.id !== id || record.mode !== 'gallery') return record
+      const ids = uniqueGalleryItems((record.gallery?.files ?? []).map(file => ({ id: localPhotoId(file) }))).map(({ id }) => id)
+      const referenceId = record.draft.photo ? localPhotoId(record.draft.photo) : ''
+      return galleryResult.signature === galleryRankSignature(record.draft.query, referenceId, ids)
+        ? { ...record, galleryResult } : record
+    }))
   }
 
   function deleteRecord(id: string) {
     clearGalleryRankSnapshot(id)
     clearLostResultsSnapshot('record:' + id)
-    updateRecord(id, previous => removeSearchRecord(previous, id))
+    browserHistory.setRecords(previous => removeSearchRecord(previous, id))
   }
 
   function changeDraft(patch: Partial<SearchDraft>) {
@@ -266,14 +353,14 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
   function handleModeKeys(event: KeyboardEvent<HTMLDivElement>) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
-    const next = event.key === 'Home' ? 'gallery' : event.key === 'End' ? 'lost' : mode === 'gallery' ? 'lost' : 'gallery'
+    const next = event.key === 'Home' ? modeTabOrder[0] : event.key === 'End' ? modeTabOrder[1] : mode === modeTabOrder[0] ? modeTabOrder[1] : modeTabOrder[0]
     changeMode(next); requestAnimationFrame(() => document.getElementById('mode-' + next)?.focus())
   }
 
   function submit(nextDraft: SearchDraft = draft, authorizeContextRank = false) {
-    if (searchSubmitted.current) return
-    if (!historyReady || (session && !accountReady)) {
-      setErrors(previous => ({ ...previous, [mode]: accountLoadError || '검색 기록을 불러오고 있어요. 잠시 뒤 다시 검색해 주세요.' }))
+    if (searchSubmitted.current || currentBoundary.current.scope !== scope || currentBoundary.current.locationKey !== locationKey) return
+    if (!browserHistory.ready) {
+      setErrors(previous => ({ ...previous, [mode]: '검색 기록을 불러오고 있어요. 잠시 뒤 다시 검색해 주세요.' }))
       return
     }
     const problem = validateSearch(mode, nextDraft, gallery)
@@ -282,11 +369,19 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
       if (problem === 'gallery') openGallery(); else textarea.current?.focus()
       return
     }
-    const record = createSearchRecord(mode, nextDraft, gallery)
+    const referenceFiles = mode === 'lost' ? getReferencePhotos(nextDraft) : []
+    if (referenceFiles.length && (!scope || !canUseLostReferenceSearch())) {
+      setErrors(previous => ({ ...previous, lost: LOST_REFERENCE_UNAVAILABLE }))
+      return
+    }
+    const savedDraft = mode === 'lost' ? publicSearchDraft({ ...nextDraft, referenceSearch: !!referenceFiles.length }) : snapshotSearchDraft(mode, nextDraft)
+    const record = createSearchRecord(mode, savedDraft, gallery)
+    lostReference.current?.release()
+    lostReference.current = referenceFiles.length && scope ? new LostReferenceRun(record.id, scope, locationKey, referenceFiles) : null
     searchSubmitted.current = true
-    setRecords(previous => [record, ...previous])
-    setDrafts(previous => ({ ...previous, [mode]: snapshotSearchDraft(mode, nextDraft) }))
-    setAutoRankRecordId(mode === 'lost' && authorizeContextRank ? record.id : null)
+    browserHistory.setRecords(previous => [record, ...previous])
+    setDrafts(previous => ({ ...previous, [mode]: savedDraft }))
+    setAutoRankRecordId(mode === 'lost' && (authorizeContextRank || referenceFiles.length) ? record.id : null)
     if (mode === 'gallery') setGalleryRankSeed(value => value + 1)
     navigate(recordPath(record))
   }
@@ -323,19 +418,27 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
     if (params.toString() !== search.replace(/^\?/, '')) navigate({ pathname, search: params.toString() }, { replace: true })
   }
   function commitLostSearch(id: string | null, nextDraft: SearchDraft, authorizeContextRank = false) {
+    if (currentBoundary.current.scope !== scope || currentBoundary.current.locationKey !== locationKey) return
+    const referenceFiles = getReferencePhotos(nextDraft)
+    const savedDraft = publicSearchDraft({ ...nextDraft, referenceSearch: !!referenceFiles.length })
+    if ((!savedDraft.query && !referenceFiles.length) || (referenceFiles.length && (!scope || !canUseLostReferenceSearch()))) return
+    if (!id && !historyReady) return
     let recordId = id
     if (id) {
       clearLostResultsSnapshot('record:' + id)
-      updateRecord(id, previous => overwriteLostSearch(previous, id, nextDraft))
+      lostReference.current?.release()
+      lostReference.current = referenceFiles.length && scope ? new LostReferenceRun(id, scope, locationKey, referenceFiles) : null
+      updateRecord(id, previous => overwriteLostSearch(previous, id, savedDraft))
     }
     else {
-      const next = createSearchRecord('lost', nextDraft, null)
+      const next = createSearchRecord('lost', savedDraft, null)
       recordId = next.id
-      if (!historyReady || (session && !accountReady)) return
-      setRecords(previous => [next, ...previous]); navigate(recordPath(next))
+      lostReference.current?.release()
+      lostReference.current = referenceFiles.length && scope ? new LostReferenceRun(next.id, scope, locationKey, referenceFiles) : null
+      browserHistory.setRecords(previous => [next, ...previous]); navigate(recordPath(next))
     }
-    setDrafts(previous => ({ ...previous, lost: snapshotSearchDraft('lost', nextDraft) }))
-    setAutoRankRecordId(authorizeContextRank ? recordId : null)
+    setDrafts(previous => ({ ...previous, lost: savedDraft }))
+    setAutoRankRecordId(authorizeContextRank || referenceFiles.length ? recordId : null)
   }
   function returnFromGallery() {
     setShowGalleryManager(false)
@@ -352,6 +455,9 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
     signal.throwIfAborted()
     const source = collectGallery(selection.files)
     if (!source) return { added: 0, duplicateCount: selection.duplicateCount, error: '선택한 항목에서 이미지를 찾지 못했어요. 다른 사진이나 폴더를 골라 주세요.' }
+    if (scope) await import('./features/search/browser-gallery-index')
+      .then(({ activateBrowserGalleryIndex }) => activateBrowserGalleryIndex(scope)).catch(() => {})
+    signal.throwIfAborted()
     const connected = new Set(source.files)
     rememberFileLocations(locations.filter(location => connected.has(location.file)))
     rememberNativeFileLocations(options?.nativeLocations?.filter(location => connected.has(location.file)) ?? [])
@@ -379,15 +485,16 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
   }
 
   function disconnectGallery() {
-    for (const record of records) if (record.mode === 'gallery') clearGalleryRankSnapshot(record.id)
-    if (!session || accountReady) setRecords(disconnectGalleryHistory)
+    if (scope) void import('./features/search/browser-gallery-index')
+      .then(({ clearBrowserGalleryIndex }) => clearBrowserGalleryIndex(scope)).catch(() => {})
     setStoredGallery(null); setGalleryChanged(true); setShowGalleryManager(false)
     setGalleryError(''); setOverlay(null)
-    setAnnouncement('갤러리 연결과 갤러리 검색 기록을 지웠어요. 원본은 그대로예요.')
+    setAnnouncement('갤러리 연결을 해제했어요. 찾은 기록에서 결과를 다시 볼 수 있어요.')
     requestAnimationFrame(() => document.getElementById('gallery-connect-heading')?.focus())
   }
 
   async function transferPhoto(photos: readonly AppPhoto[]) {
+    const boundary = currentBoundary.current
     const selected = photos.slice(0, MAX_LOST_REFERENCE_PHOTOS)
     if (!selected.length) throw new Error('photo unavailable')
     const files = await Promise.all(selected.map(async photo => {
@@ -400,33 +507,37 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
       if (!file) throw new Error('photo unavailable')
       return file
     }))
+    if (currentBoundary.current !== boundary) return
     setDrafts(previous => ({ ...previous, lost: { query: '', photo: files[0], photos: files, photoViews: selected.map(photo => photo.photoView ?? 'unspecified') } })); setErrors(previous => ({ ...previous, lost: '' }))
-    setAnnouncement(`선택한 사진 ${files.length}장을 참고 사진으로 추가했어요.`); navigate('/lost-found')
+    setAnnouncement(`참고 사진 ${files.length}장을 선택했어요.`); navigate('/lost-found')
   }
 
-  const utilityNavigation = <><NavLink to="/history" onClick={() => setOverlay(null)}>찾은 기록</NavLink><NavLink to="/valuables" onClick={() => setOverlay(null)}>사진 등록해 두기</NavLink><NavLink to="/settings" onClick={() => setOverlay(null)}>설정</NavLink></>
+  const utilityNavigation = <><NavLink to="/history" onClick={() => setOverlay(null)}>찾은 기록</NavLink>{discoveryFlags.recentViews && <NavLink to="/recent" onClick={() => setOverlay(null)}>최근 본</NavLink>}<NavLink to="/valuables" onClick={() => setOverlay(null)}>사진 등록해 두기</NavLink><NavLink to="/settings" onClick={() => setOverlay(null)}>설정</NavLink></>
   return <div className={isHome ? 'app-shell app-shell--cover' : isInputPage ? 'app-shell app-shell--search' : 'app-shell app-shell--content'}><a className="skip-link" href="#main-content">본문으로 바로 가기</a>
-    <header className="site-header"><div className="site-header__inner"><Link className="brand" to="/" aria-label="그거어디? 홈"><span>그거어디<span className="brand__question">?</span></span></Link><NavLink className={({ isActive }) => 'brand-description' + (isActive && !fromDirectSearch ? ' active' : '')} to={lastSearchPath} aria-label="내 사진 · 내 물건 찾기 검색으로 이동">내 사진 · 내 물건 찾기</NavLink><NavLink className={({ isActive }) => 'header-direct-link' + (isActive || fromDirectSearch ? ' active' : '')} to={lastDirectSearchPath}>직접 찾기</NavLink>
-      <nav className="desktop-nav" aria-label="주 메뉴">{utilityNavigation}</nav><div className="header-actions"><Link className="login-link" to={session ? '/account' : '/auth/login'}>{session ? (user?.nickname ?? '내 계정') : '로그인'}</Link><button type="button" className="icon-button menu-toggle" aria-label="메뉴 열기" aria-haspopup="dialog" onClick={() => setOverlay('menu')}><Menu /></button></div></div></header>
+    <header className="site-header"><div className="site-header__inner"><Link className="brand" to="/" aria-label="다시찾다. 홈"><span>다시찾다<span className="brand__point">.</span></span></Link><NavLink className={({ isActive }) => 'brand-description' + (isActive && !fromDirectSearch ? ' active' : '')} to={lastSearchPath} aria-label="내 사진 · 내 물건 찾기 검색으로 이동">내 사진 · 내 물건 찾기</NavLink><NavLink className={({ isActive }) => 'header-direct-link' + (isActive || fromDirectSearch ? ' active' : '')} to={lastDirectSearchPath}>직접 찾기</NavLink>
+      <nav className="desktop-nav" aria-label="주 메뉴">{utilityNavigation}</nav><div className="header-actions"><ThemeToggle theme={theme} onChange={onThemeChange} />{session
+        ? <><button type="button" className="login-link desktop-account-trigger" aria-label="계정 메뉴 열기" aria-haspopup="dialog" aria-expanded={overlay === 'account-menu'} onClick={() => setOverlay('account-menu')}>{user?.nickname ?? '내 계정'}</button><Link className="login-link mobile-account-link" to="/account">{user?.nickname ?? '내 계정'}</Link></>
+        : <Link className="login-link" to="/auth/login">로그인</Link>}<button type="button" className="icon-button menu-toggle" aria-label="메뉴 열기" aria-haspopup="dialog" onClick={() => setOverlay('menu')}><Menu /></button></div></div></header>
     {isInputPage && <nav className="mode-bar" aria-label="검색 기능"><div className="mode-bar__inner"><div className="mode-tabs" role="tablist" aria-label="검색 방식 선택" onKeyDown={handleModeKeys}>
-      {(['gallery', 'lost'] as const).map(item => <button type="button" key={item} id={'mode-' + item} role="tab" aria-selected={mode === item} aria-controls="search-panel" tabIndex={mode === item ? 0 : -1} onClick={() => changeMode(item)}>{item === 'gallery' ? <Images aria-hidden="true" /> : <SearchModeIcon />}<span className="mode-label">{copy[item].name}</span></button>)}
+      {modeTabOrder.map(item => <button type="button" key={item} id={'mode-' + item} role="tab" aria-selected={mode === item} aria-controls="search-panel" tabIndex={mode === item ? 0 : -1} onClick={() => changeMode(item)}>{item === 'gallery' ? <Images aria-hidden="true" /> : <SearchModeIcon />}<span className="mode-label">{copy[item].name}</span></button>)}
     </div></div></nav>}
-    {isHome ? <HomeCover /> : isInputPage ? <main id="main-content" className="search-workspace">
+    {isHome ? <HomeCover keyCopy={homeKeyCopy} theme={theme} homeMotion={homeMotion} galleryConnected={Boolean(gallery)}
+      discovery={discoveryFlags.publicFeed && scope ? <PublicDiscovery records={records} valuables={items} theme={theme} homeMotion={homeMotion} /> : undefined} /> : isInputPage ? <main id="main-content" className="search-workspace">
       <section className="search-area" aria-labelledby="page-heading">
         <div className="page-intro">
-          <h1 id="page-heading">{needsGallery ? galleryRestored ? '사진을 연결해 주세요' : '갤러리에서 사진 찾기' : copy[mode].title}</h1>
-          <p>{needsGallery ? '연결하면 갤러리 전체에서 사진을 찾을 수 있어요.' : copy[mode].description}</p>
+          <h1 id="page-heading">{needsGallery ? galleryLoaded ? '사진을 연결해 주세요' : '갤러리에서 사진 찾기' : copy[mode].title}</h1>
+          {!needsGallery && mode === 'gallery' && <p>{copy.gallery.description}</p>}
         </div>
         <div id="search-panel" className={needsGallery && !showGalleryConnectionGuide ? 'search-area__panel search-area__panel--connect' : 'search-area__panel'} role="tabpanel" aria-labelledby={'mode-' + mode}>
           <div className="search-area__main">
-            {mode === 'gallery' && !galleryRestored ? <p role="status">연결한 갤러리를 불러오고 있어요.</p>
+            {mode === 'gallery' && !galleryLoaded ? <p role="status">연결한 갤러리를 불러오고 있어요.</p>
               : needsGallery ? <GalleryConnection gallery={gallery} error={galleryError} onConnect={connectGallery} onCancel={returnFromGallery} onDisconnect={() => setOverlay('disconnect')} /> : <>
               <div className={mode === 'gallery' ? 'search-scope' : 'search-scope search-scope--public'}>
                 <div className="gallery-scope__header">
                   <div className="search-scope__text">
-                    <span className="search-scope__label">검색 대상</span>
-                    <strong>{mode === 'gallery' ? '연결한 갤러리 전체' : copy.publicScope}</strong>
-                    {mode === 'gallery' && gallery && <small>{gallery.name} · {gallery.files.length.toLocaleString('ko-KR')}장</small>}
+                    <strong>{mode === 'gallery' && gallery
+                      ? gallery.name + ' · ' + gallery.files.length.toLocaleString('ko-KR') + '장'
+                      : copy.publicScope}</strong>
                   </div>
                   {mode === 'gallery' && <div className="gallery-scope__actions">
                     <button type="button" className="scope-action" onClick={openGallery}><FolderOpen aria-hidden="true" /><span>갤러리 관리</span><ChevronRight aria-hidden="true" /></button>
@@ -437,10 +548,12 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
               <SearchComposer mode={mode} draft={draft} textareaRef={textarea} error={error} onDraft={changeDraft} onSubmit={submit} onError={message => setErrors(previous => ({ ...previous, [mode]: message }))} />
               {error && <p id="search-error" role="alert" className="form-error">{error}</p>}
               <div className="search-notes">
-                <p className="scope-note"><ShieldCheck aria-hidden="true" /><span>{mode === 'gallery' ? copy.aiNotice : copy.publicLimit}</span></p>
                 <details className="privacy-details">
-                  <summary>데이터 처리 자세히 보기</summary>
-                  <p>{mode === 'lost' ? 'AI 검색 요청에 입력한 내용과 참고 사진을 사용해요. 공개된 습득물 기록과 비교해 후보를 보여줘요.' : 'AI 비교 요청에 입력한 내용과 비교할 사진을 사용해요. 기기에 있는 파일은 그대로 유지해요.'}</p>
+                  <summary>사진 처리 안내</summary>
+                  <p>{mode === 'lost' ? canUseLostReferenceSearch()
+                    ? '참고 사진은 검색할 때만 이 기기에서 비교해요. 사진과 벡터는 기록에 저장하지 않아요.'
+                    : '입력한 글로 공개 습득물 목록을 검색해요. 이 환경에서 참고 사진은 미리 보기에만 사용해요.'
+                    : '연결한 사진은 이 기기에서 분석해요. 검색 기록은 이 브라우저에 저장해요.'}</p>
                 </details>
               </div>
               {mode === 'gallery' && <div className="search-gallery-preview"><GalleryPreview key={gallery?.files[0] ? localPhotoId(gallery.files[0]) : 'disconnected'} gallery={gallery} onAdd={addGallery} /></div>}
@@ -449,23 +562,30 @@ function WorkspaceApp({ scope }: { scope: BrowserScope | null }) {
           </div>
           {showGalleryConnectionGuide && <figure className="gallery-connection-guide">
             <img src="/brand/gallery-folder-guide.webp" width={880} height={660} alt="인화 사진이 담긴 폴더" />
-            <figcaption>폴더를 연결하면 하위 폴더의 사진도 함께 찾아요.</figcaption>
           </figure>}
           {!needsGallery && <SearchExample mode={mode} />}
         </div>
       </section>
     </main>
-      : <WorkspaceRouter gallery={gallery} galleryReady={galleryRestored} historyReady={historyReady} authReady={ready} accountLoading={accountLoading} accountLoadError={accountLoadError} onRetryAccountLoad={retryAccountLoad} drafts={drafts} records={records} autoRankRecordId={autoRankRecordId} galleryRankSeed={galleryRankSeed} onConsumeAiRankConsent={recordId => setAutoRankRecordId(current => current === recordId ? null : current)} onDeleteRecord={deleteRecord} onEditRecord={record => { setDrafts(previous => ({ ...previous, [record.mode]: snapshotSearchDraft(record.mode, record.draft) })); navigate(modePaths[record.mode]) }} session={session} items={items} onOpenGallery={openGallery} onAddGallery={addGallery} onDisconnect={disconnectGallery}
+      : <WorkspaceRouter gallery={gallery} galleryReady={galleryLoaded} historyReady={historyReady} authReady={ready} accountLoading={accountLoading} accountLoadError={accountLoadError} onRetryAccountLoad={retryAccountLoad} drafts={drafts} records={records} autoRankRecordId={autoRankRecordId} galleryRankSeed={galleryRankSeed} galleryScope={scope} onSaveGalleryResult={saveGalleryResult} onConsumeAiRankConsent={recordId => setAutoRankRecordId(current => current === recordId ? null : current)} onDeleteRecord={deleteRecord} onEditRecord={record => { setDrafts(previous => ({ ...previous, [record.mode]: snapshotSearchDraft(record.mode, record.draft) })); navigate(modePaths[record.mode]) }} session={session} items={items} onOpenGallery={openGallery} onAddGallery={addGallery} onDisconnect={disconnectGallery}
         onAssistantChange={(id, patch) => updateRecord(id, previous => updateSearchAssistant(previous, id, patch))} onRefineRecord={(parent, assistant) => parent.mode === 'lost' ? refineLostSearch(parent, assistant) : refineGallerySearch(parent, assistant)}
-        onCommitGallerySearch={commitGallerySearch} onCommitLostSearch={commitLostSearch}
-        onLogout={() => { void signOut() }} onSave={saveValuable}
-        onDelete={id => saveValuables(previous => previous.filter(value => value.id !== id))} onView={id => setItems(previous => previous.map(value => value.id === id ? { ...value, viewedAt: Date.now() } : value))} onTransfer={transferPhoto} />}
+        onCommitGallerySearch={commitGallerySearch} onCommitLostSearch={commitLostSearch} lostReference={lostReference.current?.scope === scope ? lostReference.current : null}
+        onUsePublicClues={query => { setDrafts(previous => ({ ...previous, lost: { query, photo: null } })); setErrors(previous => ({ ...previous, lost: '' })); navigate('/lost-found') }}
+        onLogout={openLogout} onSave={saveValuable}
+        onDelete={removeValuable} onView={markValuableViewed} onTransfer={transferPhoto} />}
     {contentError && <p className="content-sync-error" role="alert">{contentError}</p>}
-    {guestHistory.storageError && <p className="content-sync-error" role="alert">이 브라우저에 검색 기록을 저장하지 못했어요.</p>}
-    <footer className="site-footer"><p>그거어디? <span>내 사진 · 내 물건 찾기</span></p><div><Link to="/privacy">사진 처리 안내</Link></div></footer>
-    <Modal open={overlay !== null} focusKey={overlay ?? ''} title={overlay === 'disconnect' ? '갤러리 연결을 해제할까요?' : '메뉴'} onClose={() => setOverlay(null)}>
-      {overlay === 'menu' && <nav className="mobile-nav" aria-label="모바일 주 메뉴"><NavLink to="/gallery" onClick={() => setOverlay(null)}>{copy.gallery.name}</NavLink><NavLink to="/lost-found" onClick={() => setOverlay(null)}>{copy.lost.name}</NavLink><NavLink className={({ isActive }) => isActive || fromDirectSearch ? 'active' : ''} to={lastDirectSearchPath} onClick={() => setOverlay(null)}>직접 찾기</NavLink>{utilityNavigation}</nav>}
-      {overlay === 'disconnect' && <><p>연결 정보와 갤러리 검색 기록을 지워요. 기기의 원본은 삭제하지 않아요.</p><div className="button-row"><button type="button" className="button button--secondary" onClick={() => setOverlay(null)}>취소</button><button type="button" className="button button--danger" onClick={disconnectGallery}>갤러리 해제</button></div></>}
+    {browserHistory.storageError && <p className="content-sync-error" role="alert">이 브라우저에 검색 기록을 저장하지 못했어요.</p>}
+    <footer className="site-footer"><p>다시찾다. <span>내 사진 · 내 물건 찾기</span></p><div><Link to="/privacy">사진 처리 안내</Link></div></footer>
+    <Modal open={overlay !== null} focusKey={overlay ?? ''}
+      title={overlay === 'logout' ? '로그아웃할까요?' : overlay === 'account-menu' ? '계정 메뉴' : overlay === 'disconnect' ? '갤러리 연결을 해제할까요?' : '메뉴'}
+      closeDisabled={overlay === 'logout' && logoutBusy} onClose={() => setOverlay(null)}>
+      {overlay === 'menu' && <nav className="mobile-nav" aria-label="모바일 주 메뉴"><NavLink to="/gallery" onClick={() => setOverlay(null)}>{copy.gallery.name}</NavLink><NavLink to="/lost-found" onClick={() => setOverlay(null)}>{copy.lost.name}</NavLink><NavLink className={({ isActive }) => isActive || fromDirectSearch ? 'active' : ''} to={lastDirectSearchPath} onClick={() => setOverlay(null)}>직접 찾기</NavLink>{utilityNavigation}
+        {session && <><NavLink to="/account" onClick={() => setOverlay(null)}>내 계정</NavLink><button type="button" onClick={openLogout}>로그아웃</button></>}</nav>}
+      {overlay === 'account-menu' && <div className="button-row"><Link className="button button--secondary" to="/account" onClick={() => setOverlay(null)}>내 계정</Link><button type="button" className="button button--secondary" onClick={openLogout}><LogOut aria-hidden="true" />로그아웃</button></div>}
+      {overlay === 'logout' && <><p>계정에 등록한 사진과 이 브라우저의 검색 기록은 보관돼요.</p>
+        {logoutError && <p className="inline-error" role="alert">{logoutError}</p>}
+        <div className="button-row"><button type="button" className="button button--secondary" disabled={logoutBusy} onClick={() => setOverlay(null)}>취소</button><button type="button" className="button button--primary" disabled={logoutBusy} onClick={() => { void confirmLogout() }}>{logoutBusy ? '로그아웃 중…' : logoutError ? '다시 시도' : '로그아웃'}</button></div></>}
+      {overlay === 'disconnect' && <><p>갤러리 연결을 해제해도 찾은 기록에서 저장된 결과를 다시 볼 수 있어요.</p><div className="button-row"><button type="button" className="button button--secondary" onClick={() => setOverlay(null)}>취소</button><button type="button" className="button button--danger" onClick={disconnectGallery}>갤러리 해제</button></div></>}
     </Modal>
   </div>
 }

@@ -21,12 +21,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import ai_api, ai_pipeline, config, db, geo, image_similarity, kakao, local_vision, name_terms, police_api
-from . import public_photo_api, recovery, search_period, security
+from . import public_discovery, public_photo_api, recovery, search_intent, search_period, security, valuables_store
 from .schemas import (
     ACCOUNT_DELETE_CONFIRMATION,
     BrowseJobStart,
     BrowseJobStatus,
-    ContentPayload,
     DeleteAccountRequest,
     FindEmailRequest,
     FoundItemDetail,
@@ -60,7 +59,7 @@ VISUAL_MATCH_MIN = 40
 # 40점부터 사진 점수를 남기고, 50점부터 '사진 특징이 맞음'으로 등급도 올린다.
 VISUAL_STRONG_MIN = 50
 # 정렬 키·임계값·웹 참고 정책을 바꿀 때만 올린다. 캐시가 옛 규칙을 계속 쓰지 않게 한다.
-BROWSE_ALGO_VERSION = 22
+BROWSE_ALGO_VERSION = 27
 
 
 def _browse_page_cap(payload: "LostFoundBrowseRequest") -> int:
@@ -121,11 +120,11 @@ PIPELINE_ALGORITHMS = [
     {
         "id": "model-multimodal",
         "kind": "AI 모델",
-        "title": "공용 멀티모달 · gpt-6-luna",
+        "title": "외부 LLM·VLM · 정책상 제한",
         "pipeline": "search-prepare",
-        "summary": "현재 로컬 설정에서 말과 사진을 함께 해석하는 외부 모델이다.",
-        "input": ["검색 문장","사용자가 첨부한 F2 참고 사진","비교 대상 공개 사진·설명"],
-        "steps": ["F1에서 검색 문장을 정리하고, F2에서 참고 사진을 설명한 뒤 검색 계획을 만든다.","공개 사진 비교, 설명 재정렬, 검색어 다듬기에 같은 설정을 쓴다.","llm·vlm·vision 별칭은 모두 multimodal 역할로 연결된다."],
+        "summary": "과거 외부 LLM·VLM 실행 경로는 검색 개인정보 정책으로 차단돼 있다.",
+        "input": ["과거 계약의 검색 문장과 참고 사진"],
+        "steps": ["외부 경로는 서버에서 403으로 차단한다.","현재 검색은 로컬 단서 해석과 OpenCLIP 공개 사진 비교를 사용한다."],
         "output": "사진 설명 · 검색 계획 · 관련도 점수 · 다듬은 문구",
         "rules": [{"label":"제공자","value":"openai-compatible"},{"label":"호출","value":"/chat/completions · 구조화 응답"}],
         "code": ["backend/app/config.py","backend/app/ai_pipeline.py","backend/app/ai_graph.py"],
@@ -144,7 +143,7 @@ PIPELINE_ALGORITHMS = [
         "output": "512차원 벡터와 유사도 점수",
         "rules": [{"label":"사진↔사진 코사인 구간","value":"0.45–1.00"},{"label":"문장↔사진 코사인 구간","value":"0.10–0.45"}],
         "code": ["backend/app/image_similarity.py","backend/app/gallery_rank.py"],
-        "failure": "공개 사진 일부 분기는 외부 멀티모달로 넘어간다. 갤러리는 로컬 환경에서 점수 계산 실패를 처리한다.",
+        "failure": "사진을 비교하지 못한 경우 상태를 표시하고 확보한 텍스트 근거를 유지한다.",
         "scopes": ["전체","임베딩","점수 보정","모델 교체"],
         "related": ["model-yoloe","algo-gallery-compare","algo-visual-match","model-mobileclip"],
     },
@@ -154,8 +153,8 @@ PIPELINE_ALGORITHMS = [
         "title": "YOLOE · 공개 사진 관심 영역",
         "pipeline": "public-visual-match",
         "summary": "yoloe-11s-seg.pt 사전학습 가중치를 쓴다. 설정상 활성이고 로컬에서 실제 탐지를 실행했다.",
-        "input": ["공개 사진 또는 공개 검색의 참고 사진","품목의 탐지 라벨"],
-        "steps": ["로컬 비교 분기에서 객체 수와 종류를 탐지한다. VLM 집계가 쓰이는 경우 함께 판단한다.","객체 2개 이상 또는 종류 2가지 이상이고 요청 라벨과 유효한 영역이 맞으면 상자를 골라 잘라 비교한다.","공개 VLM 우선 경로와 갤러리 기본 경로는 YOLOE를 건너뛸 수 있다. 갤러리 기본 경로는 항상 직접 임베딩한다."],
+        "input": ["공개 후보 사진","품목의 탐지 라벨"],
+        "steps": ["로컬 공개 사진에서 객체를 탐지한다.","다중 객체 사진에서 요청 라벨과 유효한 영역이 맞으면 비교용 영역을 선택한다.","갤러리는 연결한 사진의 전체 이미지 임베딩을 사용한다."],
         "output": "선택적 비교용 크롭과 원본 후보",
         "rules": [{"label":"가중치","value":"yoloe-11s-seg.pt · 프로젝트 추가 학습 없음"},{"label":"로컬 샘플 관찰","value":"지갑·가방 탐지 실행 · 요청 라벨 크롭 미선택"}],
         "code": ["backend/app/local_vision.py","backend/app/ai_graph.py"],
@@ -184,8 +183,8 @@ PIPELINE_ALGORITHMS = [
         "title": "자연어·참고 사진 → 탐색 힌트",
         "pipeline": "search-prepare",
         "summary": "품목·고유명사·시각 특징·기간을 구조화한다. 사용자가 적용한 필터는 별도로 유지된다.",
-        "input": ["검색 문장","F2 참고 사진 최대 6장","현재 날짜"],
-        "steps": ["F2에 사진이 있으면 설명을 먼저 만들고, 검색 문장과 연결해 계획을 만든다.","apiKeywords·include·any·exclude·imageFeatures·기간 후보를 정리한다.","품목과 수식어를 분리해 탐색하되, 현재 후보 수집에는 키워드와 일부 품목 우선순위의 영향이 남는다."],
+        "input": ["검색 문장","직접 적용한 필터","현재 날짜"],
+        "steps": ["로컬 규칙으로 품목, 구별 단서, 장면, 장소를 분리한다.","공개 조회에서는 허용된 공개 이름과 품목을 기간 목록과 함께 사용한다.","F2 참고 사진은 브라우저에서 미리 본다."],
         "output": "AiSearchPlan과 공개 조회 단서",
         "rules": [{"label":"공개 탐색","value":"이름 조회와 품목 우선·기간 목록 조회를 병행"},{"label":"기간","value":"직접 선택한 기간 우선. 자연어로 말한 시점의 10일 전부터 오늘까지, 최대 6개월. 날짜가 없으면 최근 2개월."}],
         "code": ["backend/app/ai_graph.py","backend/app/ai_pipeline.py","backend/prompts/interpret_search.txt","frontend/src/features/search/ai-match-model.ts"],
@@ -228,14 +227,14 @@ PIPELINE_ALGORITHMS = [
         "kind": "알고리즘",
         "title": "공개 사진 · 멀티모달/로컬 점수",
         "pipeline": "public-visual-match",
-        "summary": "공개 후보 사진에만 시각 점수를 붙인다. 참조 이미지와 문장 양쪽을 활용할 수 있다.",
-        "input": ["공개 사진","참고 사진 또는 검색 텍스트","웹 참고 특징"],
-        "steps": ["VLM 우선이면 사진 원본을 외부 모델로 점수화한다. 로컬 분기는 선택적 YOLOE 크롭과 OpenCLIP을 사용한다.","F2는 한 차례 최대 96장, 12장씩 최대 두 요청을 병렬로 실행한다. 직접 찾기는 8장씩, 한 작업에서 최대 60장을 비교한다.","직접 찾기는 40점부터 사진 점수를 쓰고, 50점 이상이면 기존 약한 등급을 1로 올릴 수 있다."],
+        "summary": "검색 문장과 공개 후보 사진을 로컬 모델로 비교한다.",
+        "input": ["공개 후보 사진","검색 텍스트와 시각 단서"],
+        "steps": ["선택적 YOLOE 크롭과 OpenCLIP 비교를 수행한다.","F2와 직접 찾기 AI는 비교한 사진 점수를 누적하고 새 후보를 이어서 조회한다.","직접 찾기는 사진 점수와 공개 기록 단서를 등급에 반영한다."],
         "output": "공개 사진이 확인된 후보별 점수",
         "rules": [{"label":"직접 찾기 임계값","value":"40점 점수 채택 · 50점 등급 승격"},{"label":"조기 종료","value":"높은 점수에 도달했다는 이유로 스캔을 끝내는 규칙은 현재 제거"},{"label":"로컬 대체 분기","value":"갤러리와 공개 검색의 점수 규칙은 각각 적용"}],
         "code": ["backend/app/ai_graph.py","backend/app/image_similarity.py","backend/app/main.py","frontend/src/features/search/ai-match-model.ts"],
-        "failure": "VLM·CLIP 호출 실패와 사진 없는 후보를 기록하고, 확보한 후보를 유지한다.",
-        "scopes": ["전체","점수 기준","배치 크기","VLM·로컬 분기"],
+        "failure": "CLIP 비교 실패와 사진 없는 후보를 구분하고, 확보한 후보를 유지한다.",
+        "scopes": ["전체","점수 기준","배치 크기","로컬 분기"],
         "related": ["model-yoloe","algo-web-reference","algo-ranking"],
     },
     {
@@ -309,7 +308,7 @@ PIPELINE_ALGORITHMS = [
         "output": "종합 · 이미지 · 맥락 결과와 미리보기",
         "rules": [{"label":"처리 범위","value":"연결한 전체 사진 · 미리보기 4장 · 더보기 페이지 12장"},{"label":"저장","value":"브라우저 IndexedDB 파일·기록 · 벡터 메모리 캐시"}],
         "code": ["backend/app/gallery_rank.py","frontend/src/features/search/gallery-local-rank.ts"],
-        "failure": "로컬 모델과 썸네일 처리 실패를 표시한다. F1 검색 문장 해석에는 외부 모델을 사용할 수 있다.",
+        "failure": "기기 분석에 연결할 수 없거나 썸네일을 읽을 수 없으면 상태를 표시한다. 검색 문장도 기기에서 해석한다.",
         "scopes": ["전체","전체 비교","동일 파일","로컬 경계"],
         "related": ["model-similarity","algo-context-rank"],
     },
@@ -318,12 +317,12 @@ PIPELINE_ALGORITHMS = [
         "kind": "검색 방식",
         "title": "분실물 · 설명 맥락과 3개 결과",
         "pipeline": "context-rank",
-        "summary": "현재 페이지의 설명 정보를 문장과 대조하고 사진 결과를 독립적으로 유지한다.",
-        "input": ["현재 페이지 후보의 제목·설명·습득 장소 최대 12건","검색 문장·참고 사진의 해석"],
-        "steps": ["설명 점수가 사진 존재 여부에 좌우되지 않도록 별도 계산한다.","사진이 있는 후보는 시각 점수를 따로 적용하고, 채널 통합에는 큰 점수와 작은 점수의 10%를 합한다.","현재 후보의 추천·설명·사진 결과를 표시한다. 같은 공개 이미지의 반복 노출을 줄인다."],
+        "summary": "수집된 공개 기록에 같은 설명 점수를 적용하고 사진 비교를 별도로 유지한다.",
+        "input": ["제목·설명·비고·색상·습득 장소","검색 문장의 단서"],
+        "steps": ["페이지에 앞서 공개 기록과 단서의 일치 근거를 채점한다.","습득 장소를 현재 보관 장소와 구분한다.","사진이 있는 후보에는 시각 점수를 따로 적용한다. 종합은 큰 점수와 작은 점수의 10%를 합한다."],
         "output": "추천 후보 · 설명이 잘 맞는 후보 · 사진이 닮은 후보",
-        "rules": [{"label":"맥락 AI 비교","value":"현재 페이지 후보 최대 12건"},{"label":"사진 결과","value":"유효한 사진과 40점 이상 시각 점수"}],
-        "code": ["backend/app/ai_pipeline.py","frontend/src/features/search/ai-match-model.ts"],
+        "rules": [{"label":"설명 비교","value":"수집한 전체 후보에 같은 기준 적용"},{"label":"이전 응답","value":"점수가 없는 예전 응답은 기존 페이지별 비교 지원"}],
+        "code": ["backend/app/search_intent.py","backend/app/police_api.py","frontend/src/features/workspace/LostSearchResults.tsx"],
         "failure": "맥락 채점 실패 시 확보한 검색 근거를 사용한다.",
         "scopes": ["전체","맥락 재정렬","사진 없는 후보","중복 사진"],
         "related": ["model-multimodal","algo-visual-match","algo-query-interpret"],
@@ -405,6 +404,7 @@ app.add_middleware(
 )
 app.include_router(ai_api.router)
 app.include_router(public_photo_api.router)
+app.include_router(public_discovery.router)
 
 
 def api_error(status_code: int, code: str, message: str) -> HTTPException:
@@ -449,9 +449,13 @@ async def check_origin(request: Request, call_next):
                 status_code=403,
                 content={"code": "origin", "message": "허용되지 않은 요청 출처예요."},
             )
-    if request.url.path == "/api/me/content" and request.method == "PUT":
-        length = request.headers.get("content-length")
-        if length and length.isdigit() and int(length) > config.MAX_CONTENT_BYTES:
+    if request.url.path.startswith("/api/me/valuables/") and request.method == "PUT":
+        length = request.headers.get("content-length", "")
+        if not length.isascii() or not length.isdigit() or request.headers.get("transfer-encoding"):
+            return JSONResponse(
+                status_code=411, content={"code": "content_length_required", "message": "저장할 사진 크기를 확인해 주세요."},
+            )
+        if len(length) > 12 or int(length) > config.MAX_CONTENT_BYTES:
             return JSONResponse(
                 status_code=413,
                 content={"code": "content_too_large", "message": "저장할 내용이 너무 커요. 사진을 줄인 뒤 다시 시도해 주세요."},
@@ -614,7 +618,7 @@ def pipeline_models() -> dict:
     return {"items": {
         "model-multimodal": {
             "model": model, "provider": provider,
-            "state": "configured" if key and model and provider == "openai-compatible" else "unavailable",
+            "state": "policy-blocked",
             "overrides": overrides,
         },
         "model-similarity": {
@@ -806,36 +810,64 @@ def content_owner(request: Request) -> sqlite3.Row:
     return row
 
 
-@app.get("/api/me/content", response_model=ContentPayload)
-def get_content(request: Request) -> dict:
-    row = content_owner(request)
-    with closing(db.connect()) as connection:
-        stored = connection.execute(
-            "SELECT payload_json FROM user_content WHERE user_id = ?", (row["id"],)
-        ).fetchone()
-    return json.loads(stored["payload_json"]) if stored else {"valuables": [], "records": []}
+def _valuables_error() -> HTTPException:
+    return api_error(409, "valuables_storage_conflict", "기존 보관함을 안전하게 처리하지 못했어요.")
 
 
-@app.put("/api/me/content", response_model=ContentPayload)
-def put_content(payload: ContentPayload, request: Request) -> dict:
+@app.get("/api/me/content")
+def get_content(request: Request, response: Response) -> dict:
+    # Keep older readers working with the safe F3 projection only.
+    return {"valuables": get_valuables(request, response), "records": []}
+
+
+@app.put("/api/me/content")
+def put_content(request: Request) -> None:
+    content_owner(request)
+    raise api_error(410, "content_write_retired", "보관함을 저장하려면 새 버전에서 다시 열어 주세요.")
+
+
+@app.get("/api/me/valuables", response_model=list[valuables_store.ValuableItem])
+def get_valuables(request: Request, response: Response) -> list[valuables_store.ValuableItem]:
     row = content_owner(request)
-    content = payload.model_dump()
-    with closing(db.connect()) as connection:
-        with connection:
-            connection.execute(
-                """
-                INSERT INTO user_content (user_id, payload_json, updated_at) VALUES (?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    row["id"],
-                    json.dumps(content, ensure_ascii=False, separators=(",", ":")),
-                    int(time.time()),
-                ),
-            )
-    return content
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return valuables_store.list_items(row["id"])
+    except valuables_store.UnsafeStoredContent:
+        raise _valuables_error() from None
+
+
+@app.put("/api/me/valuables/{item_id}")
+def put_valuable(item_id: str, payload: valuables_store.ValuableWrite, request: Request) -> dict:
+    row = content_owner(request)
+    if item_id != payload.id:
+        raise api_error(422, "valuable_id", "보관함 항목을 확인해 주세요.")
+    try:
+        valuables_store.change_item(row["id"], item_id, "save", payload)
+    except valuables_store.UnsafeStoredContent:
+        raise _valuables_error() from None
+    return {"ok": True}
+
+
+@app.delete("/api/me/valuables/{item_id}")
+def delete_valuable(item_id: str, request: Request) -> dict:
+    row = content_owner(request)
+    try:
+        valuables_store.change_item(row["id"], item_id, "delete")
+    except valuables_store.UnsafeStoredContent:
+        raise _valuables_error() from None
+    return {"ok": True}
+
+
+@app.post("/api/me/valuables/{item_id}/view")
+def view_valuable(item_id: str, request: Request) -> dict:
+    row = content_owner(request)
+    try:
+        viewed_at = valuables_store.change_item(row["id"], item_id, "view")
+    except valuables_store.UnsafeStoredContent:
+        raise _valuables_error() from None
+    if viewed_at is None:
+        raise api_error(404, "valuable_not_found", "이 보관함 항목을 찾을 수 없어요.")
+    return {"viewedAt": viewed_at}
 
 
 @app.delete("/api/me")
@@ -873,7 +905,7 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
         sort_keys=True,
         ensure_ascii=False,
     )
-    return "search:v3:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return "search:v11:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _lostfound_list_key(payload: LostFoundListRequest) -> str:
@@ -942,16 +974,67 @@ def lostfound_list(payload: LostFoundListRequest) -> dict:
     return result
 
 
-def _rank_browse_result(result: dict, hints: dict, keyword: str, page: int, rows: int) -> dict:
+def _direct_evidence(row: dict, terms: list[str], object_terms: list[str]) -> dict | None:
+    """Only publish an AI result with evidence for the submitted search."""
+    title = str(row.get("name") or "").lower()
+    text = " ".join(str(row.get(key) or "") for key in ("name", "subject", "notes", "category")).lower()
+    if not object_terms:
+        text = police_api._item_text(row)
+    full_title = all(police_api._term_matches(term, title) for term in terms)
+    full_record = all(police_api._term_matches(term, text) for term in terms)
+    competing_object = bool(object_terms and
+        set(local_vision.direct_object_labels(title)) - set(local_vision.direct_object_labels(" ".join(object_terms))))
+    if full_title and not competing_object:
+        tier, label = 0, "물품명 일치"
+    elif full_record and not competing_object:
+        tier, label = 1, "공개 기록 일치"
+    elif (row.get("visualScore") or 0) >= VISUAL_STRONG_MIN:
+        tier, label = 1, "AI 사진 일치"
+    elif object_terms and police_api._has_public_text_evidence(row, object_terms):
+        tier, label = 2, "물품 단서 일치"
+    else:
+        return None
+    return {**row, "matchTier": tier, "matchLabel": label}
+
+
+def _rank_browse_result(result: dict, hints: dict, keyword: str, page: int, rows: int,
+                        *, evidence_only: bool = False) -> dict:
     """등급 → 텍스트 신호·사진 점수 → 최신순으로 전체 후보를 정렬하고 현재 페이지만 돌려준다."""
     pool = result.get("allItems") or result.get("items") or []
-    if not pool:
-        return result
+    colors = set()
+    context_scores = {}
+    if evidence_only:
+        colors = set(local_vision.requested_colors((keyword,)))
+        terms = police_api._public_text_query_terms(keyword)
+        if not terms and len(keyword.strip()) == 1:
+            terms = [keyword.strip().lower()]
+        if terms:
+            subjects = set(local_vision.direct_subject_labels(keyword))
+            object_terms = [term for term in terms if subjects.intersection(local_vision.direct_object_labels(term))]
+            pool = [match for row in pool if (match := _direct_evidence(row, terms, object_terms))]
     for row in pool:
-        row["rankingScore"] = police_api.text_signal_score(row, hints, keyword) * 10 + (row.get("visualScore") or 0)
+        text_score = police_api.text_signal_score(row, hints, keyword)
+        if colors and colors.intersection(local_vision.requested_colors((str(row.get("color") or ""),))):
+            text_score += 1
+        row["rankingScore"] = text_score * 10 + (row.get("visualScore") or 0)
+        if evidence_only:
+            evidence = search_intent.text_evidence(keyword, row)
+            if any(clue["role"] not in {"target", "time", "private_text"} and clue["state"] == "supported"
+                   for clue in evidence):
+                context_scores[row["id"]] = search_intent.public_context_score(evidence) or 0
+            if any(clue["role"] in {"distinguishing", "attribute", "state"} for clue in evidence):
+                degree = search_intent.evidence_tier(evidence, row.get("photoEvidence"))
+                row["searchEvidence"] = evidence
+                if degree == 3:
+                    row["matchTier"] = min(row["matchTier"], 1)
+                elif degree == 2:
+                    row["matchTier"] = min(row["matchTier"], 1)
+                else:
+                    row["matchTier"] = max(row.get("matchTier", 2), 2)
     pool.sort(key=lambda row: (row.get("foundDate", ""), row.get("id", "")), reverse=True)
     pool.sort(key=lambda row: (
         row.get("matchTier", 5),
+        -context_scores.get(row["id"], 0),
         -row["rankingScore"],
     ))
     result["total"] = len(pool)
@@ -968,6 +1051,7 @@ def _apply_visual_hints(
     progress: Callable[[int, int], None] | None = None,
     preview: Callable[[list[dict]], None] | None = None,
     previous: dict | None = None,
+    on_candidates: Callable[[list[dict]], None] | None = None,
 ) -> dict:
     """직접 찾기도 공개 API 사진을 AI로 보고 시각 특징이 맞으면 등급을 올린다.
 
@@ -992,6 +1076,7 @@ def _apply_visual_hints(
         # 이름만 검색한 경우 예전 작업에 남은 사진 점수도 되살리지 않는다.
         prior = {}
     pool = result.get("allItems") or result.get("items") or []
+    evidence_only = search_mode == "ai" and bool(payload.keyword.strip())
     # AI 조건이 비었거나 후보가 없어도 이전에 찾은 점수는 되살리고 정렬은 한다.
     _restore_visual_scores(result, prior)
 
@@ -1002,18 +1087,19 @@ def _apply_visual_hints(
             for item in pool
             if isinstance(item.get("visualScore"), int) and item["visualScore"] > 0
         }
-        return _rank_browse_result(result, hints, payload.keyword, payload.page, payload.rows)
+        _rank_browse_result(result, hints, payload.keyword, payload.page, payload.rows, evidence_only=evidence_only)
+        if evidence_only:
+            visible = {item["id"] for item in result["allItems"]}
+            result["_unmatchedCandidates"] = [row for row in pool if row["id"] not in visible]
+        return result
 
     if not pool or not visual_query or (not features and search_mode != "ai") or search_mode == "basic":
-        result["visualMore"] = False
+        result["visualMore"] = bool(evidence_only and result.get("coverage") and result.get("hasMore"))
         return ranked()
 
-    from . import web_reference
     from .ai_pipeline import match_visual_features
     from .ai_schemas import AiVisualMatchCandidate, AiVisualMatchRequest
 
-    # 낯선 캐릭터·브랜드는 웹에서 찾은 설명과 참고 사진을 먼저 붙인다.
-    features, web_references = web_reference.enrich(features)
     skip = max(0, getattr(payload, "skipVisual", 0))
     scan_key = {"skip": skip, "query": visual_query, "features": features[:8]}
     if result.get("visualScanKey") == scan_key:
@@ -1035,6 +1121,9 @@ def _apply_visual_hints(
         item["id"] for item in with_photos[:legacy_offset]
     }
     unseen = [item for item in with_photos if item["id"] not in seen]
+    if period_mode:
+        result["visualAvailable"] = len(with_photos)
+        result["visualComparedTotal"] = len(seen)
     attempted = set((previous or {}).get("_visualAttemptedIds", ()))
     if period_mode and attempted:
         # 조회 실패 사진은 이후에 다시 시도해도 새로 수집한 사진까지 밀어내지 않는다.
@@ -1058,6 +1147,7 @@ def _apply_visual_hints(
     scores: dict[str, int] = {}
     photo_by_id = {item["id"]: item for item in photo_items}
     analyzed = 0
+    failed_batch = False
     for start in range(0, len(photo_items), VISUAL_BATCH_SIZE):
         batch = photo_items[start:start + VISUAL_BATCH_SIZE]
         batch_ids = {item["id"] for item in batch}
@@ -1083,16 +1173,15 @@ def _apply_visual_hints(
             matched = match_visual_features(AiVisualMatchRequest(
                 query=visual_query,
                 imageFeatures=features[:8],
-                references=web_references,
                 candidates=candidates,
-                externalProcessingConfirmed=True,
-                webReferenceApplied=True,
+                localOnly=True,
                 photoOnly=True,
-                preferSemantic=True,
+                intentEvidence=period_mode and evidence_only,
             ))
         except Exception:
             # 한 묶음이 실패해도 나머지 묶음과 공개 원문 목록은 유지한다.
             # 실패한 배치는 '본 사진'으로 세지 않아 더 찾아보기에서 다시 볼 수 있다.
+            failed_batch = True
             continue
         returned = {row.id for row in matched.results if row.basis == "photo" and row.id in batch_ids}
         compared = returned | {alias for item_id in returned for alias in aliases.get(item_id, [])} if period_mode else batch_ids
@@ -1104,6 +1193,17 @@ def _apply_visual_hints(
             if row.basis == "photo" and row.imageSimilarity >= VISUAL_MATCH_MIN:
                 for item_id in [row.id, *aliases.get(row.id, [])]:
                     scores[item_id] = max(scores.get(item_id, 0), row.imageSimilarity)
+                    if features_found := getattr(row, "searchEvidence", None):
+                        photo_by_id[item_id]["photoEvidence"] = features_found
+        if on_candidates and returned:
+            evaluated = returned | {alias for item_id in returned for alias in aliases.get(item_id, [])}
+            rows = [item.copy() for item in batch if item["id"] in evaluated]
+            partial = {"allItems": rows}
+            _restore_visual_scores(partial, {
+                item["id"]: max(prior.get(item["id"], 0), scores.get(item["id"], 0)) for item in rows
+            })
+            _rank_browse_result(partial, hints, payload.keyword, 1, len(rows), evidence_only=evidence_only)
+            on_candidates(partial["allItems"])
         if preview and scores:
             best = sorted(scores, key=scores.__getitem__, reverse=True)[:4]
             preview([
@@ -1111,8 +1211,13 @@ def _apply_visual_hints(
                 for item_id in best if scores[item_id] >= VISUAL_STRONG_MIN
             ])
 
+    if on_candidates and (failed_batch or (period_mode and analyzed < len(photo_items))):
+        result["visualIncomplete"] = True
     result["visualAnalyzed"] = analyzed >= len(unseen)
     result["visualScanned"] = analyzed
+    if period_mode:
+        result["visualComparedTotal"] = len(seen)
+        result["visualUnattempted"] = sum(item["id"] not in attempted for item in with_photos)
     result["visualMore"] = analyzed < len(unseen) or can_expand
     result["_visualSeenIds"] = sorted(seen)
     result["_visualAttemptedIds"] = sorted(attempted)
@@ -1185,16 +1290,40 @@ def _browse_period_options(payload: LostFoundBrowseRequest, previous: dict | Non
         return {}
     return {
         "period_mode": True,
+        **({"name_page": previous["_nextNamePage"]} if previous and "_nextNamePage" in previous else {}),
         "period_cursor": (previous or {}).get("periodCursor") or (
             payload.periodCursor.model_dump() if payload.periodCursor else None
         ),
     }
 
 
+def _store_browse_candidates(job_id: str, items: list[dict], *, scanned: int = 0) -> None:
+    with _browse_jobs_lock:
+        job = _browse_jobs.get(job_id)
+        if job is None:
+            return
+        job["scanned"] += scanned
+        latest = job["candidates"]
+        changes = {item["id"]: item for item in items
+                   if item["id"] not in latest or latest[item["id"]][1] != item}
+        if changes:
+            job["version"] += 1
+            latest.update({key: (job["version"], item.copy()) for key, item in changes.items()})
+
+
 def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict | None = None) -> None:
     try:
+        with _browse_jobs_lock:
+            if job_id not in _browse_jobs:
+                return
+            _browse_jobs[job_id]["status"] = "running"
         page_cache = dict((previous or {}).get("_browsePages", {})) if payload.searchMode == "ai" and payload.keyword and not payload.periodSearch else None
         cap = _next_browse_page_cap(payload, previous) if previous is not None else _browse_page_cap(payload)
+        def report_basic(items: list[dict], scanned: int) -> None:
+            partial = {"allItems": items}
+            _rank_browse_result(partial, {}, payload.keyword, 1, payload.rows)
+            _store_browse_candidates(job_id, items, scanned=scanned)
+
         result = police_api.browse_all(
             payload.keyword,
             payload.page,
@@ -1205,6 +1334,8 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
             visual_need=cap * payload.rows,
             search_mode=payload.searchMode,
             page_cache=page_cache,
+            exact_ids=True,
+            on_candidates=report_basic if payload.searchMode == "basic" else None,
             **_browse_period_options(payload, previous),
         )
         result["_browsePageCap"] = cap
@@ -1212,18 +1343,22 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
             result["_browsePages"] = page_cache
         if previous is not None:
             # 원본 API의 페이지가 변하거나 일부 조회가 실패해도 확인한 후보를 지우지 않는다.
-            items = {item["id"]: item for item in previous["allItems"]}
+            items = {item["id"]: item for item in previous.get("_unmatchedCandidates", [])}
+            items.update((item["id"], item) for item in previous["allItems"])
             items.update((item["id"], item) for item in result["allItems"])
-            by_record = {}
-            for item in items.values():
-                by_record.setdefault(police_api._browse_dedupe_key(item), item.copy())
-            result["allItems"] = list(by_record.values())
+            result["allItems"] = [item.copy() for item in items.values()]
             result["photoPriority"] = list(dict.fromkeys(previous.get("photoPriority", []) + result["photoPriority"]))
             if payload.periodSearch:
                 result["scanned"] += previous["scanned"]
                 result["sources"] = list(dict.fromkeys(previous["sources"] + result["sources"]))
             else:
                 result["scanned"] = max(previous["scanned"], result["scanned"])
+
+        if payload.searchMode == "ai" and payload.keyword.strip():
+            initial = {"allItems": [item.copy() for item in result["allItems"]]}
+            _rank_browse_result(initial, payload.hints or {}, payload.keyword, 1, payload.rows,
+                                evidence_only=bool(payload.keyword.strip()))
+            _store_browse_candidates(job_id, initial["allItems"], scanned=result["scanned"])
 
         def report_visual(scanned: int, total: int) -> None:
             with _browse_jobs_lock:
@@ -1235,16 +1370,19 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
                 if job_id in _browse_jobs:
                     _browse_jobs[job_id]["photoMatches"] = items
 
-        result = _apply_visual_hints(result, payload, report_visual, report_matches, previous)
+        result = _apply_visual_hints(
+            result, payload, report_visual, report_matches, previous,
+            on_candidates=lambda items: _store_browse_candidates(job_id, items),
+        )
         if not result["sources"]:
             first = result["errors"][0] if result["errors"] else None
             raise police_api.PoliceError(
                 first["code"] if first else "lostfound_upstream",
                 first["message"] if first else "경찰청 유실물 정보를 가져오지 못했어요.",
             )
-        if not result["errors"] and not payload.previousJobId:
+        if not result["errors"] and not result.get("visualIncomplete") and not payload.previousJobId:
             with closing(db.connect()) as connection:
-                db.cache_set(connection, "lostfound", _lostfound_browse_key(payload), result)
+                db.cache_set(connection, "lostfound", "direct-job:" + _lostfound_browse_key(payload), result)
         with _browse_jobs_lock:
             _browse_jobs[job_id].update(
                 status="done", result=result,
@@ -1271,7 +1409,7 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             "경찰청 유실물 조회 설정이 필요해요. 서버 .env를 확인해 주세요.",
         )
     job_id = uuid.uuid4().hex
-    cache_key = _lostfound_browse_key(payload)
+    cache_key = "direct-job:" + _lostfound_browse_key(payload)
     scope = _lostfound_browse_key(payload.model_copy(update={"skipVisual": 0, "priorVisualScores": {}, "periodCursor": None}))
     cached = None
     if not payload.previousJobId:
@@ -1297,6 +1435,9 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             "error": None,
             "visualScanned": int((cached or {}).get("visualScanned", 0)),
             "visualTotal": 0,
+            "version": 0,
+            "scanned": 0,
+            "candidates": {},
             "visualMore": bool((cached or {}).get("visualMore")),
             "createdAt": time.time(),
             "finishedAt": time.time() if cached is not None else None,
@@ -1307,21 +1448,26 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
 
 
 @app.get("/api/lostfound/browse/jobs/{job_id}", response_model=BrowseJobStatus)
-def get_lostfound_browse_job(job_id: str) -> dict:
+def get_lostfound_browse_job(job_id: str, afterVersion: int | None = None) -> dict:
     with _browse_jobs_lock:
         job = _browse_jobs.get(job_id)
-    if job is None:
-        raise api_error(404, "browse_job_not_found", "검색 작업을 찾지 못했어요. 다시 검색해 주세요.")
-    return {
-        "jobId": job_id,
-        "status": job["status"],
-        "result": job["result"],
-        "error": job["error"],
-        "visualScanned": job.get("visualScanned", 0),
-        "visualTotal": job.get("visualTotal", 0),
-        "visualMore": job.get("visualMore", False),
-        "photoMatches": job.get("photoMatches", []),
-    }
+        if job is None:
+            raise api_error(404, "browse_job_not_found", "검색 작업을 찾지 못했어요. 다시 검색해 주세요.")
+        return {
+            "jobId": job_id,
+            "status": job["status"],
+            "result": job["result"],
+            "error": job["error"],
+            "visualScanned": job.get("visualScanned", 0),
+            "visualTotal": job.get("visualTotal", 0),
+            "visualMore": job.get("visualMore", False),
+            "photoMatches": job.get("photoMatches", []) if afterVersion is None else [],
+            "resultVersion": job["version"],
+            "scanned": job["scanned"],
+            "candidateChanges": [
+                item for version, item in job["candidates"].values() if version > afterVersion
+            ] if afterVersion is not None and job["status"] != "done" else [],
+        }
 
 
 @app.post("/api/lostfound/search", response_model=LostFoundSearchResponse)
@@ -1336,7 +1482,7 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_SEARCH_TTL)
     if cached is not None:
-        return cached
+        return {**cached, "query": payload.keyword}
     try:
         if payload.periodSearch:
             result = police_api.search_in_period(
@@ -1352,7 +1498,7 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
                     "original_query": payload.originalQuery, "photo_search": payload.photoSearch,
                     "photo_category": payload.photoCategory,
                 }
-            result = police_api.search_all(payload.keyword, payload.page, payload.rows, hints=payload.hints, **options)
+            result = police_api.search_all(payload.keyword, payload.page, payload.rows, hints=payload.hints, minimize_lookup=True, **options)
     except police_api.PoliceError as error:
         raise api_error(400 if "invalid" in error.code else 502, error.code, error.message)
     if not result["sources"]:
@@ -1363,8 +1509,8 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     # 한 소스가 실패한 부분 결과는 캐시하지 않는다(승인/장애 복구 즉시 반영).
     if not result["errors"]:
         with closing(db.connect()) as connection:
-            db.cache_set(connection, "lostfound", cache_key, result)
-    return result
+            db.cache_set(connection, "lostfound", cache_key, {key: value for key, value in result.items() if key != "query"})
+    return {**result, "query": payload.keyword}
 
 
 @app.get("/api/lostfound/{source}/{atc_id}/{fd_sn}", response_model=FoundItemDetail)

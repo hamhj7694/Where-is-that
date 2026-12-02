@@ -1,9 +1,16 @@
+import { useLayoutEffect, useState } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import type { GallerySource, SearchDraft } from '../search/model'
+import type { LostReferenceRun } from '../search/lost-reference-run'
 import type { GalleryImportHandler } from '../search/useGalleryImport'
 import type { GalleryAssistantState } from '../search/gallery-search-model'
-import { findSearchRecord, resolveGalleryAssistant, resolveLostAssistant, type SearchRecord } from '../search/history'
+import { createGallerySearchSession } from '../search/gallery-search-session'
+import type { BrowserScope } from '../auth/browser-scope'
+import { findSearchRecord, resolveGalleryAssistant, resolveLostAssistant, type GalleryRankSnapshot, type SearchRecord } from '../search/history'
 import HistoryPage from './HistoryPage'
+import RecentViews from '../discovery/RecentViews'
+import { discoveryFlags } from '../discovery/flags'
+import PersonalDiscoverySettings from '../discovery/PersonalDiscovery'
 import { GalleryPhoto, GalleryResults } from './GalleryPages'
 import GallerySearchResults, { type GallerySearchActions } from './GallerySearchResults'
 import { FoundDetail, LostResults } from './LostFoundPages'
@@ -12,7 +19,8 @@ import type { LostSearchActions } from './LostSearchResults'
 import { ValuableDetail, ValuableEditor, ValuablesList, type ValuableProps } from './ValuablesPages'
 import { AccountPage, FindAccountPage, InfoPage, LoginPage, PreviewIndex, SettingsPage, SignupPage } from './AccountPages'
 import KakaoCallbackPage from '../auth/KakaoCallbackPage'
-import { EmptyState, PageHeading, RetryButton } from './components'
+import { useAuth } from '../auth/AuthContext'
+import { EmptyState, PageHeading } from './components'
 
 interface Props extends ValuableProps {
   gallery: GallerySource | null
@@ -26,6 +34,8 @@ interface Props extends ValuableProps {
   records: SearchRecord[]
   autoRankRecordId: string | null
   galleryRankSeed: number
+  galleryScope: BrowserScope | null
+  onSaveGalleryResult: (id: string, snapshot: GalleryRankSnapshot) => void
   onConsumeAiRankConsent: (recordId: string) => void
   onDeleteRecord: (id: string) => void
   onEditRecord: (record: SearchRecord) => void
@@ -33,6 +43,8 @@ interface Props extends ValuableProps {
   onRefineRecord: (parent: SearchRecord, assistant: GalleryAssistantState) => void
   onCommitGallerySearch: (id: string | null, draft: SearchDraft) => void
   onCommitLostSearch: (id: string | null, draft: SearchDraft, autoRankConsent?: boolean) => void
+  lostReference: LostReferenceRun | null
+  onUsePublicClues: (query: string) => void
   onOpenGallery: () => void
   onAddGallery: GalleryImportHandler
   onDisconnect: () => void
@@ -41,17 +53,40 @@ interface Props extends ValuableProps {
 
 export default function WorkspaceRouter(props: Props) {
   const { pathname, search } = useLocation()
+  const { sessionIssue, refreshSession } = useAuth()
+  const [gallerySearchSession] = useState(createGallerySearchSession)
+  const params = new URLSearchParams(search)
+  const recordId = params.get('record')
+  const browse = params.get('view') === 'all' && !recordId
+  const inGallerySearch = !browse && (pathname === '/gallery/results' || pathname.startsWith('/gallery/results/') || pathname.startsWith('/gallery/photo/'))
+  useLayoutEffect(() => () => gallerySearchSession.clearScope(), [gallerySearchSession])
+  useLayoutEffect(() => {
+    gallerySearchSession.retainWhile(!!props.galleryScope && inGallerySearch, recordId)
+  }, [gallerySearchSession, props.galleryScope, inGallerySearch, recordId])
   const isValuables = pathname === '/valuables' || pathname.startsWith('/valuables/')
   if (isValuables || pathname === '/account') {
     const title = isValuables ? '소중한 물건 사진 보관함' : '내 계정'
-    if (!props.authReady || props.accountLoading) {
-      return <main id="main-content" className="content-workspace"><PageHeading title={title} /><p role="status">계정에 저장된 내용을 불러오고 있어요.</p></main>
+    if (!props.authReady) {
+      return <main id="main-content" className="content-workspace"><PageHeading title={title} /><p role="status">로그인 상태를 확인하고 있어요.</p></main>
+    }
+    if (!props.session && sessionIssue) {
+      const expired = sessionIssue === 'expired'
+      return <main id="main-content" className="content-workspace"><PageHeading title={title} /><EmptyState error
+        title={expired ? '로그인 시간이 만료됐어요' : '로그인 상태를 확인하지 못했어요'}
+        description={expired ? '다시 로그인하면 계정에 등록한 사진을 볼 수 있어요.' : '서버에 연결할 수 있는지 확인한 뒤 다시 시도해 주세요.'}>
+        {expired ? <Link className="button button--primary" to={'/auth/login?returnTo=' + encodeURIComponent(pathname + search)}>다시 로그인</Link>
+          : <button type="button" className="button button--secondary" onClick={() => { void refreshSession() }}>로그인 상태 다시 확인</button>}
+      </EmptyState></main>
     }
     if (props.session && props.accountLoadError) {
-      return <main id="main-content" className="content-workspace"><PageHeading title={title} /><EmptyState error title="계정에 저장된 내용을 불러오지 못했어요" description={props.accountLoadError}><RetryButton onClick={props.onRetryAccountLoad} label="다시 불러오기" /></EmptyState></main>
+      return <main id="main-content" className="content-workspace"><PageHeading title={title} /><EmptyState error title="계정에 저장된 내용을 불러오지 못했어요" description={props.accountLoadError}>
+        <div className="button-row"><button type="button" className="button button--secondary" disabled={props.accountLoading} onClick={props.onRetryAccountLoad}>{props.accountLoading ? '불러오는 중…' : '다시 불러오기'}</button><button type="button" className="button button--secondary" onClick={props.onLogout}>로그아웃</button></div>
+      </EmptyState></main>
+    }
+    if (props.accountLoading) {
+      return <main id="main-content" className="content-workspace"><PageHeading title={title} /><p role="status">계정에 저장된 내용을 불러오고 있어요.</p><button type="button" className="button button--secondary" onClick={props.onLogout}>로그아웃</button></main>
     }
   }
-  const recordId = new URLSearchParams(search).get('record')
   const mode = pathname.startsWith('/lost-found') ? 'lost' : 'gallery'
   const record = findSearchRecord(props.records, recordId, mode)
   const needsRecord = !!recordId && (pathname.startsWith('/gallery/') || pathname.startsWith('/lost-found/'))
@@ -59,10 +94,7 @@ export default function WorkspaceRouter(props: Props) {
     return <main id="main-content" className="content-workspace"><p role="status">검색 기록을 불러오고 있어요.</p></main>
   }
   if (needsRecord && !record) {
-    if (props.session && props.accountLoadError) {
-      return <main id="main-content" className="content-workspace"><PageHeading title="찾은 기록" /><EmptyState error title="계정 기록을 불러오지 못했어요"><RetryButton onClick={props.onRetryAccountLoad} label="다시 불러오기" /></EmptyState></main>
-    }
-    return <main id="main-content" className="content-workspace"><PageHeading title="기록을 다시 확인해 주세요" /><EmptyState title="이 검색 기록이 없어요" description="찾은 기록에서 저장된 검색을 열어 주세요."><Link to="/history" className="button button--primary">찾은 기록으로</Link></EmptyState></main>
+    return <main id="main-content" className="content-workspace"><PageHeading title="기록을 다시 확인해 주세요" /><EmptyState title="이 검색 기록이 없어요" description="이 브라우저의 같은 계정 또는 비로그인 상태에서 저장한 검색을 찾은 기록에서 열 수 있어요."><Link to="/history" className="button button--primary">찾은 기록으로</Link></EmptyState></main>
   }
   if (!record && !props.galleryReady && pathname.startsWith('/gallery/')) {
     return <main id="main-content" className="content-workspace"><p role="status">연결한 갤러리를 불러오고 있어요.</p></main>
@@ -76,10 +108,14 @@ export default function WorkspaceRouter(props: Props) {
     onRefine: record?.mode === 'gallery' ? assistant => props.onRefineRecord(record, assistant) : undefined,
     onCommitSearch: draft => props.onCommitGallerySearch(record?.mode === 'gallery' ? record.id : null, draft),
     rankSeed: props.galleryRankSeed,
+    galleryScope: props.galleryScope,
+    gallerySearchSession,
+    galleryResult: record?.galleryResult,
+    onSaveGalleryResult: record?.mode === 'gallery' ? snapshot => props.onSaveGalleryResult(record.id, snapshot) : undefined,
   }
-  const browse = new URLSearchParams(search).get('view') === 'all' && !record
   const lost = { draft: record?.draft ?? props.drafts.lost, onEdit, fromHistory: !!record }
   const lostActions: LostSearchActions = {
+    referenceRun: props.lostReference?.recordId === record?.id ? props.lostReference : null,
     autoRankContext: !!record && props.autoRankRecordId === record.id,
     onConsumeAutoRankConsent: () => { if (record) props.onConsumeAiRankConsent(record.id) },
     assistant: record?.mode === 'lost' ? resolveLostAssistant(props.records, record).assistant : undefined,
@@ -89,7 +125,8 @@ export default function WorkspaceRouter(props: Props) {
   }
   return <Routes>
     <Route path="/direct-search" element={<DirectSearchPage />} />
-    <Route path="/history" element={<HistoryPage records={props.records} onDeleteRecord={props.onDeleteRecord} session={props.session} onRetryAccountLoad={props.accountLoadError ? props.onRetryAccountLoad : undefined} />} />
+    {discoveryFlags.recentViews && <Route path="/recent" element={<RecentViews records={props.records} items={props.items} gallery={props.gallery} ready={props.historyReady && props.galleryReady} />} />}
+    <Route path="/history" element={<HistoryPage records={props.records} onDeleteRecord={props.onDeleteRecord} session={props.session} />} />
     <Route path="/gallery/results" element={browse ? <GalleryResults {...gallery} onAddGallery={props.onAddGallery} /> : <GallerySearchResults key={record?.id ?? 'gallery-draft'} {...gallery} {...galleryActions} />} />
     <Route path="/gallery/results/combined" element={<GallerySearchResults key={record?.id ?? 'gallery-draft'} {...gallery} {...galleryActions} channel="combined" />} />
     <Route path="/gallery/results/image" element={<GallerySearchResults key={record?.id ?? 'gallery-draft'} {...gallery} {...galleryActions} channel="image" />} />
@@ -100,7 +137,7 @@ export default function WorkspaceRouter(props: Props) {
     <Route path="/lost-found/results/combined" element={<LostResults key={record?.id ?? 'lost-draft'} {...lost} {...lostActions} channel="combined" />} />
     <Route path="/lost-found/results/image" element={<LostResults key={record?.id ?? 'lost-draft'} {...lost} {...lostActions} channel="image" />} />
     <Route path="/lost-found/results/context" element={<LostResults key={record?.id ?? 'lost-draft'} {...lost} {...lostActions} channel="context" />} />
-    <Route path="/lost-found/item/:source/:id" element={<FoundDetail key={pathname} />} />
+    <Route path="/lost-found/item/:source/:id" element={<FoundDetail key={pathname} onUsePublicClues={discoveryFlags.detailClues ? props.onUsePublicClues : undefined} />} />
     <Route path="/valuables" element={<ValuablesList {...props} />} />
     <Route path="/valuables/new" element={<ValuableEditor {...props} />} />
     <Route path="/valuables/:id" element={<ValuableDetail key={pathname} {...props} />} />
@@ -110,7 +147,7 @@ export default function WorkspaceRouter(props: Props) {
     <Route path="/auth/find" element={<FindAccountPage mode={new URLSearchParams(search).get('mode') === 'password' ? 'password' : 'email'} />} />
     <Route path="/auth/kakao/callback" element={<KakaoCallbackPage />} />
     <Route path="/account" element={<AccountPage {...props} />} />
-    <Route path="/settings" element={<SettingsPage {...props} />} />
+    <Route path="/settings" element={<SettingsPage {...props} extras={discoveryFlags.publicFeed && discoveryFlags.personal ? <PersonalDiscoverySettings records={props.records} items={props.items} /> : undefined} />} />
     <Route path="/privacy" element={<InfoPage page="privacy" />} />
     <Route path="/about" element={<InfoPage page="about" />} />
     <Route path="/preview" element={<PreviewIndex />} />

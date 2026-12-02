@@ -1,11 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import type { Candidate } from './catalog-model'
-import { combinedLostScore, filterCandidateRecords, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
+import { combinedLostScore, filterCandidateRecords, hasLostPhotoEvidence, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
+import { hasLostTextEvidence, lostTextEvidenceTerms } from './ai-match-model'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
 
 function candidate(id: string, patch: Partial<Candidate> = {}): Candidate {
   return { id, title: id, image: '/sample.jpg', photoStatus: 'verified_photo', category: '지갑', color: '검정', description: '', foundAt: '2026-11-18', foundPlace: '서울 · 샘플 장소', custodyName: null, officialUrl: null, matchReasons: [], location: { status: 'missing', address: null }, ...patch }
 }
+
+it.each([
+  ['바바나나', false],
+  ['파란색 우산', false],
+  ['2026년 11월 24일에 잃어버린 지갑을 찾고 싶어요', false],
+  ['하치와레 카드', true],
+  ['파란색', true],
+])('공개 설명의 검색어 근거를 확인한다 · %s', (query, expected) => {
+  const item = { name: '카드', notes: '하치와레 그림', color: '파란색', orgName: '지갑동 지구대' }
+  expect(hasLostTextEvidence(item, lostTextEvidenceTerms(query))).toBe(expected)
+})
+
+it('공개 설명이 없는 사진은 더 강한 비교 근거로 독립 표시한다', () => {
+  expect(hasLostPhotoEvidence(40, true)).toBe(true)
+  expect(hasLostPhotoEvidence(40, false)).toBe(false)
+  expect(hasLostPhotoEvidence(65, false)).toBe(true)
+  expect(hasLostPhotoEvidence(0, true)).toBe(false)
+})
 
 describe('자연어 지역 필터', () => {
   it('선택한 지역이 있으면 AI 추정 지역보다 우선하고, 지웠으면 다시 넣지 않는다', () => {

@@ -68,6 +68,7 @@ class AiGalleryRankCandidate(AiRankCandidate):
 
 class AiGalleryRankRequest(BaseModel):
     queryPrompt: str = Field(default="", max_length=160)
+    contextPrompt: str | None = Field(default=None, max_length=160)
     reference: GalleryThumbnail | None = None
     candidates: list[AiGalleryRankCandidate] = Field(min_length=1, max_length=16)
 
@@ -199,6 +200,7 @@ class AiSearchPlan(BaseModel):
     channels: dict[Literal["combined", "image", "context"], AiChannelPlan]
     filters: AiFilters = Field(default_factory=AiFilters)
     criteria: AiSearchCriteria = Field(default_factory=AiSearchCriteria)
+    intent: dict | None = None
     clarificationQuestions: list[str] = Field(default_factory=list, max_length=3)
 
 
@@ -262,6 +264,7 @@ class AiVisualMatchRequest(BaseModel):
     photoOnly: bool = False
     localOnly: bool = False
     preferSemantic: bool = False
+    intentEvidence: bool = False
 
     @model_validator(mode="after")
     def validate_visual_match_input(self) -> AiVisualMatchRequest:
@@ -280,6 +283,7 @@ class AiVisualMatchResult(BaseModel):
     # photo=공개 사진을 분석, description=사진 없이 설명 텍스트를 분석.
     basis: Literal["photo", "description"] = "photo"
     reason: str = Field(default="", max_length=160)
+    searchEvidence: list[dict] | None = None
 
 
 class AiVisualMatchResponse(BaseModel):

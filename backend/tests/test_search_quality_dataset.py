@@ -261,7 +261,7 @@ def test_default_period_samples_recent_days_without_excluding_broad_pool(monkeyp
         if source == "police" and params["START_YMD"] == params["END_YMD"] == "20261122":
             return {"items": [target], "totalCount": 1}
         if source == "police" and "PRDT_CL_CD_01" not in params:
-            return {"items": [decoy], "totalCount": 1000}
+            return {"items": [{**decoy, "id": f"police:other-{number}"}], "totalCount": 1000}
         return {"items": [], "totalCount": 0}
 
     monkeypatch.setattr(police_api, "_cached_period_page", page)
@@ -272,7 +272,7 @@ def test_default_period_samples_recent_days_without_excluding_broad_pool(monkeyp
         result = police_api._period_candidates(period, {}, {"PRDT_CL_CD_01": "PRP000"}, cursor)
         cursor = result["periodCursor"]
     assert target["id"] in result["photoPriority"]
-    assert decoy in result["bySource"]["police"]
+    assert any(row["id"] == "police:other-3" for row in result["bySource"]["police"])
     assert result["coverage"]["sources"]["police"] == {"pagesRead": 3, "complete": False}
     assert sum(source == "police" and params["START_YMD"] == "20261126" for source, params, _ in calls) == 1
 

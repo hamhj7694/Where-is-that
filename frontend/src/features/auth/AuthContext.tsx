@@ -11,11 +11,14 @@ import {
   type SignupInput,
 } from './api'
 import type { AuthUser } from './types'
+import { deleteAccountGalleryHistory } from '../search/browser-history-store'
 
 interface AuthValue {
   user: AuthUser | null
   authenticated: boolean
   ready: boolean
+  sessionIssue: 'unavailable' | 'expired' | null
+  refreshSession: (checkExpiration?: boolean) => Promise<void>
   signIn: (email: string, password: string) => Promise<void>
   signUp: (input: SignupInput) => Promise<void>
   signOut: () => Promise<void>
@@ -31,32 +34,41 @@ const SESSION_CHANGED_KEY = 'geugeo-eodi:session-changed'
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [ready, setReady] = useState(false)
+  const [sessionIssue, setSessionIssue] = useState<AuthValue['sessionIssue']>(null)
   const revision = useRef(0)
+  const logoutInFlight = useRef<Promise<void> | null>(null)
+
+  const refreshSession = useCallback(async (checkExpiration = false) => {
+    const current = ++revision.current
+    if (!checkExpiration) setReady(false)
+    try {
+      const next = await fetchMe()
+      if (current !== revision.current) return
+      setUser(next)
+      setSessionIssue(!next && checkExpiration ? 'expired' : null)
+    } catch {
+      if (current === revision.current) setSessionIssue('unavailable')
+    } finally {
+      if (current === revision.current) setReady(true)
+    }
+  }, [])
 
   useEffect(() => {
-    let active = true
-    const sync = () => {
-      const current = ++revision.current
-      const isCurrent = () => active && current === revision.current
-      void fetchMe().then(next => { if (isCurrent()) setUser(next) })
-        .catch(() => { if (isCurrent()) setUser(null) })
-        .finally(() => { if (isCurrent()) setReady(true) })
-    }
     const onSessionChange = (event: StorageEvent) => {
       if (event.key !== SESSION_CHANGED_KEY) return
       setUser(null)
-      setReady(false)
-      sync()
+      void refreshSession()
     }
-    sync()
+    void refreshSession()
     window.addEventListener('storage', onSessionChange)
-    return () => { active = false; window.removeEventListener('storage', onSessionChange) }
-  }, [])
+    return () => { revision.current++; window.removeEventListener('storage', onSessionChange) }
+  }, [refreshSession])
 
   const setSession = useCallback((next: AuthUser | null) => {
     revision.current++
     setUser(next)
     setReady(true)
+    setSessionIssue(null)
     // The signal lets other tabs recheck the session without storing user data.
     try { window.localStorage.setItem(SESSION_CHANGED_KEY, `${Date.now()}:${Math.random()}`) } catch { /* Storage is optional. */ }
   }, [])
@@ -69,10 +81,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(await signupRequest(input))
   }, [setSession])
 
-  const signOut = useCallback(async () => {
-    await logoutRequest()
-    setSession(null)
-  }, [setSession])
+  const signOut = useCallback(() => {
+    if (logoutInFlight.current) return logoutInFlight.current
+    const current = ++revision.current
+    const task = logoutRequest().then(async () => {
+      if (current === revision.current) setSession(null)
+      else await refreshSession()
+    }).finally(() => { logoutInFlight.current = null })
+    logoutInFlight.current = task
+    return task
+  }, [refreshSession, setSession])
 
   const beginKakaoLogin = useCallback(async (returnTo: string) => {
     window.location.assign(await startKakaoLogin(returnTo))
@@ -93,12 +111,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const deleteAccount = useCallback(async (confirmation: string) => {
     await deleteAccountRequest(confirmation)
     setSession(null)
-  }, [setSession])
+    if (user) void import('../search/browser-gallery-index')
+      .then(({ clearBrowserGalleryIndex }) => clearBrowserGalleryIndex('account:' + user.id)).catch(() => {})
+    if (user) void deleteAccountGalleryHistory(`account:${user.id}`).catch(() => undefined)
+  }, [setSession, user])
 
   const value = useMemo<AuthValue>(() => ({
     user,
     authenticated: user !== null,
     ready,
+    sessionIssue,
+    refreshSession,
     signIn,
     signUp,
     signOut,
@@ -106,7 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     finishKakaoLogin,
     updateProfile,
     deleteAccount,
-  }), [user, ready, signIn, signUp, signOut, beginKakaoLogin, finishKakaoLogin, updateProfile, deleteAccount])
+  }), [user, ready, sessionIssue, refreshSession, signIn, signUp, signOut, beginKakaoLogin, finishKakaoLogin, updateProfile, deleteAccount])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

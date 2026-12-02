@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { compareCandidates, matchPublicItemImages, prepareAiSearch, rankLostContextCandidates, type AiContextRankCandidate, type AiSearchPlan } from './ai-search-api'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { matchPublicItemImages, prepareAiSearch, rankLostContextCandidates, type AiContextRankCandidate, type AiSearchPlan } from './ai-search-api'
 
 const plan: AiSearchPlan = {
   originalQuery: '검은 지갑',
@@ -36,20 +36,17 @@ const contextCandidate: AiContextRankCandidate = {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('AI 검색 API', () => {
-  it('분석 동의와 입력 조건을 서버에 전송하고 3채널 계획을 반환한다', async () => {
+  it('사진이나 외부 동의 없이 텍스트 계획을 요청한다', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(plan), { status: 200 }))
     vi.stubGlobal('fetch', fetch)
 
     await expect(prepareAiSearch('lost', '검은 지갑', [], { region: '서울' })).resolves.toEqual(plan)
 
-    const [, request] = fetch.mock.calls[0] as [string, RequestInit]
+    const [path, request] = fetch.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/api/ai/search/prepare-local')
     expect(request.method).toBe('POST')
-    expect(JSON.parse(String(request.body))).toMatchObject({
-      mode: 'lost',
-      query: '검은 지갑',
-      filters: { region: '서울' },
-      externalProcessingConfirmed: true,
-    })
+    expect(request.credentials).toBe('omit')
+    expect(JSON.parse(String(request.body))).toEqual({ query: '검은 지갑', filters: { region: '서울' } })
   })
 
   it('키 미설정 등 서버 오류를 그대로 사용자에게 알린다', async () => {
@@ -63,7 +60,7 @@ describe('AI 검색 API', () => {
     await expect(prepareAiSearch('direct', '지갑')).rejects.toThrow('AI API 키가 설정되지 않았어요.')
   })
 
-  it('후보 설명과 습득·보관 장소의 전체 텍스트를 동의 표시와 함께 보낸다', async () => {
+  it('공개 후보 데이터만 자체 비교 요청으로 보낸다', async () => {
     const ranked = {
       id: contextCandidate.id,
       score: 90,
@@ -85,7 +82,8 @@ describe('AI 검색 API', () => {
 
     const [, request] = fetch.mock.calls[0] as [string, RequestInit]
     const payload = JSON.parse(String(request.body))
-    expect(payload.candidateDataProcessingConfirmed).toBe(true)
+    expect(payload).not.toHaveProperty('candidateDataProcessingConfirmed')
+    expect(payload).not.toHaveProperty('imageDescriptions')
     expect(payload.candidates[0]).toMatchObject({
       subject: contextCandidate.subject,
       notes: contextCandidate.notes,
@@ -108,60 +106,13 @@ describe('AI 검색 API', () => {
   })
 })
 
-describe('갤러리 AI 사진 비교', () => {
-  beforeEach(() => {
-    vi.stubGlobal('FileReader', class {
-      result: string | null = null
-      onload: (() => void) | null = null
-      onerror: (() => void) | null = null
-      readAsDataURL() { this.result = 'data:image/png;base64,YQ=='; this.onload?.() }
-    })
-  })
-
-  function input() {
-    return {
-      mode: 'gallery' as const,
-      query: '바다 사진',
-      references: [],
-      candidates: [{ id: 'one', file: new File(['image'], 'one.jpg', { type: 'image/jpeg' }) }],
-    }
-  }
-
-  it('종합·이미지·맥락 3축 점수를 그대로 반환한다', async () => {
-    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      results: [{ id: 'one', score: 80, imageSimilarity: 95, contextRelevance: 60, reasons: ['파란 바다'] }],
-    }), { status: 200 }))
+describe('개인 이미지 경계', () => {
+  it('F1 검색어 정리와 F2 사진 첨부에서 서버를 호출하지 않는다', async () => {
+    const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
-
-    await expect(compareCandidates(input())).resolves.toEqual({
-      results: [{ id: 'one', score: 80, imageSimilarity: 95, contextRelevance: 60, reasons: ['파란 바다'] }],
-      referenceDescriptions: [],
-      imageSimilaritySource: 'multimodal',
-    })
-
-    const [, request] = fetch.mock.calls[0] as [string, RequestInit]
-    expect(JSON.parse(String(request.body))).toMatchObject({
-      mode: 'gallery', query: '바다 사진', externalProcessingConfirmed: true,
-    })
-  })
-
-  it('서버가 축 점수를 생략하면 종합 점수로 채운다', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      results: [{ id: 'one', score: 70, reasons: [] }],
-    }), { status: 200 })))
-
-    const results = await compareCandidates(input())
-    expect(results.results[0]).toMatchObject({ imageSimilarity: 70, contextRelevance: 70 })
-  })
-
-  it('참고 사진 분석 설명도 함께 반환한다', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      results: [{ id: 'one', score: 80, imageSimilarity: 95, contextRelevance: 60, reasons: [] }],
-      referenceDescriptions: ['검정 가죽 지갑', 42, '카드가 보임'],
-    }), { status: 200 })))
-
-    const result = await compareCandidates(input())
-    expect(result.referenceDescriptions).toEqual(['검정 가죽 지갑', '카드가 보임'])
+    await expect(prepareAiSearch('gallery', '검정  지갑')).resolves.toMatchObject({ refinedQuery: '검정 지갑' })
+    await expect(prepareAiSearch('lost', '우산', [new File(['synthetic'], 'private.png')])).rejects.toThrow('서버로 보내지')
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 
@@ -180,24 +131,21 @@ describe('공개 항목 사진·설명 비교', () => {
     const result = await matchPublicItemImages({
       query: '딸기가 그려진 지갑',
       imageFeatures: ['딸기 그림'],
-      references: [],
       candidates: [
         { id: 'photo', imageUrl: 'https://minwon24.police.go.kr/photo.do' },
         { id: 'text', text: '딸기 그림 지갑' },
       ],
     })
 
-    expect(fetch).toHaveBeenCalledWith('/api/ai/vision/match-public', expect.any(Object))
+    expect(fetch).toHaveBeenCalledWith('/api/ai/vision/match-public-local', expect.any(Object))
     const [, request] = fetch.mock.calls[0] as [string, RequestInit]
     expect(JSON.parse(String(request.body))).toEqual({
       query: '딸기가 그려진 지갑',
       imageFeatures: ['딸기 그림'],
-      references: [],
       candidates: [
         { id: 'photo', imageUrl: 'https://minwon24.police.go.kr/photo.do', text: '' },
         { id: 'text', imageUrl: '', text: '딸기 그림 지갑' },
       ],
-      externalProcessingConfirmed: true,
     })
     expect(result.source).toBe('vision-model')
     expect(result.results.map(item => item.basis)).toEqual(['photo', 'description'])
@@ -214,7 +162,7 @@ describe('공개 항목 사진·설명 비교', () => {
     }), { status: 200 })))
 
     const result = await matchPublicItemImages({
-      query: '지갑', imageFeatures: [], references: [],
+      query: '지갑', imageFeatures: [],
       candidates: [{ id: 'good', text: '지갑' }, { id: 'bad', text: '지갑' }],
     })
 

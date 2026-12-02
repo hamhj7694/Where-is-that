@@ -1,14 +1,7 @@
-import type { GalleryAssistantState } from '../search/gallery-search-model'
-import { getReferencePhotos, getReferencePhotoViews, type ReferencePhotoView } from '../search/model'
-import type { SearchRecord } from '../search/history'
-import { initialValuables, type AppPhoto, type Valuable } from '../workspace/data'
+import type { ReferencePhotoView } from '../search/model'
+import type { AppPhoto, Valuable } from '../workspace/data'
 
 export const ACCOUNT_DELETE_CONFIRMATION = '계정을 탈퇴합니다'
-
-interface WireImage {
-  name: string
-  dataUrl: string
-}
 
 interface WirePhoto {
   id: string
@@ -16,9 +9,8 @@ interface WirePhoto {
   dataUrl: string | null
   sampleUrl: string | null
   kind: 'photo' | 'screenshot'
-  photoView?: ReferencePhotoView
-  path?: string
-  updatedAt?: number
+  photoView?: ReferencePhotoView | null
+  updatedAt?: number | null
 }
 
 export interface WireValuable {
@@ -28,33 +20,9 @@ export interface WireValuable {
   category: string
   status: Valuable['status']
   photos: WirePhoto[]
-  createdAt?: number
-  viewedAt?: number
+  createdAt?: number | null
+  viewedAt?: number | null
   updatedAt: number
-}
-
-interface WireDraft {
-  query: string
-  photoDataUrl: string | null
-  photoName: string
-  photos: WireImage[]
-  photoViews: ReferencePhotoView[]
-}
-
-interface WireRecord {
-  id: string
-  mode: SearchRecord['mode']
-  createdAt: number
-  draft: WireDraft
-  gallery: { name: string; files: WireImage[] } | null
-  assistant?: GalleryAssistantState
-  parentRecordId?: string
-  assistantBaseQuery?: string
-}
-
-export interface AccountContent {
-  valuables: WireValuable[]
-  records: WireRecord[]
 }
 
 export function fileToDataUrl(file: File): Promise<string> {
@@ -81,113 +49,35 @@ export function dataUrlToFile(dataUrl: string, name: string): File {
   return new File([bytes], name || 'photo.jpg', { type: mime })
 }
 
-export function isInitialValuable(item: Valuable): boolean {
-  return initialValuables.some(sample =>
-    sample.id === item.id && sample.updatedAt === item.updatedAt && sample.name === item.name,
-  )
-}
-
-export function mergeContent(account: AccountContent, local: AccountContent): AccountContent {
-  const merge = <T extends { id: string }>(saved: T[], pending: T[]): T[] => {
-    const ids = new Set(saved.map(value => value.id))
-    return [...pending.filter(value => !ids.has(value.id)), ...saved]
-  }
+export async function serializeValuable(item: Valuable): Promise<WireValuable> {
+  const photos = await Promise.all(item.photos.map(async photo => ({
+    id: photo.id,
+    name: photo.name,
+    kind: photo.kind,
+    photoView: photo.photoView,
+    updatedAt: photo.updatedAt,
+    dataUrl: photo.file ? await fileToDataUrl(photo.file) : null,
+    sampleUrl: photo.file ? null : photo.sampleUrl,
+  })))
   return {
-    valuables: merge(account.valuables, local.valuables),
-    records: merge(account.records, local.records),
-  }
-}
-
-async function imageToWire(file: File): Promise<WireImage> {
-  return { name: file.name || 'photo.jpg', dataUrl: await fileToDataUrl(file) }
-}
-
-async function photoToWire(photo: AppPhoto): Promise<WirePhoto> {
-  const { file, ...rest } = photo
-  return { ...rest, dataUrl: file ? await fileToDataUrl(file) : null }
-}
-
-function photoFromWire(wire: WirePhoto): AppPhoto {
-  const { dataUrl, ...rest } = wire
-  return { ...rest, file: dataUrl ? dataUrlToFile(dataUrl, wire.name) : null }
-}
-
-async function draftToWire(draft: SearchRecord['draft']): Promise<WireDraft> {
-  const photos = await Promise.all(getReferencePhotos(draft).map(imageToWire))
-  return {
-    query: draft.query,
-    photoDataUrl: photos[0]?.dataUrl ?? null,
-    photoName: photos[0]?.name ?? '',
-    photos,
-    photoViews: getReferencePhotoViews(draft),
+    id: item.id, name: item.name, notes: item.notes, category: item.category,
+    status: item.status, createdAt: item.createdAt, updatedAt: item.updatedAt, photos,
   }
 }
 
-function draftFromWire(wire: WireDraft): SearchRecord['draft'] {
-  const files = wire.photos?.length
-    ? wire.photos
-    : wire.photoDataUrl ? [{ name: wire.photoName, dataUrl: wire.photoDataUrl }] : []
-  const photos = files.map(image => dataUrlToFile(image.dataUrl, image.name))
-  if (!photos.length) return { query: wire.query, photo: null }
+export function deserializeValuable(wire: WireValuable): Valuable {
+  const photos: AppPhoto[] = (wire.photos ?? []).flatMap(photo => {
+    let file: File | null
+    try { file = photo.dataUrl ? dataUrlToFile(photo.dataUrl, photo.name) : null } catch { return [] }
+    return [{
+      id: photo.id, name: photo.name, kind: photo.kind, file,
+      sampleUrl: photo.sampleUrl, photoView: photo.photoView ?? undefined,
+      updatedAt: photo.updatedAt ?? undefined,
+    }]
+  })
   return {
-    query: wire.query,
-    photo: photos[0] ?? null,
-    photos,
-    photoViews: wire.photoViews?.map(value => value ?? 'unspecified') ?? photos.map(() => 'unspecified'),
-  }
-}
-
-async function serializeValuable(item: Valuable): Promise<WireValuable> {
-  return { ...item, photos: await Promise.all(item.photos.map(photoToWire)) }
-}
-
-function deserializeValuable(wire: WireValuable): Valuable {
-  return { ...wire, photos: (wire.photos ?? []).map(photoFromWire) }
-}
-
-async function serializeRecord(record: SearchRecord): Promise<WireRecord> {
-  return {
-    id: record.id,
-    mode: record.mode,
-    createdAt: record.createdAt,
-    draft: await draftToWire(record.draft),
-    gallery: record.gallery
-      ? {
-          name: record.gallery.name,
-          files: await Promise.all(record.gallery.files.map(imageToWire)),
-        }
-      : null,
-    ...(record.assistant ? { assistant: record.assistant } : {}),
-    ...(record.parentRecordId ? { parentRecordId: record.parentRecordId } : {}),
-    ...(record.assistantBaseQuery !== undefined ? { assistantBaseQuery: record.assistantBaseQuery } : {}),
-  }
-}
-
-function deserializeRecord(wire: WireRecord): SearchRecord {
-  return {
-    id: wire.id,
-    mode: wire.mode,
-    createdAt: wire.createdAt,
-    draft: draftFromWire(wire.draft),
-    gallery: wire.gallery
-      ? { name: wire.gallery.name, files: (wire.gallery.files ?? []).map(image => dataUrlToFile(image.dataUrl, image.name)) }
-      : null,
-    ...(wire.assistant ? { assistant: wire.assistant } : {}),
-    ...(wire.parentRecordId ? { parentRecordId: wire.parentRecordId } : {}),
-    ...(wire.assistantBaseQuery !== undefined ? { assistantBaseQuery: wire.assistantBaseQuery } : {}),
-  }
-}
-
-export async function serializeContent(items: readonly Valuable[], records: readonly SearchRecord[]): Promise<AccountContent> {
-  return {
-    valuables: await Promise.all(items.map(serializeValuable)),
-    records: await Promise.all(records.map(serializeRecord)),
-  }
-}
-
-export function deserializeContent(content: AccountContent): { items: Valuable[]; records: SearchRecord[] } {
-  return {
-    items: (content.valuables ?? []).map(deserializeValuable),
-    records: (content.records ?? []).map(deserializeRecord),
+    id: wire.id, name: wire.name, notes: wire.notes, category: wire.category,
+    status: wire.status, createdAt: wire.createdAt ?? undefined,
+    viewedAt: wire.viewedAt ?? undefined, updatedAt: wire.updatedAt, photos,
   }
 }

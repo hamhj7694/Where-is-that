@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
@@ -7,6 +8,50 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db, geo, main, police_api
+
+
+@pytest.mark.parametrize(("query", "expected", "named_term"), [
+    ("바바나나", [], None),
+    ("바나나", ["banana"], "바나나"),
+    ("바나나를 잃어버렸어요", ["banana"], "바나나"),
+    ("헬로키티", ["wallet-kitty"], "헬로키티"),
+    ("가죽 지갑을 잃어버렸어요", ["wallet-kitty", "generic"], "지갑"),
+    ("파란색 우산", ["blue-umbrella"], "우산"),
+])
+def test_period_search_admits_only_text_evidence_and_preserves_the_photo_pool(monkeypatch, query, expected, named_term):
+    now = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    rows = [
+        {"id": "wallet-kitty", "source": "police", "name": "가죽 지갑", "notes": "헬로키티 장식", "category": "지갑"},
+        {"id": "blue-umbrella", "source": "police", "name": "파란색 우산", "notes": "", "category": "기타물품"},
+        {"id": "blue-card", "source": "portal", "name": "롯데카드", "notes": "파란색", "category": "카드"},
+        {"id": "generic", "source": "portal", "name": "버버리 지갑 1개", "notes": "습득물 보관 중", "category": "기타물품"},
+    ]
+    for row in rows:
+        row.update(subject="", foundDate=now, imageUrl="https://www.lost112.go.kr/test/" + row["id"] + ".jpg")
+    banana = {"id": "banana", "source": "portal", "name": "바나나", "notes": "", "category": "기타물품",
+              "subject": "", "foundDate": now, "imageUrl": "https://www.lost112.go.kr/test/banana.jpg"}
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *args: {
+        "bySource": {"police": rows[:2], "portal": rows[2:]},
+        "photoPriority": [], "sources": ["police", "portal"], "errors": [],
+        "coverage": {"complete": False}, "periodCursor": {"scope": "cursor"}, "hasMore": True,
+    })
+    lookups = []
+
+    def lookup(source, keyword, *args):
+        lookups.append(keyword)
+        # Simulate an upstream page that contains loosely related or outright unrelated records.
+        found = [row.copy() for row in rows if row["source"] == source]
+        if source == "portal" and keyword == "바나나":
+            found.append(banana.copy())
+        return {"items": found, "totalCount": len(found)}
+
+    monkeypatch.setattr(police_api, "search", lookup)
+    result = police_api.search_in_period(query, 1, 40, {}, None, original_query=query, photo_category="", filters={})
+    assert set(lookups) == ({named_term} if named_term else set())
+    assert {item["id"] for item in result["items"] + result["contextItems"]} == set(expected)
+    assert result["total"] == len(expected)
+    assert {item["id"] for item in result["photoItems"]} == {item["id"] for item in rows}
+    assert result["hasMore"]
 
 POLICE_SEARCH_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <response>
@@ -375,7 +420,7 @@ def test_detail_accepts_real_mixed_alphanumeric_id(client):
 def test_partial_failure_is_not_cached(client, monkeypatch):
     calls: list[str] = []
 
-    def fake_search_all(keyword, page, rows, hints=None):
+    def fake_search_all(keyword, page, rows, hints=None, *, minimize_lookup=False):
         calls.append(keyword)
         return {
             "query": keyword,

@@ -205,7 +205,7 @@ function SingleSearchComposer({ mode, draft, error, textareaRef, onDraft, onSubm
       {!cropSession && !pendingPhoto && photoTools}
     </div>
     {attachmentError && <p className="form-error" role="alert">{attachmentError}</p>}
-    {!cropSession && <p className="upload-privacy">브라우저에서만 미리 봐요. 서버 전송은 없어요.</p>}
+    {!cropSession && <p className="upload-privacy">미리 보기에서는 전송하지 않아요. 검색하면 이 기기의 전용 연결에서 사진을 비교해요.</p>}
     {!cropSession && (pendingPhoto ? <details className="reference-photo-guide"><summary>사진 준비 팁</summary><PhotoGuide mode={mode} /></details> : <PhotoGuide mode={mode} />)}
   </Modal>
   </>

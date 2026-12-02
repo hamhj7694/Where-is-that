@@ -118,10 +118,15 @@
 .direct-search__ai-note { color: var(--text-muted); }
 .direct-search .lost-ai-criteria { margin-top: 12px; }
 .direct-search__scope { margin: 10px 0 0; color: var(--text-muted); font-size: 12px; }
-.direct-search__count { margin: 16px 0 12px; color: var(--text-secondary); font-size: 13px; }
-.direct-search__pagination-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 24px 0; }
+.direct-search__count { margin: 16px 0 12px; color: var(--ink); font-size: 14px; font-weight: 600; }
+.direct-search__pagination-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0; }
 .direct-search__pagination-top .pagination--top { flex: 0 0 auto; margin: 0; }
-.direct-search__summary { order: -1; margin-right: auto; text-align: left; }
+.direct-search__summary { order: -1; min-width: 0; flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; text-align: left; }
+.direct-search__details { min-width: 0; max-width: 100%; color: var(--text-secondary); font-size: 13px; }
+.direct-search__details[open] { flex-basis: 100%; }
+.direct-search__details > summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
+.direct-search__details > .public-search-scope { margin-top: 8px; }
+.direct-search__details > .lost-ai-criteria__chips { margin-top: 8px; }
 .direct-search__pagination-top .direct-search__scope { margin: 0 0 2px; }
 .direct-search__pagination-top .direct-search__count { margin: 0; }
 .direct-search__grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
@@ -182,9 +187,8 @@
     background: var(--surface);
   }
   .direct-search__grid .found-card__image > img { width: 100%; height: 100%; object-fit: contain; }
-  .direct-search__grid .found-card__image > .no-photo { width: 100%; height: 100%; min-height: 0; padding: 4px; gap: 3px; font-size: 9px; }
-  .direct-search__grid .found-card__image > .no-photo svg { width: 26px; height: 26px; }
-  .direct-search__grid .found-card__image .no-photo__category { font-size: 9px; }
+  .direct-search__grid .found-card__image > .no-photo { width: 100%; height: 100%; min-height: 0; padding: 4px; gap: 3px; font-size: 12px; }
+  .direct-search__grid .found-card__image > .no-photo .object-illustration { width: 44%; min-width: 40px; }
   .direct-search__grid .found-card__body { padding-top: 0; }
   .direct-search__grid .found-card__body h3 { font-size: 14px; line-height: 1.45; }
   .direct-search__grid .found-card__body p,
@@ -277,24 +281,19 @@
   color: var(--text-secondary);
   background: var(--surface);
 }
-.direct-search__tier--tier0, .found-card__tier--0 { color: #0f6b4f; border-color: #8fd9bd; background: #e7f8f0; }
-.direct-search__tier--tier1, .found-card__tier--1 { color: #1d5f9e; border-color: #9dc9ee; background: #eaf4fd; }
-.direct-search__tier--tier2, .found-card__tier--2 { color: #7a4b00; border-color: #e9c98d; background: #fff6e3; }
-.direct-search__tier--tier3, .found-card__tier--3 { color: #6b3fa0; border-color: #cbb0e8; background: #f5effd; }
-.direct-search__tier--tier4, .found-card__tier--4 { color: #8a5a00; border-color: #e5cfa4; background: #fbf5e9; }
 .direct-search__tier--tier5, .found-card__tier--5 { color: var(--text-muted); border-color: var(--line); background: var(--surface); }
 .found-card__visual {
   display: inline-block;
   width: fit-content;
   margin: 0 0 2px 4px;
   padding: 2px 7px;
-  border: 1px solid #b7dcc9;
+  border: 1px solid var(--line);
   border-radius: 999px;
   font-size: 12px;
   font-weight: 700;
   line-height: 1.4;
-  color: #0f6b4f;
-  background: #e7f8f0;
+  color: var(--ink);
+  background: var(--raised);
 }
 
 /* 더 찾아보기: 최신 사진을 다 본 뒤 오래된 사진을 이어서 분석 */
@@ -306,10 +305,10 @@
   gap: 10px;
   margin: 18px 0 4px;
   padding: 12px 14px;
-  border: 1px solid #b7dcc9;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #e7f8f0;
-  color: #0f6b4f;
+  background: var(--raised);
+  color: var(--ink);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -319,9 +318,9 @@
 .direct-search__question {
   margin: 0 0 16px;
   padding: 14px 16px;
-  border: 1px solid #e9c98d;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fffaf0;
+  background: var(--raised);
 }
 .direct-search__question p { margin: 0 0 8px; color: var(--ink); font-size: 13px; font-weight: 600; line-height: 1.5; }
 .direct-search__question-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -335,3 +334,15 @@
 }
 .direct-search__question-row .button { min-height: 38px; white-space: nowrap; }
 .direct-search__question small { display: block; margin-top: 6px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+
+.direct-search__rank-update {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-block: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.direct-search__rank-update p { margin: 0; }
+.direct-search__rank-update .button { min-height: 44px; }

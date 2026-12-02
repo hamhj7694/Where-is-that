@@ -307,67 +307,17 @@ def test_content_rejects_a_request_still_scoped_to_a_previous_account(client):
     assert client.get("/api/me/content").json() == {"valuables": [], "records": []}
 
 
-def test_content_roundtrip_and_image_validation(client):
+def test_retired_content_write_never_accepts_a_snapshot(client):
     client.post("/api/auth/signup", json=signup_payload(email="content@example.com"))
     assert client.get("/api/me/content").json() == {"valuables": [], "records": []}
-
-    content = {
-        "valuables": [{
-            "id": "item-1",
-            "name": "검정 지갑",
-            "notes": "가죽",
-            "category": "지갑",
-            "status": "kept",
-            "photos": [{
-                "id": "photo-1",
-                "name": "wallet.png",
-                "dataUrl": "data:image/png;base64,iVBORw0KGgo=",
-                "sampleUrl": None,
-                "kind": "photo",
-                "photoView": "front",
-                "path": "wallet.png",
-                "updatedAt": 1,
-            }],
-            "createdAt": 1,
-            "viewedAt": 2,
-            "updatedAt": 3,
-        }],
-        "records": [{
-            "id": "record-1",
-            "mode": "lost",
-            "createdAt": 4,
-            "draft": {
-                "query": "지갑",
-                "photoDataUrl": None,
-                "photoName": "",
-                "photos": [],
-                "photoViews": [],
-            },
-            "gallery": None,
-            "assistant": {"draft": "", "conditions": [], "messages": []},
-            "parentRecordId": None,
-            "assistantBaseQuery": "지갑",
-        }],
-    }
-    saved = client.put("/api/me/content", json=content)
-    assert saved.status_code == 200
-    assert client.get("/api/me/content").json() == saved.json()
-
-    invalid = {"valuables": [], "records": [], "extra": 1}
-    assert client.put("/api/me/content", json=invalid).status_code == 200
-    bad_image = client.put("/api/me/content", json={
-        "valuables": [{
-            "id": "bad", "name": "x", "status": "kept", "updatedAt": 1,
-            "photos": [{"id": "p", "name": "x", "dataUrl": "javascript:alert(1)"}],
-        }],
-        "records": [],
-    })
-    assert bad_image.status_code == 422
+    for value in ({"valuables": [], "records": []}, {"records": [{"gallery": {"files": ["private"]}}]}):
+        assert client.put("/api/me/content", json=value).status_code == 410
 
 
 def test_delete_account_requires_exact_confirmation_and_removes_data(client):
-    client.post("/api/auth/signup", json=signup_payload(email="delete@example.com"))
-    assert client.put("/api/me/content", json={"valuables": [], "records": []}).status_code == 200
+    account = client.post("/api/auth/signup", json=signup_payload(email="delete@example.com")).json()
+    with closing(db.connect()) as connection, connection:
+        connection.execute("INSERT INTO user_content VALUES (?, ?, ?)", (account["id"], "{}", 1))
 
     wrong = client.request(
         "DELETE", "/api/me", json={"confirmation": "계정 탈퇴"}

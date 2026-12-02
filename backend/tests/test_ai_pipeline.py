@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import ai_pipeline, config, db, image_similarity, main
+from app import ai_api, ai_pipeline, config, db, image_similarity, main
 
 
 @pytest.fixture
@@ -11,8 +11,13 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "ai-test.db")
     # 기본 로컬 CLIP은 무거운 모델을 로드하므로 기존 회귀 테스트는 멀티모달 폴백으로 고정한다.
     monkeypatch.setattr(config, "AI_SIMILARITY_PROVIDER", "none")
-    with TestClient(main.app) as test_client:
-        yield test_client
+    # Test model graph behavior with synthetic providers after the production policy gate.
+    main.app.dependency_overrides[ai_api.require_external_policy] = lambda: None
+    try:
+        with TestClient(main.app) as test_client:
+            yield test_client
+    finally:
+        del main.app.dependency_overrides[ai_api.require_external_policy]
 
 
 def test_ai_status_does_not_expose_keys(client, monkeypatch):

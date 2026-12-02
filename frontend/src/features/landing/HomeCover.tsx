@@ -1,43 +1,55 @@
-import { ArrowRight, Images, Search } from 'lucide-react'
+import { useEffect, type ReactNode } from 'react'
+import type { Theme } from '../../components/ThemeToggle'
+import HomeVisual, { type HomeMotionControls } from './HomeVisual'
+import { ArrowRight, Images } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { copy } from '../search/copy'
+import { gallerySearchExampleImage, lostSearchExampleImage } from '../search/SearchExample'
+import { homeKeyCopies, type HomeKeyCopy } from './home-key-copies'
 import '../../styles/home-cover.css'
 
-export default function HomeCover() {
+const copyLayoutSamples = [...homeKeyCopies.black, ...homeKeyCopies.white]
+
+function preloadExample(src: string) {
+  const image = new Image()
+  image.fetchPriority = 'low'
+  image.src = src
+  void image.decode().catch(() => { /* The example image loads normally on its page. */ })
+}
+
+export default function HomeCover({ keyCopy, theme, homeMotion, galleryConnected, discovery }: {
+  keyCopy: HomeKeyCopy
+  theme: Theme
+  homeMotion: HomeMotionControls
+  galleryConnected: boolean
+  discovery?: ReactNode
+}) {
+  useEffect(() => preloadExample(lostSearchExampleImage), [])
+
+  useEffect(() => {
+    if (galleryConnected) preloadExample(gallerySearchExampleImage)
+  }, [galleryConnected])
+
   return (
-    <main id="main-content" className="home-cover" tabIndex={-1}>
+    <main id="main-content" className="home-cover">
       <div className="home-cover__inner">
         <section className="home-cover__intro" aria-labelledby="home-cover-title">
-          <h1 id="home-cover-title">
-            <span>기억나는 단서부터</span>
-            <span>다시 찾아봐요</span>
-          </h1>
-          <p>내 사진은 연결한 갤러리에서, 분실물은 공개 습득물 목록에서 찾아봐요. 기억나는 특징을 적거나 사진을 첨부해 시작하세요.</p>
+          <div className="home-cover__headline">
+            <h1 id="home-cover-title" data-copy-id={keyCopy.id}>{keyCopy.lines.join('\n')}</h1>
+            {copyLayoutSamples.map(copy => <span key={copy.id} aria-hidden="true">{copy.lines.join('\n')}</span>)}
+          </div>
+          <p>기억나는 말이나 사진으로<br className="home-cover__copy-break" /> 내 사진과 잃어버린 물건을 찾아보세요.</p>
           <nav className="home-cover__actions" aria-label="검색 시작">
-            <Link to="/lost-found" className="home-cover__action home-cover__action--primary">
-              분실물 찾기<ArrowRight size={18} aria-hidden="true" />
+            <Link to="/lost-found" className="button button--primary">
+              분실물 찾기<ArrowRight size={17} aria-hidden="true" />
             </Link>
-            <Link to="/gallery" className="home-cover__action home-cover__action--secondary">
-              <Images size={18} aria-hidden="true" />갤러리에서 사진 찾기
+            <Link to="/gallery" className="button button--secondary">
+              <Images size={17} aria-hidden="true" />갤러리에서 사진 찾기
             </Link>
           </nav>
         </section>
-        <figure className="home-cover__visual">
-          <div className="cover-phone">
-            <div className="cover-phone__screen">
-              <div className="cover-phone__app-title"><Search size={16} aria-hidden="true" />분실물 찾기</div>
-              <p className="cover-phone__question">{copy.lost.title}</p>
-              <div className="cover-phone__photo">
-                <img src="/brand/cover-umbrella.webp" alt="주황색 손목 끈이 달린 남색 접이식 우산과 그 옆의 열쇠" width={1536} height={1024} fetchPriority="high" />
-              </div>
-              <div className="cover-phone__query">
-                <span>기억나는 특징</span>
-                <p>주황색 끈이 달린<br />남색 접이식 우산</p>
-              </div>
-            </div>
-          </div>
-          <figcaption>분실물 검색 예시 · AI로 만든 참고 사진</figcaption>
-        </figure>
+        <div className="home-cover__visual">
+          {discovery ?? <HomeVisual theme={theme} controls={homeMotion} />}
+        </div>
       </div>
     </main>
   )

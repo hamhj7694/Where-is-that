@@ -17,6 +17,8 @@ export interface SearchDraft {
   photos?: File[]
   photoViews?: ReferencePhotoView[]
   aiPlan?: AiSearchPlan
+  /** Results were compared with temporary photos. Never contains photo data. */
+  referenceSearch?: boolean
 }
 export const MAX_LOST_REFERENCE_PHOTOS = 6
 export interface GallerySource { name: string; files: File[] }
@@ -66,7 +68,15 @@ export function snapshotSearchDraft(mode: SearchMode, draft: SearchDraft): Searc
   const aiPlan = draft.aiPlan ? { aiPlan: draft.aiPlan } : {}
   if (mode === 'gallery') return { query, photo: draft.photo, ...aiPlan }
   const photos = [...getReferencePhotos(draft)]
-  return { query, photo: photos[0] ?? null, photos, photoViews: getReferencePhotoViews(draft), ...aiPlan }
+  return { query, photo: photos[0] ?? null, photos, photoViews: getReferencePhotoViews(draft), ...aiPlan,
+    ...(draft.referenceSearch ? { referenceSearch: true } : {}) }
+}
+
+/** Only public result records and the input-mode marker may go into history. */
+export function publicSearchDraft(draft: SearchDraft): SearchDraft {
+  const { query, aiPlan } = snapshotSearchDraft('lost', draft)
+  return { query, photo: null, ...(aiPlan ? { aiPlan: { ...aiPlan, imageDescriptions: [] } } : {}),
+    ...(draft.referenceSearch ? { referenceSearch: true } : {}) }
 }
 
 export function isImageFile(file: File) {

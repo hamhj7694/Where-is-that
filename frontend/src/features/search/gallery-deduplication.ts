@@ -40,11 +40,16 @@ function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   })
 }
 
+export function galleryFileDigest(file: File, signal?: AbortSignal) {
+  return abortable(fingerprint(file), signal)
+}
+
 /** An exact byte match is independent of a photo's filename and folder. */
 export async function findIdenticalGalleryFiles(
   reference: File,
   files: readonly File[],
   signal?: AbortSignal,
+  onMatch?: (file: File) => void,
 ): Promise<File[]> {
   signal?.throwIfAborted()
   if (!reference.size) return []
@@ -56,11 +61,14 @@ export async function findIdenticalGalleryFiles(
   for (const file of sameSize) {
     signal?.throwIfAborted()
     try {
-      if (await abortable(fingerprint(file), signal) === referenceHash) matches.push(file)
+      if (await abortable(fingerprint(file), signal) !== referenceHash) continue
     } catch {
       // An unreadable photo shouldn't prevent checking the others.
       signal?.throwIfAborted()
+      continue
     }
+    matches.push(file)
+    onMatch?.(file)
   }
   return matches
 }

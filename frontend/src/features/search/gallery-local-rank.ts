@@ -1,14 +1,30 @@
+import { browserGalleryEnabled, supportsBrowserPhotoModel } from './browser-photo-model'
 import type { GalleryRankMap } from './gallery-search-model'
 
 const BATCH_SIZE = 16
 const THUMBNAIL_SIZE = 448
+const DEVICE_BASE = 'http://127.0.0.1:5181/v1/'
+const DEVICE_PROTOCOL = 'dasichatda-device-gallery-v1'
+const DEVICE_UNAVAILABLE = '이 기기에 직접 연결된 사진 분석을 확인하지 못했어요. 로컬 개발 앱에서 다시 시도해 주세요.'
 
 export interface GalleryRankCandidate {
   id: string
   file: File
 }
 
-async function makeThumbnail(file: File): Promise<string> {
+export interface GalleryRankBatch {
+  ranking: GalleryRankMap
+  failedIds: string[]
+  error: string
+}
+
+export class GalleryModelChanged extends Error {
+  constructor() {
+    super('사진 분석 모델이 바뀌었어요. 전체 사진을 다시 비교해 주세요.')
+  }
+}
+
+export async function makeThumbnail(file: Blob): Promise<string> {
   const bitmap = await createImageBitmap(file)
   try {
     const scale = Math.min(1, THUMBNAIL_SIZE / Math.max(bitmap.width, bitmap.height))
@@ -26,17 +42,22 @@ async function makeThumbnail(file: File): Promise<string> {
   }
 }
 
-async function requestGalleryModel(path: string, input: object, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch('/api/ai/vision/' + path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-    signal,
-  })
+export async function requestGalleryModel(path: string, signal: AbortSignal, input?: object): Promise<unknown> {
+  const response = await fetch(DEVICE_BASE + path, {
+    method: input ? 'POST' : 'GET',
+    headers: { 'X-Dasichatda-Device': DEVICE_PROTOCOL, ...(input ? { 'Content-Type': 'application/json' } : {}) },
+    ...(input ? { body: JSON.stringify(input) } : {}),
+    credentials: 'omit', redirect: 'error', cache: 'no-store', signal,
+  }).catch(() => { signal.throwIfAborted(); throw new Error(DEVICE_UNAVAILABLE) })
   const body: unknown = await response.json().catch(() => null)
   if (response.ok) return body
-  const message = body && typeof body === 'object' && 'message' in body && typeof body.message === 'string' ? body.message : ''
-  throw new Error(message || '이 기기의 사진 분석에 연결하지 못했어요.')
+  const detail = body && typeof body === 'object' && 'detail' in body ? body.detail : null
+  const message = detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string' ? detail.message : ''
+  throw new Error(message || DEVICE_UNAVAILABLE)
+}
+
+export function canUseLocalPhotoDevice(): boolean {
+  return import.meta.env.DEV && typeof window !== 'undefined' && window.location.origin === 'http://127.0.0.1:5179'
 }
 
 export async function rankConnectedGallery(
@@ -44,25 +65,40 @@ export async function rankConnectedGallery(
   reference: File | null,
   candidates: readonly GalleryRankCandidate[],
   signal: AbortSignal,
-  onProgress: (checked: number) => void,
-): Promise<GalleryRankMap> {
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)) {
-    throw new Error('갤러리 검색은 이 기기의 로컬 주소에서 열어 주세요.')
+  events: { onReady: (revision: string) => void; onBatch: (batch: GalleryRankBatch) => void },
+  expectedRevision?: string,
+  scope?: string,
+): Promise<void> {
+  if (browserGalleryEnabled && supportsBrowserPhotoModel() && scope) {
+    const { rankBrowserGallery } = await import('./browser-gallery-rank')
+    return rankBrowserGallery(scope, query, reference, candidates, signal, events, expectedRevision)
   }
+  if (!canUseLocalPhotoDevice()) throw new Error(DEVICE_UNAVAILABLE)
   signal.throwIfAborted()
+  const device = await requestGalleryModel('status', signal)
+  if (!device || typeof device !== 'object' || !('service' in device) || device.service !== DEVICE_PROTOCOL) {
+    throw new Error(DEVICE_UNAVAILABLE)
+  }
+  if (!('rankRevision' in device) || typeof device.rankRevision !== 'string' || !device.rankRevision) {
+    throw new Error('기기 내 사진 분석 서버를 최신 버전으로 다시 시작해 주세요.')
+  }
+  if (expectedRevision && device.rankRevision !== expectedRevision) throw new GalleryModelChanged()
+  signal.throwIfAborted()
+  events.onReady(device.rankRevision)
   const text = query.trim().slice(0, 1600)
   const [intent, referenceThumbnail] = await Promise.all([
-    text ? requestGalleryModel('gallery-intent', { query: text }, signal) : null,
+    text ? requestGalleryModel('gallery-intent', signal, { query: text }) : null,
     reference ? makeThumbnail(reference).catch(() => {
       throw new Error('참고 사진을 읽지 못했어요. 다른 사진을 선택해 주세요.')
     }) : null,
   ])
   const queryPrompt = intent && typeof intent === 'object' && 'prompt' in intent && typeof intent.prompt === 'string'
     ? intent.prompt : text.slice(0, 160)
-  const ranking: GalleryRankMap = {}
-
+  const contextPrompt = intent && typeof intent === 'object' && 'contextPrompt' in intent && typeof intent.contextPrompt === 'string'
+    ? intent.contextPrompt : text ? undefined : ''
   for (let offset = 0; offset < candidates.length; offset += BATCH_SIZE) {
     const batch = candidates.slice(offset, offset + BATCH_SIZE)
+    const ranking: GalleryRankMap = Object.create(null)
     const images: { id: string; image: string }[] = []
     for (const { id, file } of batch) {
       signal.throwIfAborted()
@@ -72,22 +108,31 @@ export async function rankConnectedGallery(
         // A damaged or unsupported file does not prevent checking the rest of the gallery.
       }
     }
+    let error = ''
+    signal.throwIfAborted()
     if (images.length) {
-      const body = await requestGalleryModel('gallery-local', { queryPrompt, reference: referenceThumbnail, candidates: images }, signal)
-      if (!body || typeof body !== 'object' || !('results' in body) || !Array.isArray(body.results)) {
-        throw new Error('사진 분석 결과를 읽지 못했어요.')
-      }
-      const ids = new Set(images.map(image => image.id))
-      for (const item of body.results) {
-        if (!item || !ids.has(item.id) || ![item.score, item.imageSimilarity, item.contextRelevance].every(Number.isFinite)) continue
-        ranking[item.id] = {
-          score: item.score,
-          imageSimilarity: item.imageSimilarity,
-          contextRelevance: item.contextRelevance,
+      try {
+        const body = await requestGalleryModel('gallery-local', signal, { queryPrompt, contextPrompt, reference: referenceThumbnail, candidates: images })
+        signal.throwIfAborted()
+        if (!body || typeof body !== 'object' || !('results' in body) || !Array.isArray(body.results)) {
+          throw new Error('사진 분석 결과를 읽지 못했어요.')
         }
+        if (!('rankRevision' in body) || body.rankRevision !== device.rankRevision) throw new GalleryModelChanged()
+        const ids = new Set(images.map(image => image.id))
+        for (const item of body.results) {
+          if (!item || !ids.has(item.id) || ![item.score, item.imageSimilarity, item.contextRelevance].every(Number.isFinite)) continue
+          ranking[item.id] = {
+            score: item.score,
+            imageSimilarity: item.imageSimilarity,
+            contextRelevance: item.contextRelevance,
+          }
+        }
+      } catch (cause) {
+        signal.throwIfAborted()
+        if (cause instanceof GalleryModelChanged) throw cause
+        error = cause instanceof Error ? cause.message : DEVICE_UNAVAILABLE
       }
     }
-    onProgress(offset + batch.length)
+    events.onBatch({ ranking, failedIds: batch.filter(({ id }) => !Object.hasOwn(ranking, id)).map(({ id }) => id), error })
   }
-  return ranking
 }

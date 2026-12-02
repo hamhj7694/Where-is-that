@@ -9,6 +9,7 @@ import { originalReferencePhoto, rememberReferenceCrop } from './reference-photo
 import { usePhotoPreview } from './usePhotoPreview'
 import PhotoGuide from './PhotoGuide'
 import PhotoDirectionGuide from './PhotoDirectionGuide'
+import { canUseLostReferenceSearch } from './lost-reference-run'
 
 type Entry = { file: File; original: File; view: ReferencePhotoView }
 function PhotoTab({ file, index, view, selected, onSelect, onView, showDirection, disabled }: { file: File; index: number; view: ReferencePhotoView; selected: boolean; onSelect: () => void; onView: (view: ReferencePhotoView) => void; showDirection: boolean; disabled: boolean }) {
@@ -19,6 +20,7 @@ function PhotoTab({ file, index, view, selected, onSelect, onView, showDirection
 
 export default function LostReferenceDialog({ open, photos, views, selected: initialSelected, dropped, guideOpen, onGuideToggle, onClose, onConfirm, variant = 'lost' }: { open: boolean; photos: File[]; views: ReferencePhotoView[]; selected: number; dropped: File[]; guideOpen: boolean; onGuideToggle: (open: boolean) => void; onClose: () => void; onConfirm: (photos: File[], views: ReferencePhotoView[], selected: number) => void; variant?: 'lost' | 'valuable' }) {
   const isValuable = variant === 'valuable'
+  const localReference = !isValuable && canUseLostReferenceSearch()
   const title = isValuable ? photos.length >= MAX_LOST_REFERENCE_PHOTOS ? '물건 사진 편집' : '물건 사진 추가' : '참고 사진 추가'
   const [entries, setEntries] = useState<Entry[]>(() => photos.map((file, index) => ({ file, original: originalReferencePhoto(file)!, view: views[index] ?? 'unspecified' })))
   const [selected, setSelected] = useState(Math.min(initialSelected, Math.max(0, photos.length - 1)))
@@ -89,10 +91,12 @@ export default function LostReferenceDialog({ open, photos, views, selected: ini
     close()
   }
   return <Modal open={open} title={title} focusKey={isValuable ? 'valuable-photos' : 'lost-reference-photos'} className="upload-modal" initialFocus={firstButton} onClose={close}
-    footer={crop ? <div ref={setFooter} /> : <div className="photo-picker__actions"><button type="button" className="button button--secondary" onClick={close}>취소</button><button type="button" className="button button--primary" disabled={reading || isValuable && (!entries.length || deleteTargetIndex !== null)} onClick={confirm}>{entries.length ? `사진 ${entries.length}장 사용` : isValuable ? '사진 추가' : '사진 없이 계속'}</button></div>}>
+    footer={crop ? <div ref={setFooter} /> : <div className="photo-picker__actions"><button type="button" className="button button--secondary" onClick={close}>취소</button><button type="button" className="button button--primary" disabled={reading || isValuable && (!entries.length || deleteTargetIndex !== null)} onClick={confirm}>{entries.length ? (isValuable ? '등록할 사진 선택' : localReference ? '참고 사진 사용' : '미리 보기 확인') : isValuable ? '사진 추가' : '사진 없이 계속'}</button></div>}>
     <input ref={addInput} type="file" accept="image/*" multiple hidden tabIndex={-1} aria-label="참고 사진 여러 장 선택" onChange={event => { void readFiles(Array.from(event.target.files ?? [])); event.target.value = '' }} />
     <input ref={replaceInput} type="file" accept="image/*" hidden tabIndex={-1} aria-label="선택한 참고 사진 교체" onChange={event => { void readFiles(Array.from(event.target.files ?? []), selected); event.target.value = '' }} />
-    <p className="upload-intro">{isValuable ? `같은 물건의 사진을 최대 ${MAX_LOST_REFERENCE_PHOTOS}장까지 등록해 주세요.` : `같은 물건의 사진을 최대 ${MAX_LOST_REFERENCE_PHOTOS}장까지 넣어 주세요. 사진 없이도 검색할 수 있어요.`}</p>
+    <p className="upload-intro">{isValuable || localReference
+      ? `같은 물건의 사진을 최대 ${MAX_LOST_REFERENCE_PHOTOS}장까지 선택해 주세요.`
+      : `검색할 특징을 적을 때 참고하도록 사진을 최대 ${MAX_LOST_REFERENCE_PHOTOS}장까지 미리 볼 수 있어요.`}</p>
     <div className="photo-picker photo-picker--large" aria-busy={reading} onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }} onDrop={event => { event.preventDefault(); void readFiles(Array.from(event.dataTransfer.files)) }}>
       {crop ? <CropDialog inline actionHost={footer} photo={crop.photo} open={open} onClose={closeCrop} onCrop={finishCrop} /> : <>
         <div className="lost-photo-strip" aria-label={isValuable ? '물건 사진 목록' : '참고 사진 목록'}>{entries.map((item, index) => <PhotoTab key={index} file={item.file} view={item.view ?? 'unspecified'} index={index} selected={selected === index} showDirection disabled={reading || deleteTargetIndex !== null} onSelect={() => { setSelected(index); setError('') }} onView={view => { setEntries(previous => previous.map((entry, position) => position === index ? { ...entry, view } : entry)); setSelected(index); setError('') }} />)}<button ref={firstButton} type="button" className="button button--secondary lost-photo-add" disabled={reading || deleteTargetIndex !== null || entries.length >= MAX_LOST_REFERENCE_PHOTOS} onClick={() => addInput.current?.click()}><ImagePlus aria-hidden="true" />{reading ? '사진 확인 중' : `사진 추가 (${entries.length}/${MAX_LOST_REFERENCE_PHOTOS})`}</button></div>
@@ -100,6 +104,6 @@ export default function LostReferenceDialog({ open, photos, views, selected: ini
           {isValuable && deleteTargetIndex !== null && <div className="photo-delete-confirmation"><p><strong>{entries[deleteTargetIndex]?.file.name}</strong> 사진을 물건 등록에서 제외하려면 ‘삭제’를 입력해 주세요.</p><label className="field"><span className="visually-hidden">삭제 확인 문구</span><input ref={deleteConfirmationInput} autoComplete="off" value={deleteConfirmation} onChange={event => setDeleteConfirmation(event.target.value)} /></label><div className="button-row"><button type="button" className="button button--secondary" onClick={() => { setDeleteTargetIndex(null); setDeleteConfirmation('') }}>취소</button><button type="button" className="button button--primary" disabled={!isDeleteConfirmation(deleteConfirmation)} onClick={deleteSelectedPhoto}>삭제</button></div></div>}
           <div className="photo-picker__preview"><div className="reference-photo-stage">{preview && <img src={preview} alt={`사진 ${selected + 1} 큰 미리보기`} />}</div><div><span>사진 {selected + 1} · {REFERENCE_PHOTO_VIEWS.find(option => option.value === entry.view)?.label ?? '미지정'}{entry.file !== entry.original ? ' · 선택한 영역' : ''}</span><strong>{entry.file.name}</strong><small>{formatFileSize(entry.file.size)}</small></div></div></>}
       </>}
-    </div>{error && <p className="form-error" role="alert">{error}</p>}{!crop && <><p className="upload-privacy">브라우저에서만 미리 봐요. 서버 전송은 없어요.</p>{!isValuable && <details className="reference-photo-guide" open={guideOpen} onToggle={event => onGuideToggle(event.currentTarget.open)}><summary>사진 준비 팁</summary><PhotoGuide mode="lost"><PhotoDirectionGuide compact={entries.length > 0} /></PhotoGuide></details>}</>}
+    </div>{error && <p className="form-error" role="alert">{error}</p>}{!crop && <><p className="upload-privacy">{isValuable ? '등록을 확정하면 선택한 사진이 계정에 저장돼요.' : localReference ? '검색을 눌렀을 때만 이 기기에서 공개 후보와 비교해요.' : '이 화면에서만 미리 봐요. 검색에는 글을 사용해요.'}</p>{!isValuable && <details className="reference-photo-guide" open={guideOpen} onToggle={event => onGuideToggle(event.currentTarget.open)}><summary>사진 준비 팁</summary><PhotoGuide mode="lost"><PhotoDirectionGuide compact={entries.length > 0} /></PhotoGuide></details>}</>}
   </Modal>
 }

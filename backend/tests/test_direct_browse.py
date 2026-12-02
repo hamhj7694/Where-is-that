@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from threading import Event, Thread
 from types import SimpleNamespace
 
 from app import ai_pipeline, db, main, police_api
@@ -138,7 +139,7 @@ def test_visual_hints_boost_a_photo_item_outside_the_current_page(monkeypatch):
     result = {"items": [plain], "allItems": [plain, card], "total": 2}
 
     def fake_match(request):
-        assert request.externalProcessingConfirmed is True
+        assert request.localOnly is True and not request.externalProcessingConfirmed
         return SimpleNamespace(results=[
             SimpleNamespace(id="police:card", imageSimilarity=90, basis="photo"),
         ])
@@ -496,6 +497,54 @@ def test_browse_cache_key_ignores_page():
     first = main._lostfound_browse_key(LostFoundBrowseRequest(keyword="바나나", page=1))
     second = main._lostfound_browse_key(LostFoundBrowseRequest(keyword="바나나", page=2))
     assert first == second
+
+
+def test_direct_basic_delivers_a_finished_page_before_a_slow_source(monkeypatch):
+    published, release = Event(), Event()
+    observed = []
+    outcome = []
+    first = row("police:a:1", "2026-11-23", imageUrl="https://example.invalid/same.jpg")
+    second = {**first, "id": "portal:b:1", "source": "portal", "atcId": "b"}
+    monkeypatch.setattr(police_api.config, "BROWSE_MAX_WORKERS", 2)
+
+    def public_page(source, word, page, rows):
+        if source == "police":
+            assert release.wait(3)
+        return {"items": [first if source == "police" else second], "totalCount": 1}
+
+    def publish(items, scanned):
+        observed.extend(item["id"] for item in items)
+        if "portal:b:1" in observed:
+            published.set()
+
+    monkeypatch.setattr(police_api, "search", public_page)
+    worker = Thread(target=lambda: outcome.append(police_api.browse_all(
+        "지갑", max_pages=1, search_mode="basic", on_candidates=publish, exact_ids=True)))
+    worker.start()
+    try:
+        assert published.wait(2)
+        assert observed == ["portal:b:1"]
+    finally:
+        release.set()
+        worker.join(3)
+    assert {item["id"] for item in outcome[0]["allItems"]} == {"police:a:1", "portal:b:1"}
+
+
+def test_direct_job_poll_returns_only_candidate_changes_and_keeps_them_on_error(monkeypatch):
+    first = row("police:a:1", "2026-11-23", rankingScore=40)
+    second = row("portal:b:1", "2026-11-22", rankingScore=80)
+    job = {"version": 0, "scanned": 0, "candidates": {}, "status": "running", "result": None, "error": None}
+    monkeypatch.setattr(main, "_browse_jobs", {"test": job})
+    main._store_browse_candidates("test", [first], scanned=4)
+    initial = main.get_lostfound_browse_job("test", 0)
+    assert initial["resultVersion"] == 1 and initial["candidateChanges"] == [first]
+    main._store_browse_candidates("test", [first])
+    assert main.get_lostfound_browse_job("test", 1)["candidateChanges"] == []
+    main._store_browse_candidates("test", [second, {**first, "rankingScore": 60}], scanned=2)
+    job["status"] = "error"
+    failed = main.get_lostfound_browse_job("test", 1)
+    assert failed["scanned"] == 6 and failed["resultVersion"] == 2
+    assert {item["id"]: item["rankingScore"] for item in failed["candidateChanges"]} == {first["id"]: 60, second["id"]: 80}
 
 
 def test_rank_browse_result_returns_full_pool_for_instant_pagination():

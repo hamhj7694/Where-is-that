@@ -7,7 +7,7 @@ import { usePhotoPreview } from '../search/usePhotoPreview'
 import { galleryHistoryPreview, recordPath, type SearchRecord } from '../search/history'
 import { getReferencePhotos } from '../search/model'
 import { bookmarkLink, requestBookmarkRemoval, restoreBookmark, useBookmarks, type BookmarkView } from './bookmarks'
-import { PageHeading, RetryButton } from './components'
+import { PageHeading } from './components'
 
 const HISTORY_PREVIEW_LIMIT = 3
 
@@ -94,7 +94,7 @@ function BookmarkRow({ entry, onRemove, onUndo, removeRef }: { entry: BookmarkVi
       : <button ref={removeRef} type="button" className="icon-button history-delete" aria-label={entry.title + ' 북마크 해제'} title="북마크 해제" aria-haspopup="dialog" onClick={onRemove}><Bookmark aria-hidden="true" fill="currentColor" /></button>}</li>
 }
 
-export default function HistoryPage({ records, onDeleteRecord, session, onRetryAccountLoad }: { records: SearchRecord[]; onDeleteRecord: (id: string) => void; session: boolean; onRetryAccountLoad?: () => void }) {
+export default function HistoryPage({ records, onDeleteRecord, session }: { records: SearchRecord[]; onDeleteRecord: (id: string) => void; session: boolean }) {
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [pendingBookmark, setPendingBookmark] = useState<BookmarkView | null>(null)
   const [message, setMessage] = useState('')
@@ -151,9 +151,8 @@ export default function HistoryPage({ records, onDeleteRecord, session, onRetryA
   return <main id="main-content" className="content-workspace history-workspace">
     <PageHeading title="찾은 기록" description="검색 내용과 결과를 다시 볼 수 있어요." />
     <p className="history-retention">{session
-      ? '계정에서 검색한 기록을 보여줘요. 북마크는 이 브라우저에 계정별로 저장해요.'
+      ? '이 브라우저에 이 계정으로 검색한 기록과 북마크를 저장해요.'
       : '검색 기록과 북마크는 이 브라우저에 저장해요.'}</p>
-    {session && onRetryAccountLoad && <div className="inline-error" role="status"><p>계정 기록을 불러오지 못했어요.</p><RetryButton onClick={onRetryAccountLoad} label="다시 불러오기" /></div>}
     <p className="history-status" role="status" aria-live="polite">{message}</p>
     <div className="history-sections">{sections.map(section => {
       const items = records.filter(record => record.mode === section.mode)

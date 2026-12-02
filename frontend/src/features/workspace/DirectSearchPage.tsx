@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useBrowserScope, type BrowserScope } from '../auth/browser-scope'
 import { readLostResultFilters } from '../search/lost-result-model'
 import {
-  compactFoundItems, dedupeLostFound, getBrowseJob, startBrowseJob, toCandidate,
+  compactFoundItems, startBrowseJob, toCandidate,
   type BrowsePayload, type FoundItem, type LostBrowseFilters, type LostSearchHints,
   type PublicPeriodCursor, type PublicSearchCoverage,
 } from '../search/lostfound-api'
 import { prepareAiSearch } from '../search/ai-search-api'
 import { copy } from '../search/copy'
 import { criteriaFromPlan, criteriaLabels, criteriaToHints, EMPTY_SEARCH_CRITERIA, hasSearchCriteria, normalizeCriteria, type AiSearchCriteria } from '../search/ai-match-model'
-import { AiSearching, EmptyState, FoundCard, PageHeading, Pagination, RetryButton } from './components'
-import { minimumWait } from './ai-loading'
+import { InlineSearchMotion, SearchMotion, SearchWaitStopped, type SearchProgressMetric } from '../motion/SearchMotion'
+import { captureResultAnchor, type ResultAnchor } from '../motion/loading-exit'
+import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates, watchDirectBrowseJob } from '../search/direct-browse-job'
+import { useDirectBasicSearch } from './useDirectBasicSearch'
+import { EmptyState, FoundCard, PageHeading, Pagination, RetryButton } from './components'
+import { useRecentVisit } from '../discovery/RecentViews'
 import { OFFICIAL_SEARCH_URL } from './data'
 import DirectBasicResults from './DirectBasicResults'
 import LostResultFilters from './LostResultFilters'
@@ -22,12 +26,14 @@ import '../../styles/direct-search.css'
 
 const API_ROWS = 40
 const JOB_STORAGE_KEY = 'geugeo-eodi:direct-browse-job'
-const SEARCH_POLICY = 4
+const SEARCH_POLICY = 5
+const VIEW_STORAGE_KEY = 'geugeo-eodi:direct-result-view'
 // 상세 페이지 갔다가 돌아오면 마지막으로 본 검색 결과를 그대로 되살린다.
 const LAST_SEARCH_KEY = 'geugeo-eodi:direct-last-search'
 
 /** 일반 검색은 공개 원문만, AI 검색은 조건 해석과 사진 분석까지 진행한다. */
 type SearchMode = 'basic' | 'ai'
+type CardPosition = { back: string; href: string; top: number; scroll: number }
 
 interface StoredJob {
   jobId: string
@@ -92,6 +98,10 @@ interface LiveState {
   criteriaApplied: boolean
   visualScanned: number
   visualMore: boolean
+  visualIncomplete?: boolean
+  visualComparedTotal?: number
+  visualAvailable?: number
+  visualUnattempted?: number
   hasMore?: boolean
   coverage?: PublicSearchCoverage
   periodCursor?: PublicPeriodCursor
@@ -102,6 +112,7 @@ interface LiveState {
   jobId?: string
   visualOffset?: number
   extensionError?: string
+  nextRoundPending?: boolean
 }
 const initialLive = (loading: boolean): LiveState => ({
   raw: [], total: 0, scanned: 0, scanLimitReached: false,
@@ -111,7 +122,8 @@ const initialLive = (loading: boolean): LiveState => ({
 
 export function mergeDirectBrowseItems(previous: readonly FoundItem[], ranked: readonly FoundItem[]) {
   // 서버의 새 순위를 쓰고, 만료된 작업이나 조회 실패로 빠진 기존 결과를 뒤에 남긴다.
-  return dedupeLostFound([...ranked, ...previous])
+  const rankedIds = new Set(ranked.map(item => item.id))
+  return mergeDirectCandidates(ranked, previous.filter(item => !rankedIds.has(item.id)))
 }
 
 /**
@@ -154,6 +166,9 @@ interface StoredSearch {
   reloadToken?: number
   skipVisual: number
   continuing?: boolean
+  stopped?: boolean
+  basicAttempt?: number
+  viewOrder?: string[]
   visualProgress: { scanned: number; total: number }
 }
 
@@ -165,7 +180,8 @@ function readStoredSearch(scope: BrowserScope | null): StoredSearch | null {
     const value = JSON.parse(raw) as StoredSearch
     if (typeof value.keyword !== 'string' || !value.live || !Array.isArray(value.live.raw)) return null
     if (value.policy === SEARCH_POLICY) return value
-    return { ...value, live: initialLive(true), analyzedKeyword: '', skipVisual: 0, continuing: false, visualProgress: { scanned: 0, total: 0 } }
+    return { ...value, policy: SEARCH_POLICY, live: initialLive(true), analyzedKeyword: '', skipVisual: 0,
+      continuing: false, stopped: false, viewOrder: undefined, visualProgress: { scanned: 0, total: 0 } }
   } catch {
     return null
   }
@@ -190,14 +206,33 @@ export default function DirectSearchPage() {
   const [mode, setMode] = useState<SearchMode>(restored?.mode ?? 'ai')
   const [selectedMode, setSelectedMode] = useState<SearchMode>(mode)
   const isAiSearch = mode === 'ai' && Boolean(keyword)
-  const [photoMatches, setPhotoMatches] = useState<FoundItem[]>([])
   const [live, setLive] = useState<LiveState>(() =>
-    restored && (!restored.live.loading || restored.continuing)
-      ? { ...restored.live, visualOffset: restored.live.visualOffset ?? restored.skipVisual }
+    restored
+      ? { ...restored.live, nextRoundPending: false, visualOffset: restored.live.visualOffset ?? restored.skipVisual }
       : initialLive(true),
   )
   const [reloadToken, setReloadToken] = useState(restored?.reloadToken ?? 0)
-  const [elapsed, setElapsed] = useState(0)
+  const [stopped, setStopped] = useState(restored?.stopped ?? false)
+  const [basicAttempt, setBasicAttempt] = useState(restored?.basicAttempt ?? 0)
+  const [localBasicRetry, setLocalBasicRetry] = useState(false)
+  const results = useRef<HTMLDivElement>(null)
+  const resultAnchor = useRef<ResultAnchor | undefined>(undefined)
+  const frameAnchor = useRef<ResultAnchor | undefined>(undefined)
+  const protectedView = useRef(Boolean(restored?.viewOrder))
+  const currentOrder = useRef(restored?.viewOrder ?? restored?.live.raw.map(item => item.id) ?? [])
+  const [viewOrder, setViewOrder] = useState(currentOrder.current)
+  const capture = useCallback(() => {
+    const anchor = captureResultAnchor(results.current)
+    frameAnchor.current ??= anchor
+    resultAnchor.current = anchor
+  }, [])
+  useLayoutEffect(() => {
+    const anchor = frameAnchor.current
+    frameAnchor.current = undefined
+    if (!anchor?.element.isConnected) return
+    const shift = anchor.element.getBoundingClientRect().top - anchor.top
+    if (Math.abs(shift) > .55) window.scrollBy({ top: shift, behavior: 'instant' })
+  })
   // '더 찾아보기'를 누를 때마다 이미 본 사진 수를 더해 더 오래된 사진부터 다시 조회한다.
   const [skipVisual, setSkipVisual] = useState(restored?.skipVisual ?? 0)
   const [visualProgress, setVisualProgress] = useState(restored?.visualProgress ?? { scanned: 0, total: 0 })
@@ -219,13 +254,14 @@ export default function DirectSearchPage() {
   )
   // 페이지는 표시용이므로 상세에서 돌아와 다른 페이지여도 같은 결과로 본다.
   const restoredSearchSignature = (() => {
-    if (!restored?.keyword) return null
+    if (!restored) return null
     const saved = new URLSearchParams(restored.params)
     saved.delete('page')
     return `${restored.keyword}|${saved.toString()}|${restored.mode ?? 'ai'}`
   })()
   const restoreSearchRef = useRef<string | null>(restored?.live.loading ? null : restoredSearchSignature)
   const resolvedResults = useRef<string | null>(restoreSearchRef.current)
+  const resumeSnapshot = useRef(restored?.live.loading ? restoredSearchSignature : null)
   const continuationRef = useRef<string | null>(restored?.continuing ? restoredSearchSignature : null)
   const pageParam = params.get('page')
   const pages = Math.max(1, Math.ceil(live.total / API_ROWS))
@@ -235,8 +271,8 @@ export default function DirectSearchPage() {
 
   // AI 분석은 검색어가 바뀔 때만 한다. 필터 변경은 서버 조회만 다시 트리거한다.
   useEffect(() => {
+    if (!scope || stopped) return
     if (!keyword) {
-      clearStoredSearch(scope)
       setCriteria(EMPTY_SEARCH_CRITERIA)
       setAiDates({ from: '', to: '' })
       setAiRegion('')
@@ -265,12 +301,12 @@ export default function DirectSearchPage() {
       setAiBusy(false)
       return
     }
-    let cancelled = false
+    const controller = new AbortController()
     setAiBusy(true)
     setSkipVisual(0)
-    prepareAiSearch('direct', keyword, [])
+    void Promise.resolve().then(() => prepareAiSearch('direct', keyword, [], {}, controller.signal))
       .then(plan => {
-        if (cancelled) return
+        if (controller.signal.aborted) return
         setCriteria(criteriaFromPlan(plan, keyword))
         // 추정 기간은 기본 기간을 대체할 수 있고, 분류·장소는 검색 단서다.
         setAiDates({ from: plan?.filters?.fromDate || '', to: plan?.filters?.toDate || '' })
@@ -283,7 +319,7 @@ export default function DirectSearchPage() {
         setAnalyzedKeyword(keyword)
       })
       .catch(() => {
-        if (cancelled) return
+        if (controller.signal.aborted) return
         // AI가 실패해도 원문으로 검색한다.
         setCriteria(EMPTY_SEARCH_CRITERIA)
         setAiDates({ from: '', to: '' })
@@ -292,15 +328,15 @@ export default function DirectSearchPage() {
         setAiQuestions([])
         setAnalyzedKeyword(keyword)
       })
-      .finally(() => { if (!cancelled) setAiBusy(false) })
-    return () => { cancelled = true }
-  }, [keyword, mode, scope])
+      .finally(() => { if (!controller.signal.aborted) setAiBusy(false) })
+    return () => controller.abort()
+  }, [keyword, mode, scope, stopped])
 
   const hints = useMemo<LostSearchHints>(() => ({
     ...criteriaToHints(mode === 'basic' ? EMPTY_SEARCH_CRITERIA : criteria),
     ...(mode === 'ai' && (aiDates.from || aiDates.to) ? { fromDate: aiDates.from, toDate: aiDates.to } : {}),
     ...(mode === 'ai' && aiCategory ? { itemCategory: aiCategory } : {}),
-  }), [mode, criteria, aiDates, aiCategory])
+  }), [mode, criteria, aiDates.from, aiDates.to, aiCategory])
   // 페이지는 화면 표시용이다. 필터 객체가 페이지 때문에 바뀌면 다시 조회하므로 key에서 뺀다.
   const filterKey = useMemo(() => {
     const next = new URLSearchParams(params)
@@ -313,57 +349,103 @@ export default function DirectSearchPage() {
   }, [filterKey])
   const searchKey = useMemo(() => browseSearchKey(hints, filters), [hints, filters])
   const resultSignature = `${keyword}|${filterKey}|${mode}`
+  const mainIdentity = useRef(resultSignature)
+  useLayoutEffect(() => {
+    if (mainIdentity.current === resultSignature) return
+    mainIdentity.current = resultSignature
+    restoreSearchRef.current = null
+    resumeSnapshot.current = null
+    continuationRef.current = null
+    protectedView.current = false
+    currentOrder.current = []
+    setViewOrder([])
+    setLive(initialLive(true))
+    setStopped(false)
+    setLocalBasicRetry(false)
+    setVisualProgress({ scanned: 0, total: 0 })
+  }, [resultSignature])
+  const basicKey = JSON.stringify([keyword, filterKey, basicAttempt])
+  const basic = useDirectBasicSearch(scope, basicKey, keyword, filters, isAiSearch && !stopped, capture, protectedView)
+  const currentSearch = useRef<AbortController | null>(null)
+  const saveCurrent = useRef<((value: LiveState, stopped?: boolean) => void) | null>(null)
+
+  function updateView(next: LiveState) {
+    capture()
+    const order = protectedView.current ? directDisplayOrder(currentOrder.current, next.raw) : next.raw.map(item => item.id)
+    currentOrder.current = order
+    setViewOrder(order)
+    setLive(next)
+  }
 
   // 검색은 서버 작업으로 넘긴다. 페이지를 옮기거나 탭을 닫아도 서버는 계속 진행하고,
   // 돌아오면 저장해 둔 jobId로 결과를 이어받는다.
   useEffect(() => {
-    // 상세 페이지에서 돌아온 경우 이미 받아 둔 결과를 그대로 보여준다.
-    if (restoreSearchRef.current === resultSignature) return
+    if (!scope || stopped || restoreSearchRef.current === resultSignature) return
     const previous = continuationRef.current === resultSignature ? live : null
+    const resume = resumeSnapshot.current === resultSignature
     if (!previous) continuationRef.current = null
     const offset = previous ? skipVisual : 0
-    const pending = previous ? { ...previous, loading: true, extensionError: undefined } : initialLive(true)
-    const remember = (value: LiveState, continuing = false) => {
+    const pending = previous || resume
+      ? { ...(previous ?? live), loading: true, error: null, extensionError: undefined }
+      : initialLive(true)
+    const remember = (value: LiveState, stopped = false) => {
       writeStoredSearch(scope, {
         keyword, input, page, params: params.toString(), mode,
         live: { ...value, raw: compactFoundItems(value.raw) },
         policy: SEARCH_POLICY, criteria, aiDates, aiRegion, aiCategory, aiQuestions, answeredQuestions,
-        analyzedKeyword, reloadToken, skipVisual: offset, continuing, visualProgress,
+        analyzedKeyword, reloadToken, skipVisual: offset, continuing: Boolean(previous && value.loading),
+        visualProgress, stopped, basicAttempt, viewOrder: protectedView.current ? currentOrder.current : undefined,
       })
     }
-    // 먼저 도착한 일반 결과의 상세를 열더라도 돌아와서 AI 검색을 이어받는다.
-    if (isAiSearch || previous) remember(pending, Boolean(previous))
+    saveCurrent.current = remember
+    remember(pending)
     if (keyword && analyzedKeyword !== keyword) return
-    let cancelled = false
-    let timer: number | undefined
-    const startedAt = Date.now()
+    const controller = new AbortController()
+    const signal = controller.signal
+    currentSearch.current = controller
+    let latest = pending
+    let visualVersion = 0
     resolvedResults.current = null
-    setLive(pending)
-    setPhotoMatches([])
-    setElapsed(0)
-    setVisualProgress({ scanned: 0, total: 0 })
+    updateView(pending)
+    if (!resume) setVisualProgress({ scanned: 0, total: 0 })
 
     const clearIfCurrent = (jobId: string) => {
       if (readStoredJob(scope)?.jobId === jobId) clearStoredJob(scope)
     }
     const finish = (payload: BrowsePayload, jobId: string) => {
-      if (cancelled) return
+      if (signal.aborted) return
       clearIfCurrent(jobId)
       // 서버가 필터·AI 분석을 마친 전체 후보를 한 번에 준다. 페이지는 화면에서 자른다.
       const ranked = payload.allItems?.length ? payload.allItems : payload.items
-      const allRaw = previous ? mergeDirectBrowseItems(previous.raw, ranked) : ranked
+      const allRaw = mergeDirectBrowseItems(latest.raw, ranked).sort(compareDirectCandidates)
+      const photoTotal = payload.visualComparedTotal ?? ((previous?.visualComparedTotal ?? previous?.visualScanned ?? 0) + (payload.visualScanned ?? 0))
+      const cursorAdvanced = JSON.stringify(previous?.periodCursor) !== JSON.stringify(payload.periodCursor)
+      const photoProgressed = previous && (photoTotal > (previous.visualComparedTotal ?? previous.visualScanned)
+        || (payload.visualUnattempted != null && previous.visualUnattempted !== undefined
+          && payload.visualUnattempted < previous.visualUnattempted))
+      const morePhotos = payload.visualUnattempted != null ? payload.visualUnattempted > 0
+        : !!payload.visualMore && (payload.visualScanned ?? 0) > 0
+      const stalled = previous && (payload.hasMore || morePhotos) && !cursorAdvanced && !photoProgressed
+      const continuePeriod = mode === 'ai' && !!keyword && !!payload.periodCursor
+        && !payload.errors.length && !stalled && !!(payload.hasMore || morePhotos)
       const value: LiveState = {
         raw: allRaw,
-        total: previous ? allRaw.length : payload.total,
+        total: allRaw.length,
         scanned: Math.max(previous?.scanned ?? 0, payload.scanned),
         scanLimitReached: payload.scanLimitReached,
         criteriaApplied: payload.criteriaApplied,
         visualScanned: payload.visualScanned ?? 0,
+        visualComparedTotal: photoTotal,
+        visualAvailable: payload.visualAvailable ?? undefined,
+        visualUnattempted: payload.visualUnattempted ?? undefined,
+        extensionError: stalled ? '공개 목록의 다음 위치를 확인하지 못했어요.' : undefined,
+        nextRoundPending: continuePeriod,
         visualMore: payload.visualMore ?? false,
+        visualIncomplete: payload.visualIncomplete,
         hasMore: payload.hasMore ?? undefined,
         coverage: payload.coverage ?? undefined,
         periodCursor: payload.periodCursor ?? undefined,
-        visualScores: { ...previous?.visualScores, ...payload.visualScores },
+        visualScores: { ...latest.visualScores, ...payload.visualScores },
         loading: false,
         error: null,
         partial: payload.errors.length > 0,
@@ -372,37 +454,45 @@ export default function DirectSearchPage() {
       }
       resolvedResults.current = resultSignature
       continuationRef.current = null
-      setLive(value)
+      updateView(value)
       remember(value)
+      // Continue only a submitted AI period search. Opening a saved search does not start a scan.
+      if (continuePeriod) {
+        continuationTimer = window.setTimeout(() => {
+          if (signal.aborted || continuationRef.current || currentSearch.current !== controller) return
+          continuationRef.current = resultSignature
+          setSkipVisual(Math.min(600, offset + (payload.visualScanned ?? 0)))
+          setReloadToken(token => token + 1)
+        }, 250)
+      }
     }
     const fail = (message: string, jobId?: string) => {
+      if (signal.aborted) return
       if (jobId) clearIfCurrent(jobId)
-      if (cancelled) return
-      const value = previous
-        ? { ...previous, loading: false, extensionError: message }
-        : { ...initialLive(false), error: message }
+      const retain = latest.raw.length > 0
+      const value: LiveState = {
+        ...latest, loading: false, nextRoundPending: false, jobId: previous?.jobId, error: retain || previous ? null : message,
+        extensionError: retain || previous ? message : undefined,
+      }
       continuationRef.current = null
-      if (previous) resolvedResults.current = resultSignature
-      setLive(value)
+      resolvedResults.current = resultSignature
+      updateView(value)
       remember(value)
     }
-    const poll = async (jobId: string) => {
-      try {
-        const status = await getBrowseJob(jobId)
-        if (cancelled) return
-        if (status.visualTotal) {
-          setVisualProgress({ scanned: status.visualScanned ?? 0, total: status.visualTotal })
-        }
-        if (status.photoMatches) setPhotoMatches(status.photoMatches)
-        if (status.status === 'done' && status.result) {
-          if (isAiSearch) await minimumWait(startedAt)
-          return finish(status.result, jobId)
-        }
-        if (status.status === 'error') return fail(status.error ?? '검색 중 문제가 생겼어요.', jobId)
-        timer = window.setTimeout(() => { void poll(jobId) }, 900)
-      } catch (cause) {
-        if (!cancelled) fail(cause instanceof Error && cause.message ? cause.message : '검색 결과를 확인하지 못했어요.', jobId)
+    const receive = (status: NonNullable<Awaited<ReturnType<typeof watchDirectBrowseJob>>>) => {
+      if (status.visualTotal) {
+        setVisualProgress(old => old.scanned === status.visualScanned && old.total === status.visualTotal
+          ? old : { scanned: status.visualScanned ?? 0, total: status.visualTotal ?? 0 })
       }
+      const changes = status.candidateChanges ?? status.photoMatches ?? []
+      const scanned = Math.max(latest.scanned, status.scanned ?? 0)
+      if (status.resultVersion !== undefined && status.resultVersion === visualVersion && !changes.length && latest.scanned === scanned) return
+      visualVersion = status.resultVersion ?? visualVersion
+      if (!changes.length && latest.scanned === scanned) return
+      const raw = mergeDirectCandidates(latest.raw, changes).sort(compareDirectCandidates)
+      latest = { ...latest, raw, total: raw.length, scanned }
+      updateView(latest)
+      remember(latest)
     }
     const begin = async () => {
       try {
@@ -418,23 +508,34 @@ export default function DirectSearchPage() {
         const job = resumable && stored
           ? { jobId: stored.jobId, status: 'pending' }
           : await startBrowseJob(keyword, 1, API_ROWS, hints, filters, 200, offset, priorVisualScores, mode, previous?.jobId,
-            keyword || filters.from || filters.to ? { cursor: previous?.periodCursor } : undefined)
-        if (cancelled) return
+            keyword || filters.from || filters.to ? { cursor: previous?.periodCursor } : undefined, controller.signal)
+        if (signal.aborted) return
+        resumeSnapshot.current = null
         writeStoredJob(scope, {
           jobId: job.jobId, keyword, reloadToken, skipVisual: offset, mode, searchKey,
           priorVisualScores,
         })
-        await poll(job.jobId)
+        const status = await watchDirectBrowseJob(job.jobId, signal, receive)
+        if (!status || signal.aborted) return
+        if (status.status === 'done' && status.result) {
+          if (status.visualTotal) setVisualProgress({ scanned: status.result.visualScanned ?? 0, total: status.visualTotal })
+          finish(status.result, job.jobId)
+        } else {
+          receive(status)
+          fail(status.error ?? '검색 결과를 확인하지 못했어요.', job.jobId)
+        }
       } catch (cause) {
-        if (!cancelled) fail(cause instanceof Error && cause.message ? cause.message : '검색을 시작하지 못했어요.')
+        if (!signal.aborted) fail(cause instanceof Error && cause.message ? cause.message : '검색을 시작하지 못했어요.')
       }
     }
-    void begin()
+    let continuationTimer: number | undefined
+    queueMicrotask(() => { if (!signal.aborted) void begin() })
     return () => {
-      cancelled = true
-      if (timer) window.clearTimeout(timer)
+      window.clearTimeout(continuationTimer)
+      controller.abort()
+      if (currentSearch.current === controller) currentSearch.current = null
     }
-  }, [keyword, reloadToken, skipVisual, hints, filters, searchKey, analyzedKeyword, mode, isAiSearch, scope])
+  }, [keyword, reloadToken, skipVisual, hints, filters, searchKey, analyzedKeyword, mode, scope, stopped])
 
   useEffect(() => {
     if (live.loading || live.error || aiBusy || resolvedResults.current !== resultSignature || pageParam === null) return
@@ -446,38 +547,126 @@ export default function DirectSearchPage() {
     setParams(updated, { replace: true })
   }, [aiBusy, live.loading, live.error, page, pageParam, params, resultSignature, setParams])
 
-  // 로딩이 길어지면 경과 초를 보여준다.
-  useEffect(() => {
-    if (!live.loading) return
-    const started = Date.now()
-    const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
-    return () => window.clearInterval(id)
-  }, [live.loading, keyword, reloadToken])
-
-  // 서버가 필터·정렬·중복 제거를 이미 적용했다. 화면에서는 현재 페이지만 잘라 보여준다.
-  const items = useMemo(
-    () => dedupeLostFound(live.raw).slice((page - 1) * API_ROWS, page * API_ROWS).map(item => toCandidate(item)),
-    [live.raw, page],
-  )
+  const items = useMemo(() => {
+    const byId = new Map(live.raw.map(item => [item.id, item]))
+    return viewOrder.slice((page - 1) * API_ROWS, page * API_ROWS).flatMap(id => {
+      const item = byId.get(id)
+      return item ? [toCandidate(item)] : []
+    })
+  }, [live.raw, page, viewOrder])
   const colorOptions = useMemo(
     () => Array.from(new Set(items.map(item => item.color.trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko')),
     [items],
   )
   const appliedFilters = Object.values(filters).filter(Boolean).length
   const preparing = aiBusy || Boolean(keyword && analyzedKeyword !== keyword)
-  const searching = preparing || live.loading
-  const extending = searching && continuationRef.current === resultSignature
-  const progressLabel = isAiSearch && preparing
-    ? '검색어를 정리하고 있어요'
-    : isAiSearch && visualProgress.total > 0
-      ? `공개 사진 ${Math.min(visualProgress.scanned, visualProgress.total)}/${visualProgress.total}장을 살펴보고 있어요`
-      : extending ? '추가 후보를 찾아보고 있어요'
-        : keyword ? '공개 정보를 찾아보고 있어요' : '공개 목록을 불러오고 있어요'
-  const progressDetail = keyword && !preparing && elapsed > 2
-    ? <>다른 페이지로 가도 검색은 계속돼요. <span aria-hidden="true">· {elapsed}초</span></>
-    : null
+  const searching = !stopped && (preparing || live.loading || !!live.nextRoundPending || (isAiSearch && basic.loading && !basic.failed))
+  const comparedPhotos = live.loading ? (live.visualComparedTotal ?? 0) + visualProgress.scanned
+    : live.visualComparedTotal ?? live.visualScanned
+  const basicOnlyRetry = localBasicRetry && !preparing && !live.loading
+  const hasCandidates = live.raw.length > 0 || (isAiSearch && basic.items.length > 0)
+  const rankChanged = viewOrder.some((id, index) => live.raw[index]?.id !== id)
+  useRecentVisit('result', !!keyword && !searching && !live.error)
+  const extending = searching && (continuationRef.current === resultSignature || !!live.nextRoundPending)
+  const primaryProgress: SearchProgressMetric = isAiSearch && visualProgress.total > 0
+    ? { label: '이번 공개 사진 비교', unit: '장', total: visualProgress.total, completed: visualProgress.scanned,
+      failed: !live.loading && live.visualIncomplete ? Math.max(0, visualProgress.total - visualProgress.scanned) : undefined }
+    : { label: isAiSearch ? 'AI 검색 공개 기록' : '공개 기록 조회', unit: '건',
+      completed: extending || live.loading ? live.scanned || undefined : live.scanned }
+  const searchProgress: SearchProgressMetric[] = isAiSearch
+    ? [primaryProgress, { label: '일반 검색 공개 기록', unit: '건', completed: basic.scanned }]
+    : [primaryProgress]
   const isAiSelected = selectedMode === 'ai'
   const criteriaGroups = ['apiKeywords', 'include', 'any', 'prefer', 'exclude'] as const
+  const showCriteria = mode === 'ai' && (hasSearchCriteria(criteria) || aiDates.from || aiDates.to || aiRegion)
+
+  useEffect(() => {
+    const pinVisible = () => {
+      if (window.scrollY > 0 && captureResultAnchor(results.current)) protectedView.current = true
+    }
+    window.addEventListener('scroll', pinVisible, { passive: true })
+    return () => window.removeEventListener('scroll', pinVisible)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!scope || !restored) return
+    let saved: CardPosition | null = null
+    const storageKey = VIEW_STORAGE_KEY + ':' + scope
+    try {
+      const raw = sessionStorage.getItem(storageKey)
+      if (raw) saved = JSON.parse(raw) as CardPosition
+    } catch { /* Browser storage is optional. */ }
+    if (!saved || saved.back !== back) return
+    const position = saved
+    let nextFrame = 0
+    const frame = requestAnimationFrame(() => {
+      nextFrame = requestAnimationFrame(() => {
+        try { sessionStorage.removeItem(storageKey) } catch { /* Browser storage is optional. */ }
+        const links = [...results.current?.querySelectorAll<HTMLAnchorElement>('a.found-card') ?? []]
+        const card = links.find(link => link.href === position.href && link.getClientRects().length > 0)
+        const top = card ? window.scrollY + card.getBoundingClientRect().top - position.top : position.scroll
+        window.scrollTo({ top, behavior: 'instant' })
+        if (document.activeElement === document.body || document.activeElement?.id === 'main-content') {
+          card?.focus({ preventScroll: true })
+        }
+      })
+    })
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(nextFrame) }
+  }, [scope, restored, back])
+
+  function rememberCard(event: MouseEvent<HTMLDivElement>) {
+    const card = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a.found-card') : null
+    if (!scope || !card || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    protectedView.current = true
+    saveSearchView(live, stopped)
+    try {
+      sessionStorage.setItem(VIEW_STORAGE_KEY + ':' + scope, JSON.stringify({
+        back, href: card.href, top: card.getBoundingClientRect().top, scroll: window.scrollY,
+      }))
+    } catch { /* Browser storage is optional. */ }
+  }
+
+  function saveSearchView(value: LiveState, stopped: boolean) {
+    if (saveCurrent.current) {
+      saveCurrent.current(value, stopped)
+      return
+    }
+    const saved = readStoredSearch(scope)
+    if (saved) writeStoredSearch(scope, {
+      ...saved, live: { ...value, raw: compactFoundItems(value.raw) }, stopped,
+      viewOrder: protectedView.current ? currentOrder.current : undefined,
+    })
+  }
+
+  function stopWaiting() {
+    capture()
+    currentSearch.current?.abort()
+    clearStoredJob(scope)
+    continuationRef.current = null
+    resumeSnapshot.current = null
+    setStopped(true)
+    setAiBusy(false)
+    const retained = { ...live, loading: false, nextRoundPending: false }
+    updateView(retained)
+    saveSearchView(retained, true)
+  }
+
+  function applyLatestOrder() {
+    capture()
+    const visibleCard = frameAnchor.current?.element
+    protectedView.current = false
+    const order = live.raw.map(item => item.id)
+    currentOrder.current = order
+    setViewOrder(order)
+    saveSearchView(live, stopped)
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        const target = visibleCard?.isConnected ? visibleCard
+          : results.current?.querySelector<HTMLAnchorElement>('.direct-feature-results a.found-card')
+        target?.focus({ preventScroll: true })
+      }
+    })
+  }
 
   function goToPage(next: number) {
     const updated = new URLSearchParams(params)
@@ -489,7 +678,28 @@ export default function DirectSearchPage() {
 
   function reload() {
     restoreSearchRef.current = null
+    setStopped(false)
+    if (stopped) {
+      setBasicAttempt(attempt => attempt + 1)
+      continuationRef.current = hasCandidates ? resultSignature : null
+    }
     setReloadToken(token => token + 1)
+  }
+
+  function clearVisibleSearch() {
+    resolvedResults.current = null
+    currentSearch.current?.abort()
+    resumeSnapshot.current = null
+    protectedView.current = false
+    currentOrder.current = []
+    resultAnchor.current = undefined
+    frameAnchor.current = undefined
+    setViewOrder([])
+    setStopped(false)
+    setBasicAttempt(attempt => attempt + 1)
+    setLocalBasicRetry(false)
+    setLive(initialLive(true))
+    setVisualProgress({ scanned: 0, total: 0 })
   }
 
   function submitSearch(event: FormEvent, nextMode: SearchMode) {
@@ -497,6 +707,7 @@ export default function DirectSearchPage() {
     const next = input.trim().replace(/\s+/g, ' ')
     const keywordChanged = next !== keyword
     const modeChanged = nextMode !== mode
+    if (!keywordChanged && !modeChanged && searching) return
     const updated = new URLSearchParams(params)
     updated.delete('page')
     restoreAiRef.current = null
@@ -505,8 +716,12 @@ export default function DirectSearchPage() {
     if (keywordChanged || modeChanged) {
       clearStoredJob(scope)
       setAnalyzedKeyword('')
+      setCriteria(EMPTY_SEARCH_CRITERIA)
+      setAiDates({ from: '', to: '' })
+      setAiRegion('')
       setSkipVisual(0)
     }
+    clearVisibleSearch()
     setParams(updated, { replace: true })
     if (keywordChanged) setKeyword(next)
     setMode(nextMode)
@@ -525,6 +740,7 @@ export default function DirectSearchPage() {
     restoreSearchRef.current = null
     continuationRef.current = null
     clearStoredJob(scope)
+    clearVisibleSearch()
     answeredRef.current = [...answeredRef.current, question.trim()]
     setAnsweredQuestions(answeredRef.current)
     setAiQuestions(current => current.filter(item => item !== question))
@@ -549,6 +765,7 @@ export default function DirectSearchPage() {
     restoreAiRef.current = null
     restoreSearchRef.current = null
     continuationRef.current = null
+    clearVisibleSearch()
     setInput('')
     setKeyword('')
     setParams(new URLSearchParams(), { replace: true })
@@ -570,7 +787,7 @@ export default function DirectSearchPage() {
         <fieldset className="direct-search__modes">
           <legend className="visually-hidden">검색 방식</legend>
           <label><input type="radio" name="direct-search-mode" value="ai" className="visually-hidden"
-            checked={isAiSelected} onChange={() => setSelectedMode('ai')} /><span>AI 검색</span></label>
+            checked={isAiSelected} onChange={() => setSelectedMode('ai')} /><span>AI로 검색하기</span></label>
           <label><input type="radio" name="direct-search-mode" value="basic" className="visually-hidden"
             checked={!isAiSelected} onChange={() => setSelectedMode('basic')} /><span>일반 검색</span></label>
         </fieldset>
@@ -587,8 +804,8 @@ export default function DirectSearchPage() {
           maxLength={100}
         />
         <div className="direct-search__form-actions">
-          <button type="submit" className="button button--primary direct-search__submit" disabled={aiBusy}>
-            {aiBusy ? '정리 중…' : isAiSelected ? 'AI로 찾기' : '검색'}
+          <button type="submit" className="button button--primary direct-search__submit">
+            {isAiSelected ? 'AI로 검색하기' : '검색'}
             <kbd aria-hidden="true">Enter</kbd>
           </button>
           {keyword && <button type="button" className="button button--secondary" onClick={showAll}>전체 보기</button>}
@@ -599,26 +816,18 @@ export default function DirectSearchPage() {
       </form>
       <div className="direct-search__filters"><LostResultFilters compact colorOptions={colorOptions} showDirection={false} customDropdowns /></div>
     </div>
-    {searching && !extending && (isAiSearch ? <AiSearching compact label={progressLabel} detail={progressDetail} />
-      : <div className="direct-search__progress" role="status" aria-live="polite">
-        <span className="direct-search__spinner" aria-hidden="true" />
-        <span>{progressLabel}<span className="direct-search__dots" aria-hidden="true"><i /><i /><i /></span></span>
-        {progressDetail && <small>{progressDetail}</small>}
-      </div>)}
-    {searching && !extending && isAiSearch && photoMatches.length > 0 && <section aria-labelledby="direct-photo-preview">
-      <h2 id="direct-photo-preview" className="search-section-title">먼저 찾은 후보</h2>
-      <div className="gallery-result-grid direct-search__grid">
-        {dedupeLostFound(photoMatches).map(item => renderResultCard(toCandidate(item)))}
-      </div>
-    </section>}
-    {mode === 'ai' && (hasSearchCriteria(criteria) || aiDates.from || aiDates.to || aiRegion) && (!searching || extending) && !live.error && <div className="lost-ai-criteria" role="status">
-      <p className="lost-ai-criteria__title">적어둔 내용에서 찾은 조건</p>
-      <div className="lost-ai-criteria__chips">
-        {criteriaGroups.filter(key => criteria[key].length > 0).map(key => <span key={key} className={'lost-ai-criteria__chip lost-ai-criteria__chip--' + key}><strong>{criteriaLabels[key]}</strong>{criteria[key].join(' · ')}</span>)}
-        {aiRegion && <span className="lost-ai-criteria__chip"><strong>추정 지역</strong>{aiRegion}</span>}
-        {(aiDates.from || aiDates.to) && <span className="lost-ai-criteria__chip"><strong>추정 기간</strong>{[aiDates.from, aiDates.to].filter(Boolean).join(' ~ ')}</span>}
-      </div>
-      <p className="direct-search__ai-note">AI가 읽은 단서는 후보를 찾고 순서를 정하는 데 써요. 목록을 좁히려면 검색 조건에서 필터를 골라 주세요.</p>
+    <SearchMotion key={resultSignature + ':' + basicAttempt} kind="direct" pending={searching && !extending && !basicOnlyRetry}
+      partial={hasCandidates} progress={searchProgress} results={results} anchor={resultAnchor} onStop={stopWaiting} />
+    <div ref={results} className="direct-search__results" onFocus={event => {
+      if (event.target instanceof Element && event.target.closest('a.found-card')) protectedView.current = true
+    }} onClickCapture={rememberCard}>
+    {stopped && <SearchWaitStopped direct retained={hasCandidates} onRetry={reload} />}
+    <section className="direct-feature-results" aria-label={isAiSearch ? 'AI 검색 결과' : '일반 검색 결과'}>
+    {rankChanged && <div className="direct-search__rank-update">
+      <span role="status" className="visually-hidden">{searching ? '새 결과가 추가됐어요.' : '검색이 끝났어요.'}</span>
+      <button type="button" className="button button--secondary" onClick={applyLatestOrder}>
+        {searching ? '최신 순위 반영' : '최종 순위 보기'}
+      </button>
     </div>}
     {mode === 'ai' && aiQuestions.length > 0 && (!searching || extending) && <div className="direct-search__question" role="group" aria-label="검색 도우미 추가 질문">
       {aiQuestions.map(question => <form key={question} onSubmit={event => answerQuestion(event, question)}>
@@ -627,40 +836,61 @@ export default function DirectSearchPage() {
           <input value={questionDraft} onChange={event => setQuestionDraft(event.target.value)} placeholder="예: 신림역 인근" maxLength={60} aria-label="장소 답변" />
           <button type="submit" className="button button--secondary" disabled={!questionDraft.trim()}>이대로 다시 찾기</button>
         </div>
-        <small>대략적인 장소도 검색 단서가 돼요.</small>
       </form>)}
     </div>}
-    {live.partial && <p className="lost-results__partial" role="status">일부 공개 정보를 불러오지 못했어요. 확인 가능한 결과를 보여드려요.</p>}
-    {live.coverage && <PublicSearchScope coverage={live.coverage} />}
-    {searching && !extending ? null : live.error ? <EmptyState title="목록을 불러오지 못했어요" description={live.error + ' 잠시 뒤 다시 시도해 주세요.'} error><RetryButton onClick={reload} /></EmptyState>
-      : <>
+    {live.partial && <p className="lost-results__partial" role="status">일부 공개 목록을 불러오지 못했어요.</p>}
+    {live.visualIncomplete && <p className="lost-results__partial" role="status">일부 사진을 비교하지 못했어요.</p>}
+    {extending && !live.raw.length && live.loading && <div className="direct-search__deeper">
+      <InlineSearchMotion label="다음 공개 목록과 사진을 확인하고 있어요" progress={[primaryProgress]} />
+      <button type="button" className="button button--secondary" onClick={stopWaiting}>대기 중단</button>
+    </div>}
+    {live.loading && !live.raw.length ? null : live.error ? <EmptyState title="목록을 불러오지 못했어요" description={live.error} error><RetryButton onClick={reload} /></EmptyState>
+      : stopped && !live.raw.length ? null : <>
         <div className="direct-search__pagination-top">
           {(pages > 1 || live.total > API_ROWS) && <Pagination page={page} pages={pages} onChange={goToPage} inputId="direct-page-jump-top" position="top" />}
           <div className="direct-search__summary">
-            <p className="direct-search__scope">{copy.publicScope} · {live.scanned.toLocaleString('ko-KR')}건 확인{appliedFilters ? ` · 선택 조건 ${appliedFilters}개 적용` : ''}</p>
-            <p className="direct-search__count" role="status">{keyword ? `'${keyword}' ${mode === 'ai' ? 'AI 검색' : '일반 검색'} 결과 ` : live.scanLimitReached ? '확인한 목록 ' : '전체 목록 '}{live.total.toLocaleString('ko-KR')}건 중 {page}페이지 · 이 페이지 {items.length}건</p>
+            <p className="direct-search__count" role="status">{keyword ? mode === 'ai' ? 'AI 검색 결과 ' : '일반 검색 결과 ' : live.scanLimitReached ? '확인한 목록 ' : '전체 목록 '}{live.total.toLocaleString('ko-KR')}건
+              {pages > 1 && ` · ${page}페이지`}{live.loading && ' · 검색 중'}</p>
+            <details className="direct-search__details" key={resultSignature}>
+              <summary>검색 정보</summary>
+              <p className="direct-search__scope">{copy.publicScope} · {live.scanned.toLocaleString('ko-KR')}건 조회
+                {isAiSearch && ` · 사진 누적 ${comparedPhotos.toLocaleString('ko-KR')}장 비교`}
+                {isAiSearch && !live.loading && live.visualAvailable !== undefined && ` / 수집 ${live.visualAvailable.toLocaleString('ko-KR')}장`}
+                {appliedFilters ? ` · 검색 조건 ${appliedFilters}개` : ''}</p>
+              {live.coverage && <PublicSearchScope coverage={live.coverage} inline />}
+              {showCriteria && <div className="lost-ai-criteria__chips">
+                {criteriaGroups.filter(key => criteria[key].length > 0).map(key => <span key={key} className={'lost-ai-criteria__chip lost-ai-criteria__chip--' + key}><strong>{criteriaLabels[key]}</strong>{criteria[key].join(' · ')}</span>)}
+                {aiRegion && <span className="lost-ai-criteria__chip"><strong>추정 지역</strong>{aiRegion}</span>}
+                {(aiDates.from || aiDates.to) && <span className="lost-ai-criteria__chip"><strong>추정 기간</strong>{[aiDates.from, aiDates.to].filter(Boolean).join(' ~ ')}</span>}
+              </div>}
+            </details>
           </div>
         </div>
         {items.length ? <div className="gallery-result-grid direct-search__grid">
           {items.map(renderResultCard)}
-        </div> : <EmptyState title={live.hasMore ? '확인한 범위에 맞는 물건이 없어요' : '조건에 맞는 물건이 없어요'} description="다른 키워드나 검색 조건을 사용해 보세요.">
+        </div> : extending ? null : <EmptyState title={live.hasMore || live.visualMore ? '확인한 범위에 맞는 물건이 없어요' : '조건에 맞는 물건이 없어요'}
+          description={live.hasMore || live.visualMore ? '더 찾아보기로 남은 후보를 확인할 수 있어요.' : '다른 키워드나 검색 조건을 사용해 보세요.'}>
           {(keyword || appliedFilters > 0) && <button type="button" className="button button--secondary" onClick={showAll}>전체 목록 보기</button>}
         </EmptyState>}
-        {(live.hasMore || (isAiSearch && live.visualMore) || live.extensionError) && <>
+        {(extending || (!searching && !stopped && (live.hasMore || (isAiSearch && live.visualMore) || live.extensionError))) && <>
           <div className="direct-search__deeper" role="region" aria-label="추가 검색">
             {live.extensionError
-              ? <span role="alert">추가 검색을 완료하지 못했어요. 기존 결과는 유지했어요.</span>
+              ? <span role="alert">검색을 끝까지 완료하지 못했어요. 확인한 결과는 계속 볼 수 있어요.</span>
               : <span>{extending ? '기존 결과를 보면서 추가 검색을 기다릴 수 있어요.' : '아직 확인하지 않은 공개 후보가 남아 있어요.'}</span>}
-            <button type="button" className="button button--secondary" onClick={lookDeeper} disabled={extending}>
-              {extending ? '추가 검색 중…' : '더 찾아보기'}
+            <button type="button" className="button button--secondary" onClick={extending ? stopWaiting : lookDeeper}>
+              {extending ? '대기 중단' : '더 찾아보기'}
             </button>
           </div>
-          {extending && isAiSearch && <AiSearching compact label={progressLabel} />}
+          {extending && <InlineSearchMotion label="추가 후보를 찾아보고 있어요" progress={[primaryProgress]} />}
         </>}
         {(pages > 1 || live.total > API_ROWS) && <Pagination page={page} pages={pages} onChange={goToPage} inputId="direct-page-jump-bottom" />}
         {live.scanLimitReached && (!live.coverage || !live.hasMore) && <p className="field__help">더 오래된 기록은 <a href={OFFICIAL_SEARCH_URL} target="_blank" rel="noreferrer">공식 습득물 검색</a>에서 확인해 주세요.</p>}
       </>}
-    {isAiSearch && <DirectBasicResults key={JSON.stringify([keyword, filterKey])} keyword={keyword} filters={filters} renderCard={renderResultCard} />}
+    </section>
+    {isAiSearch && <DirectBasicResults key={basicKey} {...basic} stopped={stopped} unrestrictedDates={!filters.from && !filters.to}
+      retry={() => { setLocalBasicRetry(!searching); basic.retry() }}
+      viewKey={VIEW_STORAGE_KEY + ':basic:' + scope + ':' + basicKey} renderCard={renderResultCard} />}
+    </div>
     <p className="field__help result-disclaimer">동일 물건인지와 보관 여부는 보관기관에 확인해 주세요.</p>
   </main>
 }

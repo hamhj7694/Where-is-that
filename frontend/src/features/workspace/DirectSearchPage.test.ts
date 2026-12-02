@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import { browseSearchKey, canResumeBrowseJob, mergeDirectBrowseItems, priorScoresForSearch } from './DirectSearchPage'
 import type { FoundItem, LostBrowseFilters, LostSearchHints } from '../search/lostfound-api'
+import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates } from '../search/direct-browse-job'
 
 type StoredJob = Parameters<typeof priorScoresForSearch>[0]
 type LiveState = Parameters<typeof priorScoresForSearch>[1]
+
+it('점수가 갱신된 동일 ID만 교체하고, 제목과 사진이 같은 다른 출처는 보존한다', () => {
+  const first = { id: 'police:A:1', name: '지갑', imageUrl: 'https://example.invalid/a.jpg', rankingScore: 50 } as FoundItem
+  const other = { ...first, id: 'portal:B:1', rankingScore: 70 }
+  const ranked = mergeDirectCandidates([first], [other, { ...first, rankingScore: 60 }]).sort(compareDirectCandidates)
+  expect(ranked.map(({ id, rankingScore }) => [id, rankingScore])).toEqual([[other.id, 70], [first.id, 60]])
+  expect(directDisplayOrder([first.id], ranked)).toEqual([first.id, other.id])
+})
+
+it('부분 순위에도 서버와 같은 일치 등급, 점수, 최신 날짜 순서를 적용한다', () => {
+  const ranked = [
+    { id: 'older', matchTier: 1, rankingScore: 90, foundDate: '2026-11-01' },
+    { id: 'newer', matchTier: 1, rankingScore: 90, foundDate: '2026-11-02' },
+    { id: 'exact', matchTier: 0, rankingScore: 30, foundDate: '2026-11-01' },
+  ] as FoundItem[]
+  expect(ranked.sort(compareDirectCandidates).map(item => item.id)).toEqual(['exact', 'newer', 'older'])
+})
 
 function liveWith(raw: Array<{ id: string; visualScore?: number }>, visualScores: Record<string, number> = {}): LiveState {
   return { raw, visualScores } as unknown as LiveState

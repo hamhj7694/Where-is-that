@@ -6,6 +6,7 @@ import GalleryAddDialog from '../search/GalleryAddDialog'
 import type { GalleryImportHandler } from '../search/useGalleryImport'
 import type { GallerySource, SearchDraft } from '../search/model'
 import { DemoNotice, EmptyState, PageHeading, Pagination, PhotoImage, PhotoViewer, QuerySummary, RetryButton, SearchEditAction, TransferDialog } from './components'
+import { useRecentVisit } from '../discovery/RecentViews'
 import BookmarkButton from './BookmarkButton'
 import { bookmarkLink, createThumbnail, currentDetailPath } from './bookmarks'
 import CropDialog from './CropDialog'
@@ -86,6 +87,7 @@ export function GalleryPhoto({ gallery, onOpenGallery, onTransfer }: Props) {
     return () => { active = false }
   }, [source])
   const back = params.get('back')?.startsWith('/gallery/results') ? params.get('back')! : '/gallery/results'
+  useRecentVisit('detail', !!photo && params.get('state') !== 'missing')
   if (!photo || params.get('state') === 'missing') return <main id="main-content" className="content-workspace"><PageHeading title="이미지 보기" back={{ to: back, label: '돌아가기' }} /><EmptyState title="원본 이미지를 열 수 없어요" description="원본이 있는 갤러리를 다시 연결해 주세요." error><button className="button button--primary" onClick={onOpenGallery}>갤러리 다시 연결</button></EmptyState></main>
   const bookmark = {
     id: 'gallery:' + photo.id,

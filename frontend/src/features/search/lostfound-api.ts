@@ -2,8 +2,18 @@ import type { Candidate, PlaceInfo } from './catalog-model'
 
 export type LostFoundSource = 'police' | 'portal'
 
+export interface SearchEvidence {
+  id: string
+  role: string
+  state: 'supported' | 'contradicted' | 'unknown' | 'pending' | 'failed' | 'not_applicable'
+  basis: string
+  similarity?: number
+}
+
 export interface FoundItem {
   id: string
+  searchEvidence?: SearchEvidence[] | null
+  searchContextScore?: number | null
   source: LostFoundSource
   atcId: string
   fdSn: string
@@ -139,6 +149,9 @@ export interface LostSearchHints extends Record<string, unknown> {
 export interface PublicPeriodCursor {
   scope: string
   pages: Record<string, number>
+  nameScope?: string | null
+  namePage?: number | null
+  namePages?: Record<string, number> | null
 }
 
 export interface PublicSearchCoverage {
@@ -153,6 +166,7 @@ export interface PublicSearchCoverage {
 
 interface SearchPayload {
   query: string
+  periodRows?: number | null
   sources: string[]
   total: number
   hasMore?: boolean | null
@@ -176,6 +190,9 @@ export interface LostBrowseFilters {
 }
 
 export interface BrowsePayload extends SearchPayload {
+  visualAvailable?: number | null
+  visualComparedTotal?: number | null
+  visualUnattempted?: number | null
   page: number
   rows: number
   scanned: number
@@ -186,6 +203,7 @@ export interface BrowsePayload extends SearchPayload {
   visualScanned?: number
   /** 아직 보지 않은 오래된 사진이 남아 있는지. */
   visualMore?: boolean
+  visualIncomplete?: boolean
   /** 현재 페이지 밖을 포함해 찾은 사진 점수. 다음 탐색에 되돌려 준다. */
   visualScores?: Record<string, number>
   /** 필터·정렬을 마친 전체 후보. 화면 페이지는 이 배열을 잘라서 보여준다. */
@@ -251,9 +269,10 @@ export interface LostPhotoSearchOptions {
 }
 
 /** 이름 조회와 별도로 사진이 있는 공개 목록을 조회할 수 있다. */
-export function searchLostFound(keyword: string, page = 1, rows = 40, hints?: LostSearchHints, options?: LostPhotoSearchOptions): Promise<SearchPayload> {
+export function searchLostFound(keyword: string, page = 1, rows = 40, hints?: LostSearchHints, options?: LostPhotoSearchOptions, signal?: AbortSignal): Promise<SearchPayload> {
   return request<SearchPayload>('/lostfound/search', {
     method: 'POST',
+    signal,
     body: JSON.stringify({ keyword: keyword.slice(0, 100), page, rows, ...(hints ? { hints } : {}), ...options }),
   })
 }
@@ -304,6 +323,9 @@ export interface BrowseJobStatus {
   visualScanned?: number
   visualTotal?: number
   photoMatches?: FoundItem[]
+  resultVersion?: number
+  scanned?: number
+  candidateChanges?: FoundItem[]
   /** 더 찾아보기로 이어볼 오래된 사진이 있는지. */
   visualMore?: boolean
 }
@@ -336,15 +358,18 @@ export function startBrowseJob(
   searchMode?: 'basic' | 'ai',
   previousJobId?: string,
   period?: { cursor?: PublicPeriodCursor },
+  signal?: AbortSignal,
 ): Promise<BrowseJobStart> {
   return request<BrowseJobStart>('/lostfound/browse/jobs', {
     method: 'POST',
+    signal,
     body: browseBody(keyword, page, rows, hints, filters, maxPages, skipVisual, priorVisualScores, searchMode, previousJobId, period),
   })
 }
 
-export function getBrowseJob(jobId: string): Promise<BrowseJobStatus> {
-  return request<BrowseJobStatus>('/lostfound/browse/jobs/' + encodeURIComponent(jobId))
+export function getBrowseJob(jobId: string, signal?: AbortSignal, afterVersion?: number): Promise<BrowseJobStatus> {
+  const version = afterVersion === undefined ? '' : '?afterVersion=' + afterVersion
+  return request<BrowseJobStatus>('/lostfound/browse/jobs/' + encodeURIComponent(jobId) + version, { signal })
 }
 
 export function fetchLostFoundDetail(source: LostFoundSource, atcId: string, fdSn: string): Promise<FoundItem> {

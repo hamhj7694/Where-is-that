@@ -34,6 +34,7 @@ class SearchState(TypedDict, total=False):
 
 
 class VisualState(TypedDict, total=False):
+    evidence: dict[str, list[dict]]
     request: object
     photo_images: dict[str, str]
     description_texts: dict[str, str]
@@ -242,15 +243,23 @@ def _visual_embed(state: VisualState) -> dict:
     request = state["request"]
     hints = state.get("vlm_multi") or {}
     photos = state["photo_images"]
+    evidence: dict[str, list[dict]] = {}
     engine = local_vision if request.localOnly else image_similarity
     if request.references:
         computed = engine.score_similarity(request.references, photos, state["target_hints"], hints)
     else:
         features = request.imageFeatures or [request.query]
-        computed = engine.score_text_image_similarity(features, photos, state["target_hints"], hints)
+        if request.localOnly and request.photoOnly:
+            computed = local_vision.score_text_image_similarity(
+                features, photos, state["target_hints"], hints, object_query=request.query,
+                **({"evidence_out": evidence} if getattr(request, "intentEvidence", False) else {}),
+            )
+        else:
+            computed = engine.score_text_image_similarity(features, photos, state["target_hints"], hints)
     notes = image_similarity.crop_notes(state["target_hints"], photos, hints) if computed and not request.localOnly else {}
     return {
         "computed": computed,
+        "evidence": evidence,
         "notes": notes,
         "source": "vision-model" if computed else "multimodal",
     }
@@ -335,6 +344,7 @@ def _visual_finish(state: VisualState) -> dict:
     results = [
         AiVisualMatchResult(
             id=candidate.id,
+            searchEvidence=state.get("evidence", {}).get(candidate.id),
             imageSimilarity=state["scores"].get(candidate.id, 0),
             basis=state["basis"].get(
                 candidate.id,

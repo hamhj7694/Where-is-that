@@ -78,9 +78,8 @@ export default function GallerySearchAssistant({ id, wide, hideHeading = false, 
   return <aside id={id} className="gallery-assistant" role={wide ? 'complementary' : 'region'} aria-labelledby={hideHeading ? undefined : id + '-title'} aria-label={hideHeading ? '검색 조건 도우미' : undefined}
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); onClose() } }}>
     {!hideHeading && <header className="gallery-assistant__heading"><h2 id={id + '-title'}>검색 도우미</h2><button type="button" className="icon-button" aria-label="검색 도우미 닫기" onClick={onClose}><X aria-hidden="true" /></button></header>}
-    <p className="gallery-assistant__notice">기억나는 특징을 더하면 적어둔 내용과 함께 검색어에 반영해요.</p>
     <div className="gallery-assistant__body" ref={log} role="log" tabIndex={0} aria-label="현재 검색의 추가 조건" aria-live="polite" aria-relevant="additions">
-      {!state.conditions.length && <p className="gallery-assistant__intro">{state.appliedConditions?.length ? '추가 조건을 모두 뺐어요.' : mode === 'lost' ? '기억나는 특징·분실 시기·장소를 더해 보세요.' : '기억나는 색상·시기·글자를 더해 보세요.'}</p>}
+      {!state.conditions.length && <p className="gallery-assistant__intro">{state.appliedConditions?.length ? '추가 조건을 모두 뺐어요.' : '단서를 추가하고 다시 검색할 수 있어요.'}</p>}
       {state.conditions.map((condition, index) => <div className="gallery-assistant__condition" key={condition}>
         {editing?.original === condition ? <form className="gallery-assistant__condition-editor" onSubmit={saveCondition}
           onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); cancelConditionEdit() } }}>

@@ -1,4 +1,5 @@
 import type { Candidate } from './catalog-model'
+import type { SearchEvidence } from './lostfound-api'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
 
 // 사진 특징 후보를 마지막에 배치해 설명·조건 후보를 먼저 보여준다.
@@ -10,6 +11,32 @@ export interface LostResultCounts { image: number; context: number }
 
 export function combinedLostScore(visual: number | undefined, context: number | undefined): number {
   return Math.max(visual ?? 0, context ?? 0) + Math.min(visual ?? 0, context ?? 0) * 0.1
+}
+
+/** A weaker photo resemblance needs independent support from the public record. */
+export function hasLostPhotoEvidence(score: number, corroboratedByText: boolean): boolean {
+  return Number.isFinite(score) && score >= (corroboratedByText ? 40 : 65)
+}
+
+const evaluatedClues = new Set(['target', 'distinguishing', 'color', 'attribute', 'state', 'scene', 'uncertain'])
+
+/** Compare independent evidence before comparing scores calibrated for a single channel. */
+export function lostIntentTier(text: readonly SearchEvidence[], photo: readonly SearchEvidence[]): number {
+  const clues = text.filter(clue => evaluatedClues.has(clue.role))
+  if (!clues.length) return 0
+  if (clues.some(clue => clue.state === 'contradicted')) return -1
+  const confirmed = clues.filter(clue => clue.state === 'supported')
+  if (confirmed.length === clues.length) return 3
+  const visualSupport = new Map(photo.filter(clue => (clue.similarity ?? 0) >= 65).map(clue => [clue.id, clue]))
+  const hasTarget = clues.some(clue => clue.role === 'target')
+  const target = clues.some(clue => clue.role === 'target' && (clue.state === 'supported' || visualSupport.has(clue.id)))
+  const distinguishing = clues.some(clue => clue.role !== 'target' && (clue.state === 'supported' || visualSupport.has(clue.id)))
+  if ((!hasTarget || target) && distinguishing) return 2
+  return target || (!hasTarget && confirmed.length) ? 1 : 0
+}
+
+export function compareLostIntent<T extends { id: string }>(items: readonly T[], tiers: ReadonlyMap<string, number>): T[] {
+  return [...items].sort((a, b) => (tiers.get(b.id) ?? 0) - (tiers.get(a.id) ?? 0))
 }
 
 /**

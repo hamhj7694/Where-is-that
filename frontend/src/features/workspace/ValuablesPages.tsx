@@ -6,6 +6,7 @@ import { MAX_LOST_REFERENCE_PHOTOS, REFERENCE_PHOTO_VIEWS, type ReferencePhotoVi
 import { registrationComplete, type RegistrationProgress } from '../search/catalog-model'
 import LostReferenceDialog from '../search/LostReferenceDialog'
 import { DemoNotice, EmptyState, NoPhoto, PageHeading, PhotoImage, PhotoViewer, TransferDialog } from './components'
+import { useRecentVisit } from '../discovery/RecentViews'
 import { isDeleteConfirmation, localPhotoId, photoFromFile, valuableCreatedAt, valuableStatusLabels, type AppPhoto, type Valuable, type ValuableStatus } from './data'
 
 export interface ValuableProps {
@@ -64,7 +65,7 @@ export function ValuablesList({ session, items }: ValuableProps) {
     if (sort === 'viewed') return (b.viewedAt ?? 0) - (a.viewedAt ?? 0)
     return valuableCreatedAt(b) - valuableCreatedAt(a)
   })
-  return <main id="main-content" className="content-workspace"><PageHeading title="소중한 물건 사진 보관함" description="소중한 물건을 잃어버리기 전에 사진을 미리 등록해 보세요!" action={<Link className="button button--primary" to="/valuables/new"><Plus aria-hidden="true" />물건 추가</Link>} /><DemoNotice>임시 목록 · 로그인한 계정에 저장돼요.</DemoNotice>
+  return <main id="main-content" className="content-workspace"><PageHeading title="소중한 물건 사진 보관함" description="소중한 물건을 잃어버리기 전에 사진을 미리 등록해 보세요!" action={<Link className="button button--primary" to="/valuables/new"><Plus aria-hidden="true" />물건 추가</Link>} /><DemoNotice>이 계정에 직접 등록한 물건을 보여줘요.</DemoNotice>
     <div className="valuable-list-tools" role="search" aria-label="사진 보관함 검색과 정렬"><label className="valuable-search-field"><Search aria-hidden="true" /><span className="visually-hidden">사진 보관함 검색</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="물건 이름이나 특징 검색" /></label><label className="valuable-sort-field"><span>정렬</span><select value={sort} onChange={event => setSort(event.target.value as ValuableSort)}><option value="latest">최신 등록순</option><option value="updated">최신 수정순</option><option value="viewed">최신 조회순</option><option value="title">제목순</option></select></label></div>
     {normalizedQuery && <p className="valuable-search-status" role="status">{searchMode === 'keyword' ? '키워드 검색' : '자연어 검색 · 현재는 등록한 정보의 단어를 기준으로 찾아요.'} · {sorted.length}개</p>}
     {sorted.length ? <div className="item-grid">{sorted.map(item => <Link className="valuable-card" key={item.id} to={'/valuables/' + item.id}><div className="photo-card__image">{item.photos[0] ? <PhotoImage photo={item.photos[0]} /> : <NoPhoto message="등록된 사진 없음" />}</div><div className="photo-card__caption"><h2>{item.name}</h2><p>{item.category} · 사진 {item.photos.length}장</p><p className="valuable-card__date">등록 날짜 · {formatValuableDate(valuableCreatedAt(item))}</p><span className="status-badge">{valuableStatusLabels[item.status]}</span></div></Link>)}</div>
@@ -174,7 +175,7 @@ function ValuableForm({ item, onSave }: ValuableProps & { item?: Valuable }) {
       if (active.current) setSaving(false)
     }
   }
-  return <main id="main-content" className="content-workspace"><PageHeading title={item ? '물건 수정' : '소중한 물건 남기기'} back={{ to: item ? '/valuables/' + item.id : '/valuables', label: item ? '수정 취소' : '목록으로' }} /><DemoNotice>임시 항목 · 로그인한 계정에 저장돼요.</DemoNotice>
+  return <main id="main-content" className="content-workspace"><PageHeading title={item ? '물건 수정' : '소중한 물건 남기기'} back={{ to: item ? '/valuables/' + item.id : '/valuables', label: item ? '수정 취소' : '목록으로' }} /><DemoNotice>등록을 확정하면 이 계정에 저장돼요.</DemoNotice>
     <RegistrationState state={params.get('state') ?? ''} />
     <form className="form-layout" onSubmit={submit}><div><div className="section-heading"><h2>물건 사진 <span>{photos.length}장</span></h2><button ref={photoButton} type="button" className="button button--secondary" onClick={() => setPhotoDialogOpen(true)}><ImagePlus aria-hidden="true" />{photos.length >= MAX_LOST_REFERENCE_PHOTOS ? '사진 편집' : '사진 추가'}</button></div>
       {selectedPhoto ? <div className="valuable-photo-browser">
@@ -194,9 +195,9 @@ function ValuableForm({ item, onSave }: ValuableProps & { item?: Valuable }) {
     </div></form>
     <LostReferenceDialog key={dialogKey} open={photoDialogOpen} photos={dialogPhotos} views={dialogPhotos.map(file => photos.find(photo => photo.file === file)?.photoView ?? 'unspecified')} selected={selectedPhoto?.file ? Math.max(0, dialogPhotos.indexOf(selectedPhoto.file)) : 0} dropped={[]} guideOpen={false} onGuideToggle={() => undefined} onClose={() => setPhotoDialogOpen(false)} onConfirm={commitPhotos} variant="valuable" />
     <Modal open={photoDeleteIndex !== null} title="사진을 제외할까요?" focusKey="valuable-photo-delete" initialFocus={photoDeleteInput} onClose={() => { setPhotoDeleteIndex(null); setPhotoDeleteConfirmation('') }}><p><strong>{photos[photoDeleteIndex ?? -1]?.name}</strong> 사진을 이 물건에서 제외해요. 기기의 원본 파일은 그대로 유지돼요.</p><label className="field photo-delete-confirmation"><span>계속하려면 ‘삭제’를 입력해 주세요.</span><input ref={photoDeleteInput} autoComplete="off" value={photoDeleteConfirmation} onChange={event => setPhotoDeleteConfirmation(event.target.value)} /></label><div className="button-row"><button type="button" className="button button--secondary" onClick={() => { setPhotoDeleteIndex(null); setPhotoDeleteConfirmation('') }}>취소</button><button type="button" className="button button--primary" disabled={!isDeleteConfirmation(photoDeleteConfirmation)} onClick={confirmPhotoRemoval}>삭제</button></div></Modal>
-    <Modal open={reviewOpen} closeDisabled={saving} title={item ? '변경 내용 확인' : '등록 내용 확인'} focusKey="review-valuable" onClose={() => setReviewOpen(false)} footer={<div className="button-row"><button type="button" className="button button--secondary" disabled={saving} onClick={() => setReviewOpen(false)}>취소</button><button type="button" className="button button--primary" disabled={!agreed || saving} onClick={() => { void saveDraft() }}>{saving ? '저장 중…' : item ? '변경 적용' : '임시로 추가'}</button></div>}>
+    <Modal open={reviewOpen} closeDisabled={saving} title={item ? '변경 내용 확인' : '등록 내용 확인'} focusKey="review-valuable" onClose={() => setReviewOpen(false)} footer={<div className="button-row"><button type="button" className="button button--secondary" disabled={saving} onClick={() => setReviewOpen(false)}>취소</button><button type="button" className="button button--primary" disabled={!agreed || saving} onClick={() => { void saveDraft() }}>{saving ? '저장 중…' : item ? '변경 적용' : '등록하기'}</button></div>}>
       <dl className="detail-facts"><div><dt>물건</dt><dd>{name.trim()}</dd></div><div><dt>사진</dt><dd>원본 {photos.length}장</dd></div><div><dt>분류·상태</dt><dd>{category} · {valuableStatusLabels[status]}</dd></div></dl>
-      <p className="storage-note">저장한 사진과 입력 정보는 로그인한 계정에 보관돼요.</p><label className="checkbox-row"><input type="checkbox" checked={agreed} disabled={saving} onChange={e => setAgreed(e.target.checked)} />저장 범위를 확인했어요</label>
+      <p className="storage-note">직접 선택한 사진과 입력한 물건 정보만 계정에 저장돼요. 보관함에서 확인하거나 삭제할 수 있어요.</p><label className="checkbox-row"><input type="checkbox" checked={agreed} disabled={saving} onChange={e => setAgreed(e.target.checked)} />저장 범위를 확인했어요</label>
       {saving && <p className="visually-hidden" role="status">계정에 저장하고 있어요.</p>}
       {saveError && <p role="alert" className="form-error">{saveError}</p>}
     </Modal>
@@ -229,6 +230,7 @@ export function ValuableDetail({ session, items, onDelete, onTransfer, onView }:
     viewedItemId.current = item.id
     onView?.(item.id)
   }, [item?.id, onView])
+  useRecentVisit('detail', session && !!item && params.get('state') !== 'missing')
   if (!session) return <AuthGate returnTo={pathname} />
   if (!item || params.get('state') === 'missing') return <main id="main-content" className="content-workspace"><PageHeading title="소중한 물건 사진 보관함" /><EmptyState title="물건을 찾을 수 없어요"><Link to="/valuables" className="button button--primary">목록으로</Link></EmptyState></main>
   const selected = item.photos[Math.min(photoIndex, item.photos.length - 1)]
@@ -251,13 +253,13 @@ export function ValuableDetail({ session, items, onDelete, onTransfer, onView }:
       if (active.current) setDeleting(false)
     }
   }
-  return <main id="main-content" className="content-workspace"><PageHeading title={item.name} back={{ to: '/valuables', label: '목록으로' }} action={<Link to={'/valuables/' + item.id + '/edit'} className="button button--secondary">수정</Link>} /><DemoNotice>임시 항목 · 로그인한 계정에 저장됐어요.</DemoNotice>
+  return <main id="main-content" className="content-workspace"><PageHeading title={item.name} back={{ to: '/valuables', label: '목록으로' }} action={<Link to={'/valuables/' + item.id + '/edit'} className="button button--secondary">수정</Link>} /><DemoNotice>이 계정에 저장된 물건이에요.</DemoNotice>
     <div className="detail-layout"><div><div className="detail-photo">{selected ? <button className="photo-open" onClick={() => setViewerOpen(true)} aria-label={`${selected.name} · ${valuablePhotoViewLabel(selected)} 크게 보기`}><PhotoImage photo={selected} /><span className="photo-open__view">{valuablePhotoViewLabel(selected)}</span><span>크게 보기</span></button> : <NoPhoto message="등록된 사진 없음" />}</div>{item.photos.length > 1 && <div className="photo-thumbnails">{item.photos.map((photo, index) => <div className="photo-thumbnail-item" key={photo.id}><button className="photo-thumbnail" aria-label={`${photo.name} · ${valuablePhotoViewLabel(photo)} 방향 사진 보기`} aria-pressed={selected?.id === photo.id} onClick={() => setPhotoIndex(index)}><PhotoImage photo={photo} /></button><span>{valuablePhotoViewLabel(photo)}</span></div>)}</div>}</div>
       <div><span className="status-badge">{valuableStatusLabels[item.status]}</span><dl className="detail-facts"><div><dt>분류</dt><dd>{item.category}</dd></div><div><dt>사진</dt><dd>{item.photos.length}장</dd></div><div><dt>생성 시간</dt><dd>{formatValuableDateTime(valuableCreatedAt(item))}</dd></div><div><dt>최신 수정 시간</dt><dd>{formatValuableDateTime(item.updatedAt)}</dd></div><div><dt>최신 조회 시간</dt><dd>{formatValuableDateTime(item.viewedAt, '아직 조회 기록이 없어요')}</dd></div>{item.notes && <div><dt>특징</dt><dd className="preserve-whitespace">{item.notes}</dd></div>}</dl>
-        <div className="detail-actions">{selected && <button className="button button--primary" onClick={() => setTransferOpen(true)}>이 사진으로 분실물 찾기</button>}<button className="button button--secondary" onClick={() => { setError(''); setDeleteConfirmation(''); setDeleteOpen(true) }}><Trash2 aria-hidden="true" />임시 항목 삭제</button></div></div></div>
+        <div className="detail-actions">{selected && <button className="button button--primary" onClick={() => setTransferOpen(true)}>이 사진으로 분실물 찾기</button>}<button className="button button--secondary" onClick={() => { setError(''); setDeleteConfirmation(''); setDeleteOpen(true) }}><Trash2 aria-hidden="true" />등록 항목 삭제</button></div></div></div>
     {selected && <><TransferDialog photos={item.photos} initialPhotoId={selected.id} open={transferOpen} onClose={() => setTransferOpen(false)} onTransfer={onTransfer} />
       <PhotoViewer photo={selected} open={viewerOpen} onClose={() => setViewerOpen(false)} /></>}
-    <Modal open={deleteOpen} closeDisabled={deleting} title="임시 항목을 삭제할까요?" focusKey="delete-valuable" initialFocus={deleteConfirmationInput} onClose={() => { setDeleteOpen(false); setDeleteConfirmation('') }}
+    <Modal open={deleteOpen} closeDisabled={deleting} title="등록 항목을 삭제할까요?" focusKey="delete-valuable" initialFocus={deleteConfirmationInput} onClose={() => { setDeleteOpen(false); setDeleteConfirmation('') }}
       footer={<div className="button-row"><button type="button" className="button button--secondary" disabled={deleting} onClick={() => { setDeleteOpen(false); setDeleteConfirmation('') }}>취소</button><button type="button" className="button button--danger" disabled={deleteConfirmation !== '삭제' || deleting} onClick={() => { void confirmDelete(item.id) }}>{deleting ? '삭제 중…' : '삭제'}</button></div>}>
       <p>이 항목의 사진과 입력 정보를 지워요. 기기 원본은 그대로예요.</p>
       <label className="field history-delete-confirmation"><span>삭제하려면 ‘삭제’를 입력해 주세요.</span><input ref={deleteConfirmationInput} autoComplete="off" disabled={deleting} value={deleteConfirmation} onChange={event => setDeleteConfirmation(event.target.value)} /></label>

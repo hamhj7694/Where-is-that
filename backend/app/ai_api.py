@@ -1,8 +1,9 @@
-from urllib.parse import urlsplit
+import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 
-from . import gallery_rank, web_reference
+from . import local_vision, police_api, search_intent, web_reference
 from .ai_pipeline import (
     AiPipelineError,
     match_visual_features,
@@ -12,40 +13,114 @@ from .ai_pipeline import (
     status_payload,
 )
 from .ai_schemas import (
-    AiContextRankRequest, AiGalleryIntentRequest, AiGalleryRankRequest, AiRankRequest, AiSearchRequest, AiVisualMatchRequest,
+    AiChannelPlan, AiContextCandidate, AiContextRankRequest, AiContextRankedCandidate, AiFilters, AiRankRequest,
+    AiSearchCriteria, AiSearchPlan, AiSearchRequest, AiVisualMatchCandidate, AiVisualMatchRequest,
 )
 
 router = APIRouter(prefix="/api/ai", tags=["AI search"])
-_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 def _http_error(error: AiPipelineError) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail={"code": error.code, "message": error.message})
 
 
-def _require_local_gallery(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if (
-        not request.client or request.client.host not in _LOOPBACK
-        or request.url.hostname not in _LOOPBACK
-        or (origin and urlsplit(origin).hostname not in _LOOPBACK)
-    ):
-        raise HTTPException(status_code=403, detail={
-            "code": "local_gallery_required", "message": "갤러리 사진 분석은 이 기기에서만 실행할 수 있어요.",
-        })
+def require_external_policy() -> None:
+    # A browser flag is not a verified provider agreement or separate consent.
+    raise HTTPException(403, detail={"code": "external_search_disabled", "message": "외부 AI 검색은 현재 사용하지 않아요."})
 
 
-@router.post("/vision/gallery-intent", dependencies=[Depends(_require_local_gallery)])
-def ai_gallery_intent(request: AiGalleryIntentRequest) -> dict:
-    return {"prompt": gallery_rank.gallery_query_prompt(request.query)}
+@router.post("/vision/gallery-intent")
+@router.post("/vision/gallery-local")
+def reject_proxy_gallery() -> None:
+    raise HTTPException(403, detail={
+        "code": "local_gallery_required", "message": "갤러리 사진 분석은 이 기기에 직접 연결해야 해요.",
+    })
 
 
-@router.post("/vision/gallery-local", dependencies=[Depends(_require_local_gallery)])
-def ai_gallery_local(request: AiGalleryRankRequest) -> dict:
+class PublicTextInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=1, max_length=300)
+    filters: AiFilters = Field(default_factory=AiFilters)
+
+
+@router.post("/search/prepare-local")
+def prepare_public_text(request: PublicTextInput) -> AiSearchPlan:
+    query = request.query.strip()
+    if not query:
+        raise HTTPException(422, detail={"message": "물건의 특징을 글로 적어 주세요."})
+    terms = list(dict.fromkeys(re.findall(r"[가-힣A-Za-z][가-힣A-Za-z0-9-]+", query)))[:8]
+    # Keep free text and unknown words available for in-service matching, not as consent for an outside model.
+    channel = AiChannelPlan(query=query[:100], keywords=terms)
+    intent = search_intent.intent_payload(query, request.filters.model_dump())
+    question = ["어떤 물건에 그려져 있는지 기억나면 함께 적어 주세요."] if intent["uncertainTarget"] and "그림" in query else []
+    return AiSearchPlan(
+        originalQuery=query, refinedQuery=" ".join(query.split())[:200],
+        channels={name: channel for name in ("combined", "image", "context")},
+        filters=request.filters, criteria=AiSearchCriteria(prefer=terms),
+        intent=intent, clarificationQuestions=question,
+    )
+
+
+class PublicVisualCandidate(AiVisualMatchCandidate):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PublicVisualInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(max_length=300)
+    imageFeatures: list[str] = Field(default_factory=list, max_length=8)
+    candidates: list[PublicVisualCandidate] = Field(min_length=1, max_length=12)
+
+
+@router.post("/vision/match-public-local")
+def match_public_locally(request: PublicVisualInput) -> dict:
+    if not local_vision.clip_available():
+        raise HTTPException(503, detail={"message": "공개 사진 비교를 사용할 수 없어요. 글로 확인한 후보는 볼 수 있어요."})
     try:
-        return gallery_rank.rank_gallery_batch(request)
+        return match_visual_features(AiVisualMatchRequest(
+            query=request.query, imageFeatures=request.imageFeatures,
+            candidates=request.candidates, localOnly=True, photoOnly=True, intentEvidence=True,
+        )).model_dump()
     except AiPipelineError as error:
         raise _http_error(error) from error
+
+
+class PublicContextCandidate(AiContextCandidate):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PublicContextInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    originalQuery: str = Field(default="", max_length=300)
+    searchQuery: str = Field(default="", max_length=300)
+    candidates: list[PublicContextCandidate] = Field(min_length=1, max_length=12)
+
+
+@router.post("/search/rank-context-local")
+def rank_public_context(request: PublicContextInput) -> dict:
+    query = request.originalQuery.strip() or request.searchQuery.strip()
+    terms = list(dict.fromkeys(re.findall(r"[가-힣A-Za-z][가-힣A-Za-z0-9-]+", query)))[:8]
+    results = []
+    for candidate in request.candidates:
+        row = candidate.model_dump()
+        lexical = police_api.score_criteria(row, {"prefer": terms})
+        evidence = search_intent.text_evidence(query, row)
+        score = search_intent.public_context_score(evidence)
+        reasons = ["등록 내용을 검색 단서와 비교했어요."] if score else []
+        if score is None:
+            score = lexical["score"]
+            reasons = ["공개 기록에 맞는 단어: " + ", ".join(lexical["hits"])] if lexical["hits"] else []
+        results.append(AiContextRankedCandidate(
+            id=candidate.id, score=round(score),
+            reasons=reasons or ["공개 기록에서 일치하는 단서를 확인하지 못했어요."],
+            locationRelation="not_applicable",
+            uncertainty="습득 장소와 현재 보관 장소는 공식 기록에서 확인해 주세요.",
+        ))
+    results.sort(key=lambda item: item.score, reverse=True)
+    return {"results": results}
 
 
 @router.get("/status")
@@ -53,7 +128,7 @@ def ai_status() -> dict:
     return status_payload()
 
 
-@router.post("/search/prepare")
+@router.post("/search/prepare", dependencies=[Depends(require_external_policy)])
 def ai_prepare_search(request: AiSearchRequest) -> dict:
     try:
         return prepare_search(request).model_dump()
@@ -61,7 +136,7 @@ def ai_prepare_search(request: AiSearchRequest) -> dict:
         raise _http_error(error) from error
 
 
-@router.post("/vision/compare")
+@router.post("/vision/compare", dependencies=[Depends(require_external_policy)])
 def ai_compare_candidates(request: AiRankRequest) -> dict:
     try:
         return rank_candidates(request).model_dump()
@@ -69,7 +144,7 @@ def ai_compare_candidates(request: AiRankRequest) -> dict:
         raise _http_error(error) from error
 
 
-@router.post("/vision/match-public")
+@router.post("/vision/match-public", dependencies=[Depends(require_external_policy)])
 def ai_match_public_images(request: AiVisualMatchRequest) -> dict:
     """참고 사진 유무와 무관하게 공개 항목의 사진·설명을 시각 특징으로 비교한다.
 
@@ -93,7 +168,7 @@ def ai_match_public_images(request: AiVisualMatchRequest) -> dict:
         raise _http_error(error) from error
 
 
-@router.post("/search/rank-context")
+@router.post("/search/rank-context", dependencies=[Depends(require_external_policy)])
 def ai_rank_context_candidates(request: AiContextRankRequest) -> dict:
     try:
         return rank_context_candidates(request).model_dump()

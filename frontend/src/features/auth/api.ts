@@ -43,8 +43,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const body: unknown = await response.json().catch(() => null)
   if (!response.ok) {
+    if (response.status >= 500) {
+      const unavailable = response.status === 502 || response.status === 503 || response.status === 504
+      throw new AuthApiError('unavailable', unavailable ? '계정 서버에 연결하지 못했어요.' : '계정 서버에서 오류가 발생했어요.', response.status)
+    }
     if (!body || typeof body !== 'object') {
-      if (response.status >= 500) throw new AuthApiError('network', '서버에 연결하지 못했어요. 백엔드가 실행 중인지 확인해 주세요.', response.status)
       throw new AuthApiError('unknown', '요청을 처리하지 못했어요.', response.status)
     }
     const error = body as ApiErrorPayload
@@ -54,6 +57,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 function toUser(payload: UserPayload): AuthUser {
+  if (!payload || !Number.isInteger(payload.id) || typeof payload.nickname !== 'string' ||
+    typeof payload.email !== 'string' || (payload.provider !== 'local' && payload.provider !== 'kakao')) {
+    throw new AuthApiError('invalid_response', '로그인 응답을 확인하지 못했어요.', 200)
+  }
   return {
     id: payload.id,
     email: payload.email,
@@ -67,7 +74,7 @@ function toUser(payload: UserPayload): AuthUser {
 
 export async function fetchMe(): Promise<AuthUser | null> {
   try {
-    return toUser(await request<UserPayload>('/auth/me'))
+    return toUser(await request<UserPayload>('/auth/me', { cache: 'no-store', signal: AbortSignal.timeout(12000) }))
   } catch (reason) {
     if (reason instanceof AuthApiError && reason.status === 401) return null
     throw reason
@@ -89,7 +96,8 @@ export async function login(email: string, password: string): Promise<AuthUser> 
 }
 
 export async function logout(): Promise<void> {
-  await request<{ ok: boolean }>('/auth/logout', { method: 'POST' })
+  const result = await request<{ ok: boolean }>('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(12000) })
+  if (result?.ok !== true) throw new AuthApiError('logout_unconfirmed', '로그아웃을 확인하지 못했어요.', 200)
 }
 
 export async function fetchRecoveryQuestions(): Promise<string[]> {

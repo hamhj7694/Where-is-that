@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createSearchRecord, disconnectGalleryHistory, findSearchRecord, galleryHistoryPreview, overwriteGallerySearch, overwriteLostSearch, recordPath, refineGalleryRecord, refineLostRecord, removeSearchRecord, resolveGalleryAssistant, resolveLostAssistant, saveGalleryRankSnapshot, updateSearchAssistant, type SearchRecord } from './history'
+import { createSearchRecord, findSearchRecord, galleryHistoryPreview, overwriteGallerySearch, overwriteLostSearch, recordPath, refineGalleryRecord, refineLostRecord, removeSearchRecord, resolveGalleryAssistant, resolveGalleryRank, resolveLostAssistant, updateSearchAssistant, type SearchRecord } from './history'
 import { addGalleryCondition, createGalleryAssistantState, editGalleryCondition, galleryConditionsChanged, galleryRankSignature, removeGalleryCondition, type GalleryAssistantState, type GalleryRankMap } from './gallery-search-model'
 import { localPhotoId, rememberLocalPhotoId } from '../workspace/data'
 import type { ReferencePhotoView } from './model'
@@ -27,8 +27,18 @@ describe('갤러리 기록의 추천 사진 미리보기', () => {
 
   function saveScores(record: SearchRecord) {
     const signature = galleryRankSignature(record.draft.query, record.draft.photo ? localPhotoId(record.draft.photo) : '', files.map(localPhotoId))
-    saveGalleryRankSnapshot(record.id, { signature, ranking, descriptions: [], count: files.length })
+    window.localStorage.setItem('geugeo-eodi:gallery-rank:' + record.id, JSON.stringify({ signature, ranking, descriptions: [], count: files.length }))
   }
+
+  it('이전 방식으로 저장된 점수가 일부만 있으면 결과를 보존하고 미완료 상태로 복원한다', () => {
+    const candidateIds = files.map(localPhotoId)
+    const id = candidateIds[0]
+    const signature = JSON.stringify(['바나나', '', candidateIds])
+    const saved = { signature, ranking: { [id]: ranking[id] }, descriptions: [], count: 1 }
+    expect(resolveGalleryRank(saved, 'legacy', '바나나', '', candidateIds)).toMatchObject({
+      count: 1, ranking: saved.ranking, coverage: { state: 'partial', failedIds: [] },
+    })
+  })
 
   it('브라우저에서 복원한 기록은 저장된 추천 사진 1위를 사용한다', async () => {
     const record = createSearchRecord('gallery', { query: '기억나는 사진', photo: reference }, { name: '내 사진', files })
@@ -55,8 +65,8 @@ describe('갤러리 기록의 추천 사진 미리보기', () => {
     const [updated] = overwriteGallerySearch([record], record.id, { query: '수정한 검색', photo: null })
     expect(await galleryHistoryPreview(updated)).toBeNull()
     const signature = galleryRankSignature(updated.draft.query, '', files.map(localPhotoId))
-    saveGalleryRankSnapshot(updated.id, { signature, ranking: { [localPhotoId(first)]: ranking[localPhotoId(first)] }, descriptions: [], count: 1 })
-    expect(await galleryHistoryPreview(updated)).toBe(first)
+    const galleryResult = { signature, ranking: { [localPhotoId(first)]: ranking[localPhotoId(first)] }, descriptions: [], count: 1 }
+    expect(await galleryHistoryPreview({ ...updated, galleryResult })).toBe(first)
   })
 })
 
@@ -159,11 +169,10 @@ describe('찾은 기록의 세션 스냅샷', () => {
     expect(findSearchRecord([], record.id, 'lost')).toBeUndefined()
   })
 
-  it('갤러리 연결 해제는 갤러리 파일 참조를 가진 기록만 정리한다', () => {
-    const gallery = createSearchRecord('gallery', { query: '사진', photo: null }, { name: '갤러리', files: [image] })
-    const lost = createSearchRecord('lost', { query: '지갑', photo: null }, null)
-    expect(disconnectGalleryHistory([lost, gallery])).toEqual([lost])
-    expect(gallery.gallery?.files).toEqual([image])
+  it('오래된 기록에 도우미 목록이 없어도 화면에 쓸 기본값을 복원한다', () => {
+    const record = createSearchRecord('gallery', { query: '사진', photo: null }, { name: '갤러리', files: [image] })
+    record.assistant = { draft: '' } as GalleryAssistantState
+    expect(resolveGalleryAssistant([record], record).assistant).toEqual(createGalleryAssistantState())
   })
 
   it('같은 검색어·사진의 기록도 선택한 ID 한 건만 삭제한다', () => {

@@ -1,12 +1,18 @@
+import type { ReactNode } from 'react'
+import { erasePersonalDiscovery } from '../discovery/PersonalDiscovery'
+import { eraseRecentViews } from '../discovery/RecentViews'
+import { browserScope } from '../auth/browser-scope'
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Camera, LockKeyhole, LogOut, MessageCircle, Trash2 } from 'lucide-react'
+import { ArrowRight, Camera, LockKeyhole, LogOut, MessageCircle, Trash2, TriangleAlert } from 'lucide-react'
 import { ACCOUNT_DELETE_CONFIRMATION, fileToDataUrl } from '../account/content'
 import { useAuth } from '../auth/AuthContext'
 import { findEmail, resetPassword, type SignupInput } from '../auth/api'
 import { authErrorMessage, messageFromError } from '../auth/messages'
 import { RECOVERY_QUESTIONS } from '../auth/recovery'
 import Modal from '../../components/Modal'
+import { browserGalleryEnabled, supportsBrowserPhotoModel } from '../search/browser-photo-model'
+import { canUseLostReferenceSearch } from '../search/lost-reference-run'
 import type { GallerySource } from '../search/model'
 import { DemoNotice, PageHeading } from './components'
 import { AuthGate } from './ValuablesPages'
@@ -76,7 +82,7 @@ export function LoginPage({ session }: AccountProps) {
         <Link className="button button--secondary" to={signupTo}>회원가입</Link>
       </>}
     <Link className="text-button login-panel__back" to="/">검색으로 돌아가기</Link>
-    <p className="field__help">로그인 전에 찾은 기록도 이 브라우저에서 계속 볼 수 있어요.</p>
+    <p className="field__help">로그아웃하면 이 브라우저의 비로그인 검색 기록을 다시 볼 수 있어요.</p>
   </div></main>
 }
 
@@ -216,7 +222,6 @@ function formatVisitDate(value: string | null | undefined) {
 }
 
 export function AccountPage({ session, items, onLogout }: AccountProps) {
-  const [confirm, setConfirm] = useState(false)
   const navigate = useNavigate()
   const { user, updateProfile, deleteAccount } = useAuth()
   const [nickname, setNickname] = useState('')
@@ -272,6 +277,10 @@ export function AccountPage({ session, items, onLogout }: AccountProps) {
     setDeleteBusy(true); setDeleteError('')
     try {
       await deleteAccount(ACCOUNT_DELETE_CONFIRMATION)
+      if (user) {
+        eraseRecentViews(browserScope(user.id))
+        erasePersonalDiscovery(browserScope(user.id))
+      }
       setDeleteOpen(false)
       navigate('/')
     } catch (reason) {
@@ -283,7 +292,7 @@ export function AccountPage({ session, items, onLogout }: AccountProps) {
 
   return <main id="main-content" className="content-workspace account-workspace">
     <PageHeading title="내 계정" />
-    <DemoNotice>{provider}으로 로그인했어요. 등록한 사진과 검색 기록은 이 계정에 저장돼요.</DemoNotice>
+    <DemoNotice>{provider}으로 로그인했어요. 이 계정의 검색 기록은 이 브라우저에서 볼 수 있어요.</DemoNotice>
 
     <section className="settings-group"><h2>프로필</h2>
       <form className="account-profile" onSubmit={event => { void saveProfile(event) }}>
@@ -326,37 +335,50 @@ export function AccountPage({ session, items, onLogout }: AccountProps) {
 
     <section className="settings-group"><h2>사진 등록해 두기</h2><div className="settings-row"><div><strong>계정에 저장된 항목 {items.length}개</strong><p>로그인한 계정에서 다시 확인할 수 있어요.</p></div><Link className="button button--secondary" to="/valuables">목록 보기<ArrowRight aria-hidden="true" /></Link></div></section>
 
-    <section className="settings-group"><h2>계정</h2><div className="settings-row"><div><strong>{user?.nickname ?? provider}</strong><p>{user?.email || '이메일 정보 없음'} · 사진과 검색 기록은 계정에 저장돼요.</p></div><button className="button button--secondary" onClick={() => setConfirm(true)}><LogOut aria-hidden="true" />로그아웃</button></div></section>
+    <section className="settings-group"><h2>계정</h2><div className="settings-row"><div><strong>{user?.nickname ?? provider}</strong><p>{user?.email || '이메일 정보 없음'}</p></div><button type="button" className="button button--secondary" onClick={onLogout}><LogOut aria-hidden="true" />로그아웃</button></div></section>
 
-    <section className="settings-group danger-zone"><h2>위험 구역</h2>
-      <div className="settings-row"><div><strong>계정 탈퇴</strong><p>회원 탈퇴하면 이 계정을 복구할 수 없어요. 검색 기록과 등록한 소중한 물건 사진이 웹에서 모두 삭제됩니다. 기기에 있는 원본 사진은 삭제되지 않아요.</p></div></div>
-      <label className="field history-delete-confirmation" htmlFor="account-delete-confirmation"><span>탈퇴하려면 ‘{ACCOUNT_DELETE_CONFIRMATION}’를 입력해 주세요.</span>
+    <section className="danger-zone" aria-labelledby="account-danger-title">
+      <h2 id="account-danger-title"><TriangleAlert aria-hidden="true" />위험 구역</h2>
+      <div className="danger-zone__description">
+        <h3>계정 탈퇴</h3>
+        <p><strong>탈퇴한 계정은 복구할 수 없어요.</strong> 계정에 저장된 정보와 이 브라우저의 해당 계정 검색 기록이 삭제돼요. 기기에 있는 원본 사진은 삭제되지 않아요.</p>
+      </div>
+      <div className="field danger-zone__confirmation">
+        <label htmlFor="account-delete-confirmation">탈퇴하려면 <strong>‘{ACCOUNT_DELETE_CONFIRMATION}’</strong>를 입력해 주세요.</label>
         <input id="account-delete-confirmation" autoComplete="off" value={deleteConfirmation} onChange={event => setDeleteConfirmation(event.target.value)} />
-      </label>
+      </div>
       <div className="button-row"><button type="button" className="button button--danger" disabled={deleteConfirmation !== ACCOUNT_DELETE_CONFIRMATION || deleteBusy} onClick={() => { setDeleteError(''); setDeleteOpen(true) }}><Trash2 aria-hidden="true" />탈퇴</button></div>
       {deleteError && <p className="inline-error" role="alert">{deleteError}</p>}
     </section>
 
-    <Modal open={confirm} title="로그아웃할까요?" focusKey="logout" onClose={() => setConfirm(false)}><p>계정에 저장된 내용은 그대로 남아요. 기기 원본과 갤러리 연결은 유지해요.</p><div className="button-row"><button className="button button--secondary" onClick={() => setConfirm(false)}>취소</button><button className="button button--primary" onClick={() => { onLogout(); setConfirm(false); navigate('/') }}>로그아웃</button></div></Modal>
     <Modal open={deleteOpen} title="정말 계정을 탈퇴할까요?" focusKey="account-delete" onClose={() => setDeleteOpen(false)} footer={<div className="button-row"><button className="button button--secondary" onClick={() => setDeleteOpen(false)}>취소</button><button className="button button--danger" disabled={deleteBusy} onClick={() => { void confirmDelete() }}>탈퇴</button></div>}><p>검색 기록과 계정에 저장한 소중한 물건 사진이 모두 삭제돼요. 이 작업은 되돌릴 수 없어요.</p></Modal>
   </main>
 }
 
-export function SettingsPage({ gallery, session, onOpenGallery, onDisconnect }: { gallery: GallerySource | null; session: boolean; onOpenGallery: () => void; onDisconnect: () => void }) {
+export function SettingsPage({ gallery, session, onLogout, onOpenGallery, onDisconnect, extras }: { gallery: GallerySource | null; session: boolean; onLogout: () => void; onOpenGallery: () => void; onDisconnect: () => void; extras?: ReactNode }) {
   const [confirm, setConfirm] = useState(false)
   return <main id="main-content" className="content-workspace account-workspace"><PageHeading title="설정" />
     <section className="settings-group"><h2>갤러리</h2><div className="settings-row"><div><strong>{gallery ? gallery.name + ' · ' + gallery.files.length + '장' : '연결한 갤러리 없음'}</strong><p>기기의 원본은 그대로 유지해요.</p></div><button className="button button--secondary" onClick={onOpenGallery}>{gallery ? '갤러리 관리' : '갤러리 연결'}</button></div>
-      <div className="settings-row"><div><strong>검색정보</strong><p>현재 체험에서는 검색 인덱스를 저장하지 않아요.</p></div><span className="status-badge">미생성</span></div>
+      <div className="settings-row"><div><strong>사진 분석 정보</strong><p>{browserGalleryEnabled && supportsBrowserPhotoModel()
+        ? '비교한 사진의 분석 정보를 이 브라우저에 저장해 다음 검색에 사용해요. 갤러리 연결을 해제하면 이 정보는 지워져요.'
+        : '현재 환경에서는 브라우저에 사진 분석 정보를 저장하지 않아요.'}</p></div></div>
       {gallery && <div className="settings-row"><div><strong>갤러리 연결 해제</strong><p>원본 사진을 삭제하지 않아요.</p></div><button className="button button--secondary" onClick={() => setConfirm(true)}>연결 해제</button></div>}</section>
-    <section className="settings-group"><h2>계정과 데이터</h2><div className="settings-row"><div><strong>소중한 물건 사진 보관함</strong><p>{session ? '계정에 저장된 항목이에요.' : '로그인하면 계정에 저장된 사진을 관리해요.'}</p></div><Link className="button button--secondary" to={session ? '/account' : '/auth/login?returnTo=%2Faccount'}>{session ? '계정 보기' : '로그인'}</Link></div><div className="settings-row"><div><strong>사진 처리</strong></div><Link className="button button--secondary" to="/privacy">범위 확인</Link></div></section>
-    <Modal open={confirm} title="갤러리 연결을 해제할까요?" focusKey="disconnect" onClose={() => setConfirm(false)}><p>연결 정보와 갤러리 검색 기록을 지워요. 기기의 원본은 삭제하지 않아요.</p><div className="button-row"><button className="button button--secondary" onClick={() => setConfirm(false)}>취소</button><button className="button button--primary" onClick={() => { onDisconnect(); setConfirm(false) }}>연결 해제</button></div></Modal>
+    <section className="settings-group"><h2>계정과 데이터</h2><div className="settings-row"><div><strong>소중한 물건 사진 보관함</strong><p>{session ? '계정에 저장된 항목이에요.' : '로그인하면 계정에 저장된 사진을 관리해요.'}</p></div><Link className="button button--secondary" to={session ? '/account' : '/auth/login?returnTo=%2Faccount'}>{session ? '계정 보기' : '로그인'}</Link></div><div className="settings-row"><div><strong>사진 처리</strong></div><Link className="button button--secondary" to="/privacy">범위 확인</Link></div>
+      {session && <div className="settings-row"><strong>로그인 상태</strong><button type="button" className="button button--secondary" onClick={onLogout}><LogOut aria-hidden="true" />로그아웃</button></div>}
+    </section>
+    {extras}
+    <Modal open={confirm} title="갤러리 연결을 해제할까요?" focusKey="disconnect" onClose={() => setConfirm(false)}><p>갤러리 연결을 해제해도 찾은 기록에서 저장된 결과를 다시 볼 수 있어요.</p><div className="button-row"><button className="button button--secondary" onClick={() => setConfirm(false)}>취소</button><button className="button button--primary" onClick={() => { onDisconnect(); setConfirm(false) }}>연결 해제</button></div></Modal>
   </main>
 }
 
 export function InfoPage({ page }: { page: 'privacy' | 'about' }) {
   return <main id="main-content" className="content-workspace account-workspace"><PageHeading title={page === 'privacy' ? '사진 처리 안내' : '화면 체험 안내'} back={{ to: '/', label: '검색으로' }} />
-    {page === 'privacy' ? <><section className="settings-group"><h2>현재 저장 범위</h2><dl className="detail-facts"><div><dt>비로그인 검색 기록·북마크</dt><dd>이 브라우저에 저장</dd></div><div><dt>로그인 후 검색 기록·등록 항목</dt><dd>로그인한 계정에 저장</dd></div><div><dt>기기 원본</dt><dd>변경·삭제하지 않음</dd></div></dl></section>
-      <section className="settings-group"><h2>계정 탈퇴 시</h2><dl className="detail-facts"><div><dt>삭제 범위</dt><dd>계정의 검색 기록과 등록한 사진</dd></div><div><dt>남는 항목</dt><dd>기기에 있는 원본 사진</dd></div></dl><p className="field__help">갤러리 전체를 계정에 자동 등록하지 않아요. 등록한 자료는 목록·상세에서 확인하고 삭제해요.</p></section></>
+    {page === 'privacy' ? <><section className="settings-group"><h2>현재 저장 범위</h2><dl className="detail-facts"><div><dt>검색 기록·북마크</dt><dd>이 브라우저에 저장해요. 비로그인과 로그인 계정을 구분해요.</dd></div><div><dt>갤러리 분석</dt><dd>{browserGalleryEnabled && supportsBrowserPhotoModel()
+      ? '브라우저에서 사진을 비교해요. 분석 정보는 비로그인과 계정을 구분해 이 브라우저에 저장해요.'
+      : '이 기기의 전용 연결을 확인한 뒤 사진을 비교해요.'}</dd></div><div><dt>분실물 참고 사진</dt><dd>{canUseLostReferenceSearch()
+      ? '검색을 요청하면 이 기기에서 참고 사진과 공개 사진을 비교해요. 참고 사진과 분석 정보는 검색 기록에 저장하지 않아요.'
+      : '이 환경에서는 참고 사진을 미리 보고 글로 검색할 수 있어요.'}</dd></div><div><dt>직접 등록한 보관함 항목</dt><dd>확정한 사진과 정보만 로그인한 계정에 저장해요.</dd></div><div><dt>기기 원본</dt><dd>변경·삭제하지 않음</dd></div></dl></section>
+      <section className="settings-group"><h2>계정 탈퇴 시</h2><dl className="detail-facts"><div><dt>삭제 범위</dt><dd>계정에 저장된 정보와 등록한 사진, 이 브라우저의 해당 계정 검색 기록</dd></div><div><dt>남는 항목</dt><dd>기기에 있는 원본 사진</dd></div></dl><p className="field__help">갤러리 전체를 계정에 자동 등록하지 않아요. 등록한 자료는 목록·상세에서 확인하고 삭제해요.</p></section></>
       : <><DemoNotice>화면 체험용 안내예요. 실제 서비스와 다를 수 있어요.</DemoNotice><section className="settings-group"><h2>지금 해볼 수 있어요</h2><div className="settings-row"><div><strong>사진·입력·화면 이동</strong><p>샘플 후보와 임시 물건을 둘러보세요.</p></div><Link className="button button--secondary" to="/preview">화면 목록</Link></div></section>
         <section className="settings-group"><h2>공식 데이터 출처</h2><p className="field__help">아래 공개 정보의 응답과 사진 제공 여부는 달라질 수 있어요.</p><div className="source-links"><a href="https://www.data.go.kr/data/15058696/openapi.do" target="_blank" rel="noreferrer">경찰청_습득물정보 조회 서비스<ArrowRight aria-hidden="true" /></a><a href="https://www.data.go.kr/data/15057670/openapi.do" target="_blank" rel="noreferrer">경찰청_포털기관 습득물정보 조회 서비스<ArrowRight aria-hidden="true" /></a><a href={OFFICIAL_SEARCH_URL} target="_blank" rel="noreferrer">경찰민원24 습득물 검색 안내<ArrowRight aria-hidden="true" /></a></div></section></>}
   </main>

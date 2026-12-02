@@ -1,0 +1,123 @@
+from datetime import date
+
+import pytest
+
+from app import local_vision, police_api
+
+
+@pytest.mark.parametrize("query,term,label", [
+    ("오징어를 잃어버렸어요", "오징어", "squid"),
+    ("문어", "문어", "octopus"),
+    ("고양이", "고양이", "cat"),
+    ("카메라를", "카메라", "camera"),
+    ("당근을 잃어버렸어요", "당근", "carrot"),
+])
+def test_public_lookup_shares_object_vocabulary(query, term, label):
+    terms = police_api._public_text_query_terms("비공개메모 " + query)
+    assert police_api._public_lookup_keywords(terms) == [term]
+    assert f"a photo of {label}" in local_vision.text_prompts((term,), term)
+
+
+def test_f2_name_page_survives_finished_date_scan(monkeypatch):
+    today = date.today().isoformat()
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *args: {
+        "bySource": {}, "sources": list(police_api.SOURCES), "errors": [], "photoPriority": [],
+        "coverage": {"complete": True}, "periodCursor": {"scope": "a" * 64, "pages": {}}, "hasMore": False,
+    })
+    requests = []
+    def read(source, keyword, page, rows):
+        requests.append((source, keyword, page))
+        row = {"id": source + str(page), "name": "오징어 인형", "category": "인형", "subject": "",
+               "source": source, "foundDate": "2010-01-01" if page == 1 else today, "imageUrl": "photo.jpg"}
+        return {"items": [row], "totalCount": 2}
+    monkeypatch.setattr(police_api, "search", read)
+    def run(page, cursor):
+        return police_api.search_in_period("오징어", page, 1, {}, cursor,
+                                          original_query="오징어", photo_category="", filters={})
+    first = run(1, None)
+    assert first["items"] == [] and first["hasMore"]
+    second = run(2, first["periodCursor"])
+    assert not second["hasMore"]
+    assert {x["id"] for x in second["items"]} == {"police2", "portal2"}
+    assert set(requests) == {(s, "오징어", p) for s in police_api.SOURCES for p in (1, 2)}
+    run(3, second["periodCursor"])
+    assert len(requests) == 4
+    requests.clear()
+    legacy = {"scope": first["periodCursor"]["scope"], "pages": {}}
+    run(2, legacy)
+    assert set(requests) == {(source, "오징어", 1) for source in police_api.SOURCES}
+
+
+def test_failed_name_lane_is_partial_and_retries_with_same_cursor(monkeypatch):
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *args: {
+        "bySource": {}, "sources": list(police_api.SOURCES), "errors": [], "photoPriority": [],
+        "coverage": {"complete": True}, "periodCursor": {"scope": "b" * 64, "pages": {}}, "hasMore": False,
+    })
+    def fail(*args):
+        raise police_api.PoliceError("lostfound_timeout", "시간 초과")
+    monkeypatch.setattr(police_api, "search", fail)
+    result = police_api.search_in_period("오징어", 1, 40, {}, None, original_query="오징어", photo_category="", filters={})
+    assert {r["source"] for r in result["errors"]} == set(police_api.SOURCES)
+    assert result["hasMore"]
+    assert result["periodCursor"]["namePage"] == 1
+
+
+def test_date_cursor_reads_20003_rows_and_preserves_last_photo(monkeypatch):
+    sizes = {"police": 10001, "portal": 10002}
+    today = date.today().isoformat()
+    received = []
+
+    def page(source, params, number):
+        received.append((source, number))
+        start = (number - 1) * police_api.PERIOD_PAGE_ROWS
+        rows = [{"id": f"{source}-{i}", "name": "물품", "source": source, "foundDate": today,
+                 "imageUrl": f"https://www.lost112.go.kr/img/{source}-{i}.jpg"}
+                for i in range(start, min(start + police_api.PERIOD_PAGE_ROWS, sizes[source]))]
+        return {"items": rows, "totalCount": sizes[source]}
+
+    monkeypatch.setattr(police_api, "_cached_period_page", page)
+    monkeypatch.setattr(police_api, "search", lambda *args: {"items": [], "totalCount": 0})
+    cursor = None
+    photos = set()
+    count = 0
+    for n in range(1, 103):
+        reply = police_api.search_in_period("당근", min(n, 100), 40, {}, cursor, original_query="당근", photo_category="", filters={})
+        count += reply["periodRows"]
+        photos.update(i["id"] for i in reply["photoItems"])
+        cursor = reply["periodCursor"]
+        if not reply["hasMore"]:
+            break
+    assert n == 101 and reply["coverage"]["complete"]
+    assert len(received) == len(set(received)) == 202
+    assert len(photos) == count == 20003
+    assert {"police-10000", "portal-10001"} <= photos
+
+
+def test_direct_compares_entire_photo_backlog_after_collection_finishes(monkeypatch):
+    from app import ai_pipeline, main
+    from app.ai_schemas import AiVisualMatchResponse
+    from app.schemas import LostFoundBrowseRequest
+
+    calls = []
+    def compare(request):
+        calls.extend(c.id for c in request.candidates)
+        assert request.photoOnly and request.localOnly
+        return AiVisualMatchResponse(source="multimodal", usedFeatures=[], results=[
+            {"id": c.id, "basis": "photo", "imageSimilarity": 95 if c.id == "item-146" else 1}
+            for c in request.candidates])
+    monkeypatch.setattr(ai_pipeline, "match_visual_features", compare)
+    payload = LostFoundBrowseRequest(keyword="당근", searchMode="ai", periodSearch=True)
+    items = [{"id": f"item-{i}", "name": "물품", "source": "police", "foundDate": date.today().isoformat(),
+              "imageUrl": f"https://www.lost112.go.kr/img/{i}.jpg"} for i in range(147)]
+    prior = None
+    totals = []
+    while len(totals) < 4:
+        result = {"coverage": {"complete": True}, "hasMore": False, "allItems": [row.copy() for row in items]}
+        prior = main._apply_visual_hints(result, payload, previous=prior)
+        totals.append(prior["visualComparedTotal"])
+        assert prior["visualUnattempted"] == 147 - len(set(calls))
+        if not prior["visualMore"]:
+            break
+    assert totals == [60, 120, 147]
+    assert prior["visualAvailable"] == len(set(calls)) == len(calls) == 147
+    assert prior["visualScores"]["item-146"] == 95
