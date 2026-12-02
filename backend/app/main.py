@@ -59,7 +59,7 @@ VISUAL_MATCH_MIN = 40
 # 40점부터 사진 점수를 남기고, 50점부터 '사진 특징이 맞음'으로 등급도 올린다.
 VISUAL_STRONG_MIN = 50
 # 정렬 키·임계값·웹 참고 정책을 바꿀 때만 올린다. 캐시가 옛 규칙을 계속 쓰지 않게 한다.
-BROWSE_ALGO_VERSION = 27
+BROWSE_ALGO_VERSION = 29
 
 
 def _browse_page_cap(payload: "LostFoundBrowseRequest") -> int:
@@ -905,7 +905,7 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
         sort_keys=True,
         ensure_ascii=False,
     )
-    return "search:v11:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return "search:v12:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _lostfound_list_key(payload: LostFoundListRequest) -> str:

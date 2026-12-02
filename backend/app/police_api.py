@@ -432,18 +432,22 @@ def search_filtered(source: str, params: dict[str, str], page: int, rows: int) -
         {**params, "pageNo": page, "numOfRows": rows},
     )
     items = [_normalize(source, node) for node in root.iter("item")]
-    total = 0
-    for node in root.iter("totalCount"):
-        try:
-            total = int((node.text or "").strip())
-        except ValueError:
-            total = len(items)
-        break
-    return {"items": items, "totalCount": total or len(items)}
+
+    def field(tag: str, low: int, high: int | None = None) -> int | None:
+        value = root.findtext(".//" + tag, "").strip()
+        if not re.fullmatch(r"[0-9]{1,12}", value):
+            return None
+        parsed = int(value)
+        return parsed if parsed >= low and (high is None or parsed <= high) else None
+
+    total = field("totalCount", 0)
+    return {"items": items, "totalCount": total if total is not None else len(items),
+            "totalKnown": total is not None, "pageRows": field("numOfRows", 1, rows),
+            "pageNumber": field("pageNo", 1, PERIOD_MAX_PAGE)}
 
 
 def _cached_period_page(source: str, params: dict[str, str], page: int) -> dict:
-    key = "period:v1:" + json.dumps([source, params, page, PERIOD_PAGE_ROWS], sort_keys=True)
+    key = "period:v2:" + json.dumps([source, params, page, PERIOD_PAGE_ROWS], sort_keys=True)
     with _PERIOD_CACHE_LOCKS[hash(key) % len(_PERIOD_CACHE_LOCKS)]:
         try:
             with closing(db.connect()) as connection:
@@ -483,6 +487,8 @@ def _period_candidates(
     scope = hashlib.sha256(json.dumps([broad, priority, daily], sort_keys=True).encode()).hexdigest()
     pages = dict(cursor.get("pages", {})) if cursor and cursor.get("scope") == scope else {}
     signatures = dict(cursor.get("pageSignatures") or {}) if cursor and cursor.get("scope") == scope else {}
+    sizes = dict(cursor.get("pageSizes") or {}) if cursor and cursor.get("scope") == scope else {}
+    seen: set[str] = set()
     sources: dict[str, list[dict]] = {source: [] for source in SOURCES}
     photo_priority: list[str] = []
     period_rows = 0
@@ -513,26 +519,42 @@ def _period_candidates(
                 errors.append({"source": source, "page": number, "lane": key.split(":")[0], "code": error.code, "message": error.message})
                 continue
             available.add(source)
-            if key.startswith("broad:") and result["items"]:
+            declared = result.get("pageRows")
+            actual_size = declared or sizes.get(key, PERIOD_PAGE_ROWS)
+            if (result.get("pageNumber") not in (None, number)
+                    or declared is not None and key in sizes and declared != sizes[key]
+                    or len(result["items"]) > actual_size):
+                errors.append({"source": source, "page": number, "lane": key.split(":")[0],
+                               "code": "lostfound_page_shape_changed", "message": "공개 API의 페이지 응답 범위가 달라졌어요."})
+                continue
+            sizes[key] = actual_size
+            if key.startswith(("broad:", "priority:")) and result["items"]:
                 signature = hashlib.sha256(json.dumps(sorted(item["id"] for item in result["items"])).encode()).hexdigest()
                 if number > 1 and signatures.get(key) == signature:
-                    errors.append({"source": source, "page": number, "lane": "broad", "code": "lostfound_repeated_page",
+                    errors.append({"source": source, "page": number, "lane": key.split(":")[0], "code": "lostfound_repeated_page",
                                    "message": "공개 API가 같은 목록을 다시 반환했어요. 해당 범위는 아직 확인하지 못했어요."})
                     continue
                 signatures[key] = signature
             items = [item.copy() for item in result["items"] if metadata_pass(
                 item, applied, skip_region=bool(lostfound_codes.region_param(str(applied.get("region") or ""))),
             )]
-            sources[source].extend(items)
+            new_items = []
+            for item in items:
+                if item["id"] not in seen:
+                    seen.add(item["id"])
+                    new_items.append(item)
+            sources[source].extend(new_items)
             if on_page:
-                on_page(items)
+                on_page(new_items)
             if key.startswith("priority:"):
                 photo_priority.extend(item["id"] for item in items if item.get("imageUrl"))
-            records_seen = (number - 1) * PERIOD_PAGE_ROWS + len(result["items"])
+            records_seen = (number - 1) * actual_size + len(result["items"])
             one_page_sample = key.startswith("priority:") and not key.endswith(":0")
-            if one_page_sample or records_seen >= result["totalCount"]:
+            total_known = result.get("totalKnown", True)
+            if (one_page_sample or total_known and records_seen >= result["totalCount"]
+                    or not total_known and not result["items"]):
                 pages[key] = -number
-            elif len(result["items"]) != PERIOD_PAGE_ROWS:
+            elif len(result["items"]) != actual_size:
                 # 공급자가 요청한 페이지 크기보다 적게 주면 다음 시작점을 신뢰할 수 없다.
                 errors.append({"source": source, "page": number, "lane": key.split(":")[0], "code": "lostfound_short_page",
                                "message": "공개 API의 페이지 범위를 확인하지 못했어요."})
@@ -555,7 +577,7 @@ def _period_candidates(
         "periodRows": period_rows,
         "errors": errors,
         "coverage": {**period, "sources": coverage, "complete": all(value["complete"] for value in coverage.values())},
-        "periodCursor": {"scope": scope, "pages": pages, "pageSignatures": signatures},
+        "periodCursor": {"scope": scope, "pages": pages, "pageSignatures": signatures, "pageSizes": sizes},
         "hasMore": any(0 < pages.get(f"broad:{source}:{i}", 1) <= PERIOD_MAX_PAGE
                        for source in SOURCES for i in range(len(broad))),
     }
@@ -716,11 +738,12 @@ def _browse_filtered(
             results.setdefault(source, []).extend(payload["items"])
         pages_scanned += len(first)
 
-        largest = max((payload["totalCount"] for payload in first.values()), default=0)
-        available = math.ceil(largest / rows) if largest else 0
-        if cap and available > cap:
-            available = cap
-            limit_reached = True
+        source_pages = {source: math.ceil(payload["totalCount"] / (payload.get("pageRows") or rows))
+                        for source, payload in first.items()}
+        if cap:
+            limit_reached = limit_reached or any(limit > cap for limit in source_pages.values())
+            source_pages = {source: min(cap, limit) for source, limit in source_pages.items()}
+        available = max(source_pages.values(), default=0)
 
         number = 2
         while number <= available:
@@ -728,7 +751,7 @@ def _browse_filtered(
             with ThreadPoolExecutor(max_workers=config.BROWSE_MAX_WORKERS) as executor:
                 futures = {
                     executor.submit(_browse_page, page_cache, search_filtered, source, params, page_number, rows): source
-                    for page_number in batch for source in SOURCES
+                    for page_number in batch for source, last in source_pages.items() if page_number <= last
                 }
                 for future in as_completed(futures) if on_page else futures:
                     source = futures[future]

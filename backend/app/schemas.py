@@ -157,6 +157,8 @@ class PeriodCursor(BaseModel):
                     Annotated[int, Field(ge=0, le=LOSTFOUND_SEARCH_MAX_PAGES)]] | None = Field(default=None, max_length=6)
     pageSignatures: dict[Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
                          Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] | None = Field(default=None, max_length=64)
+    pageSizes: dict[Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
+                    Annotated[int, Field(ge=1, le=100)]] | None = Field(default=None, max_length=64)
     pages: dict[
         Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
         Annotated[int, Field(ge=-9999, le=10000)],
