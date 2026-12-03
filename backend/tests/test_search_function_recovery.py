@@ -18,6 +18,15 @@ def test_gallery_keeps_visual_clues_together(query, expected):
     assert all(term in prompt for term in expected), result
 
 
+@pytest.mark.parametrize(("query", "expected"), [
+    ("카시오 F-91W 전자 손목시계", "a photo of wristwatch"),
+    ("벚꽃 그림이 있는 장우산", "a photo of umbrella"),
+    ("파란색 손목시계", "a photo of wristwatch with blue"),
+])
+def test_gallery_primary_prompt_uses_the_structured_target(query, expected):
+    assert gallery_rank.gallery_search_prompts(query)["prompt"] == expected
+
+
 @pytest.mark.parametrize(("query", "exact", "other"), [
     ("가죽 지갑", {"name": "지갑", "notes": "가죽 재질"}, {"name": "가죽", "category": "지갑"}),
     ("지하철역에서 발견한 지갑", {"name": "지갑", "foundPlace": "지하철역"}, {"name": "지갑", "storagePlace": "지하철역"}),

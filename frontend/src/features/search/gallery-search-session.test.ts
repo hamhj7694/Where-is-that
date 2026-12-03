@@ -23,7 +23,7 @@ function controlledScan() {
   return { scan, calls }
 }
 
-it('publishes partial ranks and updates all channels while the list is untouched', async () => {
+it('publishes later ranks without moving the first visible batch', async () => {
   const { scan, calls } = controlledScan()
   const session = createGallerySearchSession(scan)
   const save = vi.fn()
@@ -35,14 +35,22 @@ it('publishes partial ranks and updates all channels while the list is untouched
   expect(save).not.toHaveBeenCalled()
   calls[0].events.onBatch({ ranking: { second: score(90, 99, 70), third: score(60, 66, 40) }, failedIds: [], error: '' })
   expect(session.getSnapshot()?.displayed).toEqual({
+    combined: ['first'], image: ['first'], context: ['first'],
+  })
+  expect(session.getSnapshot()?.latest).toEqual({
     combined: ['second', 'first', 'third'], image: ['second', 'third', 'first'], context: ['first', 'second', 'third'],
   })
   calls[0].finish()
   await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
   expect(save.mock.calls[0][0]).toMatchObject({ count: 3, coverage: { state: 'complete', modelRevision: 'revision-a' } })
+  expect(save.mock.calls[0][0].displayed).toEqual({ combined: ['first'], image: ['first'], context: ['first'] })
+  const restored = createGallerySearchSession(scan)
+  restored.open({ ...search, saved: save.mock.calls[0][0] })
+  expect(restored.getSnapshot()?.displayed.combined).toEqual(['first'])
+  expect(restored.getSnapshot()?.latest.combined).toEqual(['second', 'first', 'third'])
 })
 
-it('preserves the displayed order on detail and applies the latest order on demand', async () => {
+it('preserves the displayed order on detail and keeps the latest order in the inbox', async () => {
   const { scan, calls } = controlledScan()
   const session = createGallerySearchSession(scan)
   session.open(search)
@@ -55,12 +63,12 @@ it('preserves the displayed order on detail and applies the latest order on dema
   expect(calls).toHaveLength(1)
   expect(calls[0].signal.aborted).toBe(false)
   expect(session.getSnapshot()).toMatchObject({
-    latest: { combined: ['second', 'first'] }, displayed: { combined: ['first', 'second'] }, updateAvailable: true,
+    latest: { combined: ['second', 'first'] }, displayed: { combined: ['first'] }, updateAvailable: true,
   })
   calls[0].finish()
   await vi.waitFor(() => expect(session.getSnapshot()?.analysis).toBe('partial'))
   session.applyLatest()
-  expect(session.getSnapshot()).toMatchObject({ displayed: { combined: ['second', 'first'] }, updateAvailable: false })
+  expect(session.getSnapshot()).toMatchObject({ latest: { combined: ['second', 'first'] }, displayed: { combined: ['first'] }, updateAvailable: false })
 })
 
 it('keeps successful batches across a failed batch, cancellation and a targeted retry', async () => {
@@ -81,7 +89,8 @@ it('keeps successful batches across a failed batch, cancellation and a targeted 
   calls[1].finish()
   await vi.waitFor(() => expect(session.getSnapshot()?.analysis).toBe('complete'))
   expect(session.getSnapshot()?.failed.size).toBe(0)
-  expect(session.getSnapshot()?.displayed.combined).toEqual(['second', 'third', 'first'])
+  expect(session.getSnapshot()?.displayed.combined).toEqual(['first'])
+  expect(session.getSnapshot()?.latest.combined).toEqual(['second', 'third', 'first'])
 })
 
 it('discards late callbacks from an earlier query and an exited account scope', async () => {
@@ -118,6 +127,9 @@ it('keeps prior results on model mismatch and requires an explicit new full scan
   await Promise.resolve()
   expect(calls[1]).toMatchObject({ ids: ['first', 'second', 'third'], revision: undefined })
   expect(session.getSnapshot()?.ranking).toEqual({})
+  expect(session.getSnapshot()?.displayed.combined).toEqual([])
+  calls[1].events.onBatch({ ranking: { second: score(93) }, failedIds: [], error: '' })
+  expect(session.getSnapshot()?.displayed.combined).toEqual(['second'])
 })
 
 it('publishes same-file matches immediately and restores snapshots without starting semantic analysis', async () => {

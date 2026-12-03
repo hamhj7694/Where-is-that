@@ -163,6 +163,24 @@ kbd { font-family: inherit; font-size: 10px; line-height: 1; padding: 4px; borde
 .modal__body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; font-size: 15px; line-height: 1.75; word-break: keep-all; overflow-wrap: anywhere; }
 .modal__body > p + p { margin-top: 12px; }
 .modal__body h3 { font-size: 17px; font-weight: 500; margin: 16px 0 8px; }
+.search-candidate-inbox__trigger,
+.search-candidate-inbox__slot { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 132px; width: 132px; min-height: 44px; }
+.search-candidate-inbox__trigger { padding-inline: 8px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; line-height: 1.35; white-space: nowrap; cursor: pointer; }
+.search-candidate-inbox__trigger:hover { background: var(--raised); }
+.search-candidate-inbox__trigger:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.search-candidate-inbox { width: min(960px, calc(100% - 32px)); }
+.search-candidate-inbox .modal__body { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 12px; overflow: hidden; }
+.search-candidate-inbox__intro { flex: 0 0 auto; color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.search-candidate-inbox__tabs { display: flex; flex: 0 0 auto; gap: 4px; border-bottom: 1px solid var(--line); }
+.search-candidate-inbox__tabs button { min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
+.search-candidate-inbox__tabs button[aria-pressed='true'] { border-bottom-color: var(--ink); color: var(--ink); font-weight: 650; }
+.search-candidate-inbox__tabs button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.search-candidate-inbox__panel { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.search-candidate-inbox__grid { padding: 4px 2px 12px; }
+.search-candidate-inbox__item { min-width: 0; }
+.search-candidate-inbox__item > p { margin: 0 0 6px; color: var(--text-secondary); font-size: 12px; }
+.search-candidate-inbox__pages { display: flex; flex: 0 0 auto; justify-content: center; align-items: center; gap: 12px; }
+.search-candidate-inbox__empty { min-height: 120px; display: grid; place-items: center; color: var(--text-secondary); }
 .muted { color: var(--text-secondary); }
 .notice { margin-top: 20px; padding: 16px; background: var(--raised); border-radius: 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.75; }
 .modal__action { width: 100%; margin-top: 24px; }
@@ -295,6 +313,8 @@ kbd { font-family: inherit; font-size: 10px; line-height: 1; padding: 4px; borde
   .modal { padding: 20px; border-radius: 16px; max-height: calc(100svh - 32px); max-height: calc(100dvh - 32px); }
   .modal__heading h2 { font-size: 20px; }
   .modal__body { font-size: 14px; }
+  .search-candidate-inbox { padding: 20px; }
+  .search-candidate-inbox__trigger, .search-candidate-inbox__slot { flex-basis: 116px; width: 116px; }
   .upload-modal { width: calc(100% - 24px); max-height: calc(100svh - 24px); max-height: calc(100dvh - 24px); padding: 16px; }
   .upload-modal .modal__body { padding-right: 4px; }
   .photo-picker { padding: 16px; gap: 12px; }
@@ -385,6 +405,11 @@ kbd { font-family: inherit; font-size: 10px; line-height: 1; padding: 4px; borde
 .attachment__preview-button:hover { border-color: var(--ink); }
 .lost-attachments { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 .lost-attachments > span { font-size: 13px; color: var(--text-secondary); }
+.reference-name-review { display: grid; gap: 8px; margin-top: 12px; }
+.reference-name-review__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.reference-name-review__actions select { min-height: 44px; padding: 0 8px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.reference-name-review__edit { display: grid; gap: 8px; max-width: 340px; }
+.reference-name-review__edit .field { gap: 8px; }
 .lost-attachment { display: flex; align-items: center; gap: 0; }
 .lost-attachment .icon-button { width: 44px; height: 44px; }
 .lost-photo-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

@@ -64,13 +64,13 @@ export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: s
   }
 
   const heading = <PageHeading title="후보 상세" back={{ to: back, label: backLabel }} />
-  if (loading) return <main id="main-content" className="content-workspace">{heading}<div className="gallery-result-grid" aria-busy="true" aria-label="상세 정보 로딩 상태"><div className="gallery-result-skeleton" /></div></main>
-  if (error || !detail) return <main id="main-content" className="content-workspace">{heading}<EmptyState title={error ?? '상세 정보를 찾을 수 없어요'} description="검색 결과에서 다른 후보를 확인해 주세요." error><RetryButton onClick={() => setReloadToken(token => token + 1)} /></EmptyState><Link to={back} className="button button--secondary">검색 결과로</Link></main>
+  if (loading) return <DetailLoading back={back} backLabel={backLabel} />
+  if (error || !detail) return <main id="main-content" className="content-workspace lost-detail-page">{heading}<EmptyState title={error ?? '상세 정보를 찾을 수 없어요'} description="검색 결과에서 다른 후보를 확인해 주세요." error><RetryButton onClick={() => setReloadToken(token => token + 1)} /></EmptyState><Link to={back} className="button button--secondary">검색 결과로</Link></main>
 
   const item = detail
   const hasPhoto = !!item.image && item.photoStatus === 'verified_photo' && !imageError
   const bookmark = { id: 'lost:' + source + ':' + id, kind: 'lost' as const, title: item.title, subtitle: item.atcId ? '습득물 · ' + item.atcId : '습득물', image: item.image ?? null, path: currentDetailPath() }
-  return <main id="main-content" className="content-workspace"><PageHeading title={item.title} back={{ to: back, label: backLabel }} action={<BookmarkButton entry={bookmark} />} />
+  return <main id="main-content" className="content-workspace lost-detail-page"><PageHeading title={item.title} back={{ to: back, label: backLabel }} action={<BookmarkButton entry={bookmark} />} />
     <div className="detail-layout"><div className="detail-photo">{hasPhoto ? <img src={item.image!} alt={item.title + ' 사진'} onError={() => setImageError(true)} /> : <NoPhoto unavailable={item.photoStatus !== 'no_photo'} message={imageError ? '사진을 불러오지 못했어요' : undefined} category={[item.category, item.title].filter(Boolean).join(' ')} />}</div>
       <div><dl className="detail-facts">{[['물품 분류', item.category], ['색상', item.color], ['습득일시', formatFoundDateTime(item.foundAt, item.foundTime)], ['습득 장소', item.foundPlace], ['보관상태', item.custodyStatus], ['관리번호', item.atcId], ['연락처', item.tel]].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><p className="field__help detail-description">{formatDescription(item.description)}</p><p className="storage-note">이 물건이 본인의 물건이 맞는지는 보관기관에 직접 연락하거나 방문해서 확인해 주세요.</p></div></div>
     <KakaoMapPanel item={item} />
@@ -82,5 +82,31 @@ export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: s
       </div>
     </div>
     {onUsePublicClues && <PublicSearchClues item={item} onApply={onUsePublicClues} />}
+  </main>
+}
+
+function DetailLoading({ back, backLabel }: { back: string; backLabel: string }) {
+  return <main id="main-content" className="content-workspace lost-detail-page lost-detail-page--loading" aria-busy="true">
+    <PageHeading title="후보 상세" back={{ to: back, label: backLabel }} action={<span className="detail-loading__bookmark-slot" aria-hidden="true" />} />
+    <p className="visually-hidden" role="status">분실물 상세 정보를 불러오고 있어요.</p>
+    <div className="detail-layout detail-loading__layout" aria-hidden="true">
+      <div className="detail-photo"><span className="detail-loading__surface detail-loading__photo" /></div>
+      <div className="detail-loading__facts">
+        {Array.from({ length: 7 }, (_, index) => <div className="detail-loading__fact" key={index}><span /><i /></div>)}
+        <div className="detail-loading__description"><i /><i /><i /><i /></div>
+        <div className="detail-loading__note"><i /><i /></div>
+      </div>
+    </div>
+    <section className="map-panel detail-loading__map" aria-hidden="true">
+      <div className="section-heading"><i /><span /></div>
+      <div className="map-panel__grid">
+        <div className="map-panel__map"><span className="detail-loading__surface" /></div>
+        <div className="detail-loading__map-info"><i />
+          {Array.from({ length: 4 }, (_, index) => <div className="detail-loading__fact" key={index}><span /><i /></div>)}
+          <div className="detail-loading__route"><i /><i /><i /></div>
+        </div>
+      </div>
+    </section>
+    <div className="institution-note detail-loading__institution" aria-hidden="true"><i /><i /></div>
   </main>
 }

@@ -42,13 +42,24 @@ def is_person_name(term: str) -> bool:
     )
 
 
+_NAME_SUFFIX = re.compile(r"(?:이라고|이라는|라고|라는|씨|님)$")
+
+
+def person_name(term: str) -> str:
+    value = term.strip()
+    core = _NAME_SUFFIX.sub("", value)
+    if is_person_name(core):
+        return core
+    return value if is_person_name(value) else ""
+
+
 def without_person_names(terms: list[str] | tuple[str, ...]) -> list[str]:
-    return [term for term in terms if isinstance(term, str) and not is_person_name(term)]
+    return [term for term in terms if isinstance(term, str) and not person_name(term)]
 
 
 def strip_person_names(text: str) -> str:
     """시각 비교에 넘길 검색어에서 사람 이름만 떼어낸다."""
     return " ".join(
         token for token in (text or "").split()
-        if not is_person_name(token)
+        if not person_name(token)
     )

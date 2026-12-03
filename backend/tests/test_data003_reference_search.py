@@ -55,6 +55,24 @@ def test_multi_reference_comparison_uses_same_model_without_gallery_cache(monkey
     assert IMAGE not in response.text
 
 
+def test_local_reference_support_keeps_raw_scores_and_only_returns_a_label(monkeypatch):
+    client = local_client(monkeypatch)
+    monkeypatch.setattr(local_vision, "clip_available", lambda: True)
+    palette = [0.3, 0.2, 0, 0, 0, 0, 0, 0.7, 0.8, 0, 0, 0]
+    monkeypatch.setattr(local_reference_rank, "_photo_view", lambda photo: (photo, palette))
+    monkeypatch.setattr(local_vision, "embed_transient_photos", lambda photos, **_: {
+        key: (1.0, 0.0) if key == "0" else (0.60, 0.80) for key in photos
+    })
+    response = client.post("/v1/lost-reference-local", headers=HEADERS, json={
+        "references": [IMAGE], "candidates": [{"id": "public", "image": IMAGE}]
+    })
+    assert response.status_code == 200
+    row, = response.json()["results"]
+    assert row["imageSimilarity"] == pytest.approx(27.27)
+    assert row["referenceSupport"] == "pattern"
+    assert IMAGE not in response.text and "palette" not in row
+
+
 def test_public_thumbnails_accept_only_urls_and_bound_and_strip_original(monkeypatch):
     safe = "https://www.lost112.go.kr/test/public.jpg"
     blocked = "https://example.invalid/private.jpg"

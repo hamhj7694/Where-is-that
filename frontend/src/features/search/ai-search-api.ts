@@ -27,7 +27,7 @@ export interface AiSearchPlan {
   }
   /** 자연어·사진에서 분리한 AND/OR/NOT·API 탐색어. 이전 응답에는 없을 수 있다. */
   criteria?: AiSearchCriteria
-  intent?: { requiresPublicPhoto?: boolean }
+  intent?: { requiresPublicPhoto?: boolean; publicLookupRecommended?: boolean }
   clarificationQuestions: string[]
 }
 
@@ -136,6 +136,7 @@ export interface AiVisualMatchResult {
   id: string
   imageSimilarity: number
   textSimilarity?: number
+  referenceSupport?: 'frame' | 'pattern'
   /** photo=공개 사진 분석, description=사진 없이 설명 분석. */
   basis: 'photo' | 'description'
   reason: string

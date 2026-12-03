@@ -18,7 +18,11 @@ export function supportsBrowserPhotoModel() {
 
 const MODEL_UNAVAILABLE = '이 브라우저에서 사진 분석을 시작하지 못했어요. 다시 시도해 주세요.'
 
-type WorkerReply = { id: number; error?: string; vector?: Float32Array }
+export class BrowserImageError extends Error {
+  constructor(message: string, readonly stage: 'input' | 'inference') { super(message) }
+}
+
+type WorkerReply = { id: number; error?: string; referenceStage?: 'input' | 'inference'; vector?: Float32Array }
 type WorkerRequest = { resolve: (response: WorkerReply) => void; reject: (error: unknown) => void; cleanup: () => void }
 
 export class BrowserPhotoModel {
@@ -34,7 +38,8 @@ export class BrowserPhotoModel {
       const request = this.pending.get(data.id)
       if (!request) return
       request.cleanup()
-      if (data.error) request.reject(new Error(data.error))
+      if (data.error) request.reject(data.referenceStage
+        ? new BrowserImageError(data.error, data.referenceStage) : new Error(data.error))
       else request.resolve(data)
     }
     this.worker.onerror = () => this.close(new Error(MODEL_UNAVAILABLE))

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { erasePersonalDiscovery } from '../discovery/PersonalDiscovery'
 import { eraseRecentViews } from '../discovery/RecentViews'
+import { eraseReadResultCards } from './ReadResultCards'
 import { browserScope } from '../auth/browser-scope'
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -279,6 +280,7 @@ export function AccountPage({ session, items, onLogout }: AccountProps) {
       await deleteAccount(ACCOUNT_DELETE_CONFIRMATION)
       if (user) {
         eraseRecentViews(browserScope(user.id))
+        eraseReadResultCards(browserScope(user.id))
         erasePersonalDiscovery(browserScope(user.id))
       }
       setDeleteOpen(false)
@@ -373,7 +375,7 @@ export function SettingsPage({ gallery, session, onLogout, onOpenGallery, onDisc
 
 export function InfoPage({ page }: { page: 'privacy' | 'about' }) {
   return <main id="main-content" className="content-workspace account-workspace"><PageHeading title={page === 'privacy' ? '사진 처리 안내' : '화면 체험 안내'} back={{ to: '/', label: '검색으로' }} />
-    {page === 'privacy' ? <><section className="settings-group"><h2>현재 저장 범위</h2><dl className="detail-facts"><div><dt>검색 기록·북마크</dt><dd>이 브라우저에 저장해요. 비로그인과 로그인 계정을 구분해요.</dd></div><div><dt>갤러리 분석</dt><dd>{browserGalleryEnabled && supportsBrowserPhotoModel()
+    {page === 'privacy' ? <><section className="settings-group"><h2>공개 이름 검색</h2><p className="field__help">분실물 찾기와 직접 찾기 AI에서 캐릭터나 브랜드를 더 확인해야 할 때, Wikidata와 Wikipedia에 그 이름만 보내요.</p></section><section className="settings-group"><h2>현재 저장 범위</h2><dl className="detail-facts"><div><dt>검색 기록·북마크</dt><dd>이 브라우저에 저장해요. 비로그인과 로그인 계정을 구분해요.</dd></div><div><dt>갤러리 분석</dt><dd>{browserGalleryEnabled && supportsBrowserPhotoModel()
       ? '브라우저에서 사진을 비교해요. 분석 정보는 비로그인과 계정을 구분해 이 브라우저에 저장해요.'
       : '이 기기의 전용 연결을 확인한 뒤 사진을 비교해요.'}</dd></div><div><dt>분실물 참고 사진</dt><dd>{canUseLostReferenceSearch()
       ? '검색을 요청하면 이 기기에서 참고 사진과 공개 사진을 비교해요. 참고 사진과 분석 정보는 검색 기록에 저장하지 않아요.'

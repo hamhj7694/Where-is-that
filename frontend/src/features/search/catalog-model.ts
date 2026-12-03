@@ -23,6 +23,7 @@ export interface PlaceInfo {
 
 export interface Candidate {
   id: string
+  foundRegion?: string
   title: string
   image: string | null
   photoStatus: PhotoStatus

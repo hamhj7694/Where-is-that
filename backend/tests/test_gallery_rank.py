@@ -79,3 +79,24 @@ def test_gallery_intent_preserves_distinct_color_and_scene(monkeypatch, query, w
         assert "silver" not in prompt
     assert local_vision.requested_colors(("검은색 가방",)) == ("black",)
     assert local_vision.requested_colors(("은색 가방",)) == ("silver",)
+
+
+def test_reference_ocr_is_available_only_on_the_same_device(monkeypatch):
+    from app import reference_ocr
+
+    calls = []
+
+    def read(photo):
+        calls.append(photo)
+        return ["홍길 동"]
+
+    monkeypatch.setattr(reference_ocr, "read_reference_lines", read)
+    client = direct_client(monkeypatch)
+    path = "/v1/lost-reference-ocr"
+    assert client.post(path, headers=HEADERS, json={"photo": IMAGE}).json() == {"lines": ["홍길 동"]}
+    assert client.post(path, headers={**HEADERS, "Origin": "http://127.0.0.1:5185"}, json={"photo": IMAGE}).status_code == 403
+    assert client.post(path, headers={**HEADERS, "X-Forwarded-For": "127.0.0.1"}, json={"photo": IMAGE}).status_code == 403
+    invalid = client.post(path, headers=HEADERS, json={"photo": "private-content"})
+    assert invalid.status_code == 422 and "private-content" not in invalid.text
+    assert TestClient(main.app).post(path, json={"photo": IMAGE}).status_code == 404
+    assert calls == [IMAGE]

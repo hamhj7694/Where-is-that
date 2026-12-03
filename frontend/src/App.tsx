@@ -27,6 +27,7 @@ import type { HomeKeyCopy } from './features/landing/home-key-copies'
 import { discoveryFlags } from './features/discovery/flags'
 import PublicDiscovery from './features/discovery/PublicDiscovery'
 import { RecentViewsProvider } from './features/discovery/RecentViews'
+import { ReadResultCardsProvider } from './features/workspace/ReadResultCards'
 import WorkspaceRouter from './features/workspace/WorkspaceRouter'
 import { useAuth } from './features/auth/AuthContext'
 import { browserScope, type BrowserScope } from './features/auth/browser-scope'
@@ -89,7 +90,9 @@ export default function App() {
   const scope = ready && !pathname.startsWith('/auth/') ? browserScope(user?.id ?? null) : null
   return <>
     <RecentViewsProvider key={scope ?? 'auth'} scope={scope}>
-      <WorkspaceApp scope={scope} theme={theme} onThemeChange={setTheme} homeKeyCopy={homeKeyCopy} homeMotion={homeMotion} />
+      <ReadResultCardsProvider scope={scope}>
+        <WorkspaceApp scope={scope} theme={theme} onThemeChange={setTheme} homeKeyCopy={homeKeyCopy} homeMotion={homeMotion} />
+      </ReadResultCardsProvider>
     </RecentViewsProvider>
     <RouteTransition theme={theme} paused={homePaused} homeVisual={homeVisual} />
   </>
@@ -189,13 +192,6 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     setLastDirectSearchPath(next)
     try { window.localStorage.setItem(LAST_DIRECT_SEARCH_PATH_KEY + ':' + scope, next) } catch { /* Storage is optional. */ }
   }, [pathname, search, lastDirectSearchPath, scope])
-
-  useEffect(() => {
-    // Local reference previews do not follow the user into another screen or scope.
-    if (pathname === '/lost-found') return
-    setDrafts(previous => getReferencePhotos(previous.lost).length
-      ? { ...previous, lost: publicSearchDraft(previous.lost) } : previous)
-  }, [pathname])
 
   // 연결한 폴더·사진은 브라우저에 보관해 페이지 이동과 새로고침 후에도 되살린다.
   useEffect(() => {
@@ -380,9 +376,12 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     lostReference.current = referenceFiles.length && scope ? new LostReferenceRun(record.id, scope, locationKey, referenceFiles) : null
     searchSubmitted.current = true
     browserHistory.setRecords(previous => [record, ...previous])
-    setDrafts(previous => ({ ...previous, [mode]: savedDraft }))
     setAutoRankRecordId(mode === 'lost' && (authorizeContextRank || referenceFiles.length) ? record.id : null)
-    if (mode === 'gallery') setGalleryRankSeed(value => value + 1)
+    // The lost-search input keeps the attached files in this workspace's memory.
+    if (mode === 'gallery') {
+      setDrafts(previous => ({ ...previous, gallery: savedDraft }))
+      setGalleryRankSeed(value => value + 1)
+    }
     navigate(recordPath(record))
   }
 
@@ -545,7 +544,8 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
                   </div>}
                 </div>
               </div>
-              <SearchComposer mode={mode} draft={draft} textareaRef={textarea} error={error} onDraft={changeDraft} onSubmit={submit} onError={message => setErrors(previous => ({ ...previous, [mode]: message }))} />
+              <SearchComposer mode={mode} draft={draft} textareaRef={textarea} error={error} onDraft={changeDraft} onSubmit={submit}
+                ready={!!scope && historyReady} onError={message => setErrors(previous => ({ ...previous, [mode]: message }))} />
               {error && <p id="search-error" role="alert" className="form-error">{error}</p>}
               <div className="search-notes">
                 <details className="privacy-details">
@@ -567,7 +567,7 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
         </div>
       </section>
     </main>
-      : <WorkspaceRouter gallery={gallery} galleryReady={galleryLoaded} historyReady={historyReady} authReady={ready} accountLoading={accountLoading} accountLoadError={accountLoadError} onRetryAccountLoad={retryAccountLoad} drafts={drafts} records={records} autoRankRecordId={autoRankRecordId} galleryRankSeed={galleryRankSeed} galleryScope={scope} onSaveGalleryResult={saveGalleryResult} onConsumeAiRankConsent={recordId => setAutoRankRecordId(current => current === recordId ? null : current)} onDeleteRecord={deleteRecord} onEditRecord={record => { setDrafts(previous => ({ ...previous, [record.mode]: snapshotSearchDraft(record.mode, record.draft) })); navigate(modePaths[record.mode]) }} session={session} items={items} onOpenGallery={openGallery} onAddGallery={addGallery} onDisconnect={disconnectGallery}
+      : <WorkspaceRouter gallery={gallery} galleryReady={galleryLoaded} historyReady={historyReady} authReady={ready} accountLoading={accountLoading} accountLoadError={accountLoadError} onRetryAccountLoad={retryAccountLoad} drafts={{ gallery: drafts.gallery, lost: publicSearchDraft(drafts.lost) }} records={records} autoRankRecordId={autoRankRecordId} galleryRankSeed={galleryRankSeed} galleryScope={scope} onSaveGalleryResult={saveGalleryResult} onConsumeAiRankConsent={recordId => setAutoRankRecordId(current => current === recordId ? null : current)} onDeleteRecord={deleteRecord} onEditRecord={record => { setDrafts(previous => ({ ...previous, [record.mode]: snapshotSearchDraft(record.mode, record.draft) })); navigate(modePaths[record.mode]) }} session={session} items={items} onOpenGallery={openGallery} onAddGallery={addGallery} onDisconnect={disconnectGallery}
         onAssistantChange={(id, patch) => updateRecord(id, previous => updateSearchAssistant(previous, id, patch))} onRefineRecord={(parent, assistant) => parent.mode === 'lost' ? refineLostSearch(parent, assistant) : refineGallerySearch(parent, assistant)}
         onCommitGallerySearch={commitGallerySearch} onCommitLostSearch={commitLostSearch} lostReference={lostReference.current?.scope === scope ? lostReference.current : null}
         onUsePublicClues={query => { setDrafts(previous => ({ ...previous, lost: { query, photo: null } })); setErrors(previous => ({ ...previous, lost: '' })); navigate('/lost-found') }}

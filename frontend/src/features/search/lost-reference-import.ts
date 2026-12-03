@@ -1,6 +1,7 @@
 import { assertImageReadable, MAX_LOST_REFERENCE_PHOTOS } from './model'
 
 interface LostReferenceImportOptions {
+  onUnreadable?: () => void
   replace?: boolean
   signal?: AbortSignal
   read?: (file: File) => Promise<void>
@@ -23,7 +24,13 @@ export async function prepareLostReferenceFiles(
   const prepared: File[] = []
   for (const file of selected) {
     signal?.throwIfAborted()
-    await read(file)
+    try { await read(file) }
+    catch (error) {
+      signal?.throwIfAborted()
+      if (!options.onUnreadable) throw error
+      options.onUnreadable()
+      continue
+    }
     signal?.throwIfAborted()
     prepared.push(file)
   }

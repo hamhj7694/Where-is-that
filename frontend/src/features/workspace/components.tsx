@@ -9,6 +9,7 @@ import { MAX_LOST_REFERENCE_PHOTOS, REFERENCE_PHOTO_VIEWS, type ReferencePhotoVi
 import { canShowMap, transferPayloads, type Candidate, type CandidateLocation } from '../search/catalog-model'
 import { localPhotoId, OFFICIAL_SEARCH_URL, photoFromFile, type AppPhoto } from './data'
 import ObjectIllustration from './ObjectIllustration'
+import { ResultReadBadge, useResultCardRead } from './ReadResultCards'
 
 export function PageHeading({ title, description, action, back }: { title: string; description?: string; action?: ReactNode; back?: { to: string; label: string } }) {
   useEffect(() => { document.title = title + ' — 다시찾다.' }, [title])
@@ -96,10 +97,15 @@ export function PhotoViewer({ photo, open, onClose, footer, className = '' }: { 
   return <Modal open={open} title={photo.name} focusKey={'viewer-' + photo.id} className={'photo-viewer ' + className} onClose={onClose} footer={footer}><div className="viewer-photo"><PhotoImage photo={photo} /></div></Modal>
 }
 
-export function NoPhoto({ message, category, unavailable = false }: { message?: string; category?: string | null; unavailable?: boolean }) {
-  return <div className={unavailable ? 'no-photo' : 'no-photo no-photo--illustrated'}>
+export function NoPhoto({ message, category, unavailable = false, iconOnly = false }: {
+  message?: string; category?: string | null; unavailable?: boolean; iconOnly?: boolean
+}) {
+  const showIconOnly = iconOnly && !unavailable
+  const label = message ?? (unavailable ? '사진을 확인할 수 없어요' : '사진 없음')
+  const className = 'no-photo' + (unavailable ? '' : ' no-photo--illustrated') + (showIconOnly ? ' no-photo--icon-only' : '')
+  return <div className={className} role={showIconOnly ? 'img' : undefined} aria-label={showIconOnly ? label : undefined}>
     {unavailable ? <ImageOff aria-hidden="true" /> : <ObjectIllustration category={category ?? undefined} />}
-    <span>{message ?? (unavailable ? '사진을 확인할 수 없어요' : '사진 없음')}</span>
+    {!showIconOnly && <span>{label}</span>}
   </div>
 }
 
@@ -140,18 +146,22 @@ const friendlyMatchLabels: Record<string, string> = {
 
 const tierFallbackLabels = ['내용·사진·조건이 모두 맞아요', '적어둔 특징이 맞아요', '적어둔 말이 맞아요', '조건이 맞아요', '일부 내용이 맞아요', '공개 정보에서 찾았어요']
 
-export function FoundCard({ item, to, context = false, hideSourceBadge = false, ranking, evidenceLabel }: {
+export function FoundCard({ item, to, context = false, hideSourceBadge = false, ranking, evidenceLabel, needsReview, added }: {
   item: Candidate; to: string; context?: boolean; hideSourceBadge?: boolean
   ranking?: { score: number; basis: string; tier?: number }
   evidenceLabel?: string
+  needsReview?: boolean
+  added?: boolean
 }) {
   const [failed, setFailed] = useState(false)
+  const { read, activate } = useResultCardRead('found:' + item.id)
   const photo = item.photoStatus === 'verified_photo' && item.image && !failed
   const matchLabel = item.matchLabel ? friendlyMatchLabels[item.matchLabel] ?? tierFallbackLabels[item.matchTier ?? 5] ?? friendlyMatchLabels['공개 원문'] : ''
-  const showMatchLabel = !context && matchLabel && (!hideSourceBadge || matchLabel !== friendlyMatchLabels['공개 원문'])
-  return <Link to={to} className={context ? 'context-card' : 'found-card'}
+  const showMatchLabel = !needsReview && !context && matchLabel && (!hideSourceBadge || matchLabel !== friendlyMatchLabels['공개 원문'])
+  return <Link to={to} className={context ? 'context-card' : 'found-card'} onClick={activate} onAuxClick={activate} data-search-review={needsReview || undefined}
     data-rank-score={ranking?.score} data-rank-basis={ranking?.basis} data-rank-tier={ranking?.tier}>
-    <div className={context ? 'context-card__image' : 'found-card__image'}>{photo ? <img src={item.image!} alt={item.title + ' 사진'} loading="lazy" onError={() => setFailed(true)} /> : <NoPhoto unavailable={failed || item.photoStatus !== 'no_photo'} message={failed ? '사진 표시 오류' : undefined} category={[item.category, item.title].filter(Boolean).join(' ')} />}</div>
+    <div className={context ? 'context-card__image' : 'found-card__image'}>{photo ? <img src={item.image!} alt={item.title + ' 사진'} loading="lazy" onError={() => setFailed(true)} /> : <NoPhoto iconOnly unavailable={failed || item.photoStatus !== 'no_photo'} message={failed ? '사진 표시 오류' : undefined} category={[item.category, item.title].filter(Boolean).join(' ')} />}</div>
+    {read ? <ResultReadBadge /> : added && <span className="result-card__badge found-card__added">추가됨</span>}
     <div className={context ? 'context-card__body' : 'found-card__body'}><h3>{item.title}</h3>{showMatchLabel && <span className={'found-card__tier found-card__tier--' + (item.matchTier ?? 5)}>{matchLabel}</span>}{!context && typeof item.visualScore === 'number' && <span className="found-card__visual">사진 특징 반영</span>}{!context && (item.color || item.category) && <p>{[item.color, item.category].filter(Boolean).join(' · ')}</p>}
       {evidenceLabel && <small className="found-card__visual">{evidenceLabel}</small>}
       {context && <><div className="match-reasons">{item.matchReasons.map(reason => <span key={reason}>{reason}</span>)}</div><p>{item.foundPlace}</p></>}

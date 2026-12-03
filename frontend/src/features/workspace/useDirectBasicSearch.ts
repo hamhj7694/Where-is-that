@@ -12,6 +12,7 @@ interface BasicState {
   partial: boolean
   fallback: string
   jobId?: string
+  completedJobId?: string
   version: number
   scanned?: number
 }
@@ -19,6 +20,11 @@ interface BasicState {
 const initialBasic = (key: string): BasicState => ({
   key, items: [], loading: true, failed: false, partial: false, fallback: '', version: 0,
 })
+
+function orderedCandidates(found: FoundItem[], keyword: string, fallback: string) {
+  const ranked = [...found].sort(compareDirectCandidates)
+  return fallback ? rankLostFoundKeywordMatches(ranked, lostFoundKeywordFallback(keyword).features) : ranked
+}
 
 function readBasic(scope: BrowserScope | null, key: string): BasicState {
   try {
@@ -56,11 +62,10 @@ export function useDirectBasicSearch(
     }
     const fallback = lostFoundKeywordFallback(keyword)
     const order = (found: FoundItem[]) => {
-      const ranked = found.sort(compareDirectCandidates)
-      const sorted = current.fallback ? rankLostFoundKeywordMatches(ranked, fallback.features) : ranked
-      if (!protectedView.current) return sorted
+      const sorted = orderedCandidates(found, keyword, current.fallback)
+      if (!protectedView.current && !current.loading) return sorted
       const byId = new Map(sorted.map(item => [item.id, item]))
-      return directDisplayOrder(current.items.map(item => item.id), sorted).map(id => byId.get(id)!)
+      return directDisplayOrder(latest.current.items.map(item => item.id), sorted).map(id => byId.get(id)!)
     }
     const run = async () => {
       try {
@@ -101,7 +106,7 @@ export function useDirectBasicSearch(
             commit(current)
             continue
           }
-          commit({ ...current, items: order(found), loading: false, jobId: undefined,
+          commit({ ...current, items: order(found), loading: false, jobId: undefined, completedJobId: jobId,
             scanned: result.scanned, partial: current.partial || result.errors.length > 0 })
           return
         }
@@ -114,6 +119,22 @@ export function useDirectBasicSearch(
   }, [beforeChange, enabled, filters, key, keyword, protectedView, retry, scope])
 
   const { items, loading, failed, partial, fallback } = state.key === key ? state : initialBasic(key)
+  const latestItems = orderedCandidates(items, keyword, fallback)
   const scanned = state.key === key ? state.scanned : undefined
-  return { items, loading, failed, partial, fallback, scanned, retry: () => setRetry(value => value + 1) }
+  const completedJobId = state.key === key ? state.completedJobId : undefined
+  function applyLatest() {
+    const previous = latest.current
+    if (previous.key !== key || previous.items.length < 2) return
+    const sorted = orderedCandidates(previous.items, keyword, previous.fallback)
+    if (previous.items.every((item, index) => item.id === sorted[index].id)) return
+    beforeChange()
+    const next = { ...previous, items: sorted }
+    latest.current = next
+    setState(next)
+    try {
+      if (scope) sessionStorage.setItem('geugeo-eodi:direct-basic:' + scope,
+        JSON.stringify({ ...next, items: compactFoundItems(next.items) }))
+    } catch { /* Browser storage is optional. */ }
+  }
+  return { items, latestItems, loading, failed, partial, fallback, scanned, completedJobId, applyLatest, retry: () => setRetry(value => value + 1) }
 }

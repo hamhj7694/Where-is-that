@@ -192,14 +192,14 @@ def test_local_gallery_ranking_dataset(monkeypatch, group, variant):
 @pytest.mark.parametrize(("filters", "hints", "query", "expected"), [
     ({}, {}, "", ("2026-09-26", "2026-11-26", "default", False)),
     ({}, {"fromDate": "2026-10-01"}, "파란 지갑", ("2026-09-26", "2026-11-26", "default", False)),
-    ({}, {}, "지난주 찾은 가방", ("2026-11-06", TO, "inferred", False)),
-    ({}, {}, "지난달 카드", ("2026-09-21", TO, "inferred", False)),
-    ({}, {}, "2026년 11월 24일에 잃어버린 접이식 우산", ("2026-11-14", TO, "inferred", False)),
-    ({}, {}, "어제 잃어버린 우산", ("2026-11-15", TO, "inferred", False)),
-    ({}, {"fromDate": "2026-07-03", "toDate": "2026-07-08"}, "한 달 전", ("2026-06-23", TO, "inferred", False)),
-    ({}, {"toDate": "2026-07-08"}, "한 달 전", ("2026-06-28", TO, "inferred", False)),
-    ({}, {}, "2025년 12월 25일 잃어버린 가방", ("2025-12-15", "2026-06-15", "inferred", True)),
-    ({}, {}, "2026년 12월 1일 지갑", ("2026-11-16", TO, "inferred", False)),
+    ({}, {}, "지난주 찾은 가방", ("2026-11-16", "2026-11-22", "inferred", False)),
+    ({}, {}, "지난달 카드", ("2026-09-01", TO, "inferred", False)),
+    ({}, {}, "2026년 11월 24일에 잃어버린 접이식 우산", ("2026-11-24", "2026-11-24", "inferred", False)),
+    ({}, {}, "어제 잃어버린 우산", ("2026-11-25", "2026-11-25", "inferred", False)),
+    ({}, {"fromDate": "2026-07-03", "toDate": "2026-07-08"}, "한 달 전", ("2026-10-26", "2026-10-26", "inferred", False)),
+    ({}, {"toDate": "2026-07-08"}, "한 달 전", ("2026-10-26", "2026-10-26", "inferred", False)),
+    ({}, {}, "2025년 12월 25일 잃어버린 가방", ("2025-12-25", "2025-12-25", "inferred", False)),
+    ({}, {}, "2026년 12월 1일 지갑", (TO, TO, "inferred", False)),
     ({"from": "2026-11-24", "to": "2026-11-24"}, {}, "어제 잃어버린 우산", ("2026-11-24", "2026-11-24", "explicit", False)),
     ({"from": "2024-02-29", "to": TO}, {"fromDate": "2026-09-25"}, "어제", ("2026-05-26", TO, "explicit", True)),
     ({"from": FROM, "to": "2026-02-30"}, {}, "", (FROM, TO, "explicit", False)),
@@ -211,38 +211,85 @@ def test_date_policy(filters, hints, query, expected):
     assert tuple(result[key] for key in ("from", "to", "basis", "clipped")) == expected
 
 
+@pytest.mark.parametrize(("query", "expected"), [
+    ("2025년 7월 언젠지 모르지만 그때 고릴라 인형을 잃어버렸어!", ("2025-06-01", "2025-09-30")),
+    ("어제 지갑", ("2026-12-02", "2026-12-02")),
+    ("한달 전 우산", ("2026-11-03", "2026-11-03")),
+    ("일주일 전 휴대폰", ("2026-11-26", "2026-11-26")),
+    ("저번주 가방", ("2026-11-23", "2026-11-29")),
+    ("저번 주 가방", ("2026-11-23", "2026-11-29")),
+    ("2024년 2월 인형", ("2024-01-01", "2024-04-30")),
+])
+def test_search_date_language_starts_at_priority(query, expected):
+    result = search_period.resolve_period({}, {}, today=date(2026, 12, 3), query=query)
+    assert (result["from"], result["to"]) == expected
+    assert (result["priorityFrom"], result["priorityTo"]) == expected
+
+
 @pytest.mark.parametrize("mode", ["lost", "direct-ai"])
-def test_natural_loss_date_fetches_earlier_and_later_public_items(monkeypatch, mode):
-    query = "2026년 11월 24일에 잃어버린 접이식 우산"
-    hints = {"apiKeywords": ["우산"], "include": ["우산"]}
-    earlier = public_row("earlier", "police", "접이식 우산", "기타물품", found="2026-11-14")
-    later = public_row("late", "portal", "접이식 우산", "기타물품", found="2026-11-27")
-    outside = public_row("older", "police", "접이식 우산", "기타물품", found="2026-11-13")
+@pytest.mark.parametrize(("query", "anchor_start", "anchor_end", "next_end"), [
+    ("2025년 7월 언젠지 모르지만 그때 고릴라 인형을 잃어버렸어!", "2025-06-01", "2025-09-30", "2025-11-30"),
+    ("일주일 전 고릴라 인형을 잃어버렸어", "2026-11-26", "2026-11-26", "2026-12-03"),
+])
+def test_priority_pages_before_newer_results(monkeypatch, mode, query, anchor_start, anchor_end, next_end):
+    from datetime import timedelta
+    hints = {"apiKeywords": ["인형"], "include": ["인형"]}
+    earlier = public_row("earlier", "police", "고릴라 인형", "기타물품", found=anchor_start)
+    second = public_row("page2", "police", "고릴라 인형", "기타물품", found=anchor_end)
+    next_start = (date.fromisoformat(anchor_end) + timedelta(days=1)).isoformat()
+    later = public_row("later", "police", "고릴라 인형", "기타물품", found=next_start)
+    older = public_row("older", "portal", "고릴라 인형", "기타물품", found="2024-01-01")
     calls = []
+    fail_priority = False
     original_period = search_period.resolve_period
     monkeypatch.setattr(search_period, "resolve_period", lambda filters, hints, **kwargs: original_period(
-        filters, hints, today=date(2026, 11, 27), **kwargs,
+        filters, hints, today=date(2026, 12, 3), **kwargs,
     ))
 
     def public_page(source, params, number):
-        calls.append((source, params["START_YMD"], params["END_YMD"]))
-        items = [earlier, outside] if source == "police" else [later]
-        return {"items": items, "totalCount": len(items)}
+        a, z = params["START_YMD"], params["END_YMD"]
+        calls.append((source, a, z, number))
+        if source == "portal":
+            if fail_priority:
+                raise police_api.PoliceError("test_unavailable", "통제 오류")
+            return {"items": [{**older, "id": f"{older['id']}-{number}"}],
+                    "totalCount": 2 if a == anchor_start.replace("-", "") else 1}
+        if a == anchor_start.replace("-", ""):
+            return {"items": [earlier if number == 1 else second], "totalCount": 2}
+        return {"items": [later], "totalCount": 1}
 
     monkeypatch.setattr(police_api, "_cached_period_page", public_page)
+    monkeypatch.setattr(police_api, "PERIOD_PAGE_ROWS", 1)
     monkeypatch.setattr(police_api, "search", lambda *_: {"items": [], "totalCount": 0})
-    if mode == "lost":
-        result = police_api.search_in_period(
-            "우산", 1, 40, hints, None, original_query=query, photo_category="", filters={},
-        )
-        candidates = result["photoItems"]
-    else:
-        result = police_api.browse_all(query, hints=hints, search_mode="ai", period_mode=True)
-        candidates = result["allItems"]
 
-    assert set(calls) == {("police", "20261114", "20261127"), ("portal", "20261114", "20261127")}
-    assert {candidate["id"] for candidate in candidates} == {earlier["id"], later["id"]}
-    assert result["coverage"]["dateBufferDays"] == 10
+    def scan(cursor=None):
+        if mode == "lost":
+            result = police_api.search_in_period(
+                "인형", 1, 40, hints, cursor, original_query=query, photo_category="", filters={},
+            )
+            return result, {row["id"] for row in result["photoItems"]}
+        result = police_api.browse_all(query, hints=hints, search_mode="ai", period_mode=True, period_cursor=cursor)
+        return result, {row["id"] for row in result["allItems"]}
+
+    first, ids = scan()
+    assert ids == {earlier["id"]}
+    assert first["coverage"]["phase"] == "priority" and first["hasMore"]
+    assert first["periodCursor"]["dateAdvance"] is False
+    fail_priority = True
+    blocked, ids = scan(first["periodCursor"])
+    assert ids == {second["id"]} and not blocked["periodCursor"]["dateAdvance"]
+    assert blocked["errors"]
+    fail_priority = False
+    final_priority, _ = scan(blocked["periodCursor"])
+    assert final_priority["coverage"]["complete"]
+    assert final_priority["periodCursor"]["dateAdvance"] is True
+    assert all(row[1:3] == (anchor_start.replace("-", ""), anchor_end.replace("-", "")) for row in calls)
+    calls.clear()
+    continued, ids = scan(final_priority["periodCursor"])
+    assert ids == {later["id"]}
+    assert continued["coverage"]["phase"] == "followup"
+    assert continued["coverage"]["priorityFrom"] == anchor_start
+    assert set((a, z, n) for _, a, z, n in calls) == {(next_start.replace("-", ""), next_end.replace("-", ""), 1)}
 
 
 def test_direct_job_continues_period_even_with_no_current_photo():

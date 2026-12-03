@@ -5,10 +5,12 @@ import re
 import unicodedata
 
 from . import local_vision, name_terms
+from .public_knowledge import SubjectFact, label_spans, match_label
 
 
 # Fixed public concepts only. Free-form names are never turned into official lookups.
 PUBLIC_ENTITIES = {
+    "킹콩": (("킹콩", "king kong"), "King Kong giant gorilla character"),
     "짱구": (("짱구", "신짱", "크레용신짱", "crayon shin chan", "shin-chan"), "Crayon Shin-chan cartoon print"),
     "하치와레": (("하치와레", "hachiware"), "Hachiware blue-eared white cat cartoon print"),
     "치이카와": (("치이카와", "chiikawa"), "Chiikawa cartoon print"),
@@ -27,7 +29,25 @@ STATE_WORDS = {
 }
 WORD = re.compile(r"[가-힣A-Za-z0-9][가-힣A-Za-z0-9-]*")
 SUFFIX = re.compile(r"(?:에서|에는|으로|이나|하고|처럼|까지|부터|을|를|은|는|이|가|에|와|과|도)$")
-RELATION = re.compile(r"모양|그림|무늬|문양|로고|프린트|캐릭터")
+RELATION = re.compile(r"모양|그림|무늬|문양|로고|프린트|캐릭터|도안|자수|각인")
+PRINTED_TEXT = re.compile(r'[“"「]([가-힣A-Za-z0-9 -]{1,28})[”"」]\s*(?:글자|문구|글씨|각인)')
+_COMMON_FORMS = (
+    (("곰돌이", "곰 모양", "곰인형", "곰 인형"), "bear shape", "shape"),
+    (("네모난", "사각형", "네모 모양"), "rectangular shape", "shape"),
+    (("동그란", "원형", "동그라미 모양"), "round shape", "shape"),
+    (("타원형", "타원 모양"), "oval shape", "shape"),
+    (("접이식", "접히는"), "folding shape", "shape"),
+    (("세모난", "삼각형"), "triangular shape", "shape"),
+    (("투명", "투명한"), "transparent material", "material"),
+    (("나무", "목재", "나무로 된"), "wooden material", "material"),
+    (("고무", "고무로 된"), "rubber material", "material"),
+    (("세로 줄무늬", "가로 줄무늬", "줄무늬"), "stripe pattern", "pattern"),
+    (("체크무늬", "격자 무늬", "격자무늬"), "checkerboard pattern", "pattern"),
+)
+_MATERIALS = frozenset(("leather", "fabric", "metal"))
+_MARKS = frozenset(("pattern", "print", "logo", "text"))
+_GARMENT_WORDS = frozenset(("상의", "윗옷", "하의"))
+_RELATION_KIND = {"모양":"shape", "로고":"logo", "각인":"mark", "무늬":"pattern", "문양":"pattern"}
 FILLER = re.compile(r"찾\w*|잃\w*|분실\w*|습득\w*|있\w*|없\w*|보이\w*|생겼\w*|같\w*|비슷\w*|"
                     r"사진|이미지|물건|물품|관련|있는|그려진|달린|난|때|경|하지만|빼고|제외|일|년|월")
 
@@ -40,6 +60,8 @@ class Clue:
     aliases: tuple[str, ...]
     visual: str = ""
     scope: str = "local"
+    dimension: str = ""
+    origin: str = "input"
 
 
 def normal(text: object) -> str:
@@ -60,19 +82,29 @@ def matches(text: str, alias: str) -> bool:
 
 
 @lru_cache(maxsize=512)
-def clues_for(query: str) -> tuple[Clue, ...]:
-    text = normal(query)
+def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
+    text = " ".join(normal(query).split())
     words = [(match.group(), match.start()) for match in WORD.finditer(text)]
     relation = next((match for match in RELATION.finditer(text)
                      if match.start() > 0 and any(position < match.start() for _, position in words)), None)
     findings: list[Clue] = []
 
-    def add(kind: str, term: str, aliases: tuple[str, ...], visual: str = "", scope: str = "local") -> None:
+    def add(kind: str, term: str, aliases: tuple[str, ...], visual: str = "", scope: str = "local",
+            dimension: str = "", origin: str = "input") -> None:
         identity = (kind, compact(term), visual)
         if len(findings) < 12 and not any((c.role, compact(c.text), c.visual) == identity for c in findings):
-            findings.append(Clue(str(len(findings)), kind, term, aliases, visual, scope))
+            findings.append(Clue(str(len(findings)), kind, term, aliases, visual, scope, dimension, origin))
 
-    consumed = set()
+    consumed: set[int] = set()
+
+    def consume(matched: tuple[str, ...]) -> None:
+        for alias in matched:
+            for start, end in label_spans(text, alias):
+                consumed.update(position for _, position in words if start <= position < end)
+
+    if fact and any(match_label(text, name) for name in fact.names):
+        add("distinguishing", fact.canonical, fact.names, fact.visual_hint, dimension=fact.kind, origin="verified_public")
+        consume(fact.names)
     for canonical, (aliases, visual) in PUBLIC_ENTITIES.items():
         if any(compact(alias) in compact(text) for alias in aliases):
             # Only send a canonical, reviewed public token. Compound private forms stay local.
@@ -81,12 +113,28 @@ def clues_for(query: str) -> tuple[Clue, ...]:
             if not exact and not any(re.search(r"(?<![가-힣a-z0-9])" + re.escape(alias) + r"(?![가-힣a-z0-9])", text)
                                      for alias in aliases):
                 continue
-            add("distinguishing", canonical, aliases, visual, "public_entity")
-            consumed.update(part for alias in aliases for part in WORD.findall(alias) if len(part) >= 2)
+            selected = tuple(alias for alias in (canonical, *aliases) if match_label(text, alias))
+            if not selected or (fact and set(map(compact, aliases)) & set(map(compact, fact.names))):
+                continue
+            add("distinguishing", canonical, aliases, visual, "public_entity",
+                "product" if visual.endswith("logo") else "character", "local_lexicon")
+            consume(selected)
+
+    for aliases, visual, dimension in _COMMON_FORMS:
+        matched = tuple(alias for alias in aliases if match_label(text, alias))
+        if matched:
+            add("attribute", matched[0], aliases, visual, dimension=dimension)
+            consume(matched)
+            if dimension == "shape" and any(alias == "곰인형" for alias in matched):
+                add("target", "인형", ("인형", "stuffed toy"), "stuffed toy", "public_item")
+    for printed in PRINTED_TEXT.finditer(text):
+        add("attribute", printed[1], (printed[1],), dimension="printed_text")
+        consumed.update(position for _, position in words if printed.start() <= position < printed.end())
+    specific_clothing = any(token in _GARMENT_WORDS for token, _ in words)
     for token, position in words:
         stem = SUFFIX.sub("", token)
         guesses = (token, stem)
-        if any(guess in consumed for guess in guesses) or FILLER.fullmatch(token) or token.isnumeric():
+        if position in consumed or FILLER.fullmatch(token) or token.isnumeric() or (specific_clothing and token in {"옷", "의류"}):
             continue
         if re.fullmatch(r"\d+(?:년|월|일|시|분)", token):
             add("time", token, (token,))
@@ -110,22 +158,25 @@ def clues_for(query: str) -> tuple[Clue, ...]:
         label = next((local_vision._object_label(guess) for guess in guesses if guess), None)
         if relation and position < relation.start() and label:
             noun = token if local_vision._object_label(token) else stem
-            add("distinguishing", noun, (noun,), label + " illustration")
+            relation_kind = _RELATION_KIND.get(relation.group(), "print")
+            detail = label + (" shape" if relation_kind == "shape" else " logo" if relation_kind == "logo" else " illustration")
+            add("distinguishing", noun, (noun,), detail, dimension=relation_kind)
         elif label:
             noun = next((guess for guess in guesses if local_vision.is_public_object_name(guess)), token)
             aliases = tuple(word for word, value in local_vision._LABEL_MAP.items() if value == label)
             add("target", noun, tuple(dict.fromkeys((noun, *aliases, label))), label, "public_item")
         elif feature and not RELATION.match(token):
-            add("attribute", token, (token, stem) if len(stem) >= 2 else (token,), feature)
+            dimension = "material" if feature in _MATERIALS else "mark" if feature in _MARKS else "feature"
+            add("attribute", token, (token, stem) if len(stem) >= 2 else (token,), feature, dimension=dimension)
         elif stem.endswith(("역", "공항", "터미널", "정류장")) or token.endswith(("역", "공항", "터미널", "정류장", "에서")):
             term = stem if stem.endswith(("역", "공항", "터미널", "정류장")) or token.endswith("에서") else token
             add("context", term, (term,))
         elif RELATION.match(token):
             continue
-        elif name_terms.is_person_name(token):
-            add("private_text", token, (token,))
+        elif name := name_terms.person_name(token):
+            add("private_text", name, (name,))
         elif relation and position < relation.start():
-            add("distinguishing", token, (token,))
+            add("distinguishing", token, (token,), dimension=_RELATION_KIND.get(relation.group(), "print"))
         else:
             add("uncertain", token, (token,))
     return tuple(findings)
@@ -141,12 +192,31 @@ def requires_public_photo(query: str, features: tuple[str, ...] = ()) -> bool:
     return any(clue.role in {"distinguishing", "color", "attribute", "state", "scene"} for clue in clues_for(query))
 
 
-def intent_payload(query: str, filters: dict) -> dict:
-    clues = clues_for(query)
+def intent_payload(query: str, filters: dict, fact: SubjectFact | None = None) -> dict:
+    clues = clues_for(query, fact)
+    targets = [clue for clue in clues if clue.role == "target"]
+    unresolved = [clue for clue in clues if clue.role == "uncertain"
+                  or clue.role == "distinguishing" and not clue.visual]
+    # Do not promote an unknown word or a private-name candidate to a brand.
+    lookup_reason = "clarify_design_or_name" if targets and unresolved else "local_understanding"
+    matched_fact = fact if fact and any(clue.origin == "verified_public" for clue in clues) else None
+    if matched_fact:
+        lookup_reason = "verified_knowledge"
     return {
-        "version": 1,
+        "version": 2,
+        "primaryItems": [clue.text for clue in targets],
+        "relation": "marked_item" if targets and RELATION.search(query) else "multiple_objects" if len(targets) > 1 else None,
+        "lookupAdvice": lookup_reason,
+        "unresolved": [{"text": clue.text, "hypotheses": ["label_or_alias", "visual_description"]}
+                       for clue in unresolved[:3]],
+        "publicKnowledge": None if not matched_fact else {
+            "kind": matched_fact.kind, "canonical": matched_fact.canonical, "aliases": matched_fact.aliases,
+            "relatedProducts": matched_fact.product_types, "visibleDetails": matched_fact.visible_details,
+            "representativeColors": matched_fact.representative_colors, "source": matched_fact.source_url,
+            "checkedAt": matched_fact.checked_at.isoformat(), "trust": matched_fact.trust,
+        },
         "inputMode": "text",
-        "requiresPublicPhoto": requires_public_photo(query),
+        "requiresPublicPhoto": requires_public_photo(query) or bool(matched_fact and matched_fact.visible_details),
         "clues": [asdict(clue) for clue in clues],
         "explicitFilters": {key: value for key, value in filters.items() if value},
         "uncertainTarget": not any(clue.role == "target" for clue in clues),
@@ -159,17 +229,17 @@ def approved_public_terms(query: str) -> list[str]:
     return [clue.text for scope in ("public_entity", "public_item") for clue in clues if clue.scope == scope]
 
 
-def visual_clues(query: str) -> tuple[Clue, ...]:
-    return tuple(clue for clue in clues_for(query)
+def visual_clues(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
+    return tuple(clue for clue in clues_for(query, fact)
                  if clue.visual and clue.role in {"target", "color", "attribute", "distinguishing", "state", "scene"})
 
 
-def text_evidence(query: str, row: dict) -> list[dict]:
+def text_evidence(query: str, row: dict, fact: SubjectFact | None = None) -> list[dict]:
     title = str(row.get("name") or "")
     description = " ".join(str(row.get(field) or "") for field in ("subject", "notes"))
     title_targets = {clue.visual for clue in clues_for(title) if clue.role == "target"}
     evidence = []
-    for clue in clues_for(query):
+    for clue in clues_for(query, fact):
         fields = [("title", title), ("description", description)]
         if clue.role == "target":
             fields.append(("category", str(row.get("category") or "")))
@@ -181,11 +251,14 @@ def text_evidence(query: str, row: dict) -> list[dict]:
         elif clue.role == "time":
             evidence.append({"id": clue.id, "role": clue.role, "state": "unknown", "basis": "text"})
             continue
-        basis = next((key for key, value in fields if any(matches(value, alias) for alias in clue.aliases)), "")
+        exact = clue.origin in {"verified_public", "local_lexicon"} or clue.dimension in {"printed_text", "shape", "material", "pattern"}
+        matcher = match_label if exact else matches
+        basis = next((key for key, value in fields if any(matcher(value, alias) for alias in clue.aliases)), "")
         # Only an explicit comparable registry color can contradict a color clue.
         colors = local_vision.colors_from_label(row.get("color")) if clue.role == "color" else ()
         conflicts = (colors and clue.visual not in colors) or (
-            clue.role == "target" and title_targets and clue.visual not in title_targets)
+            clue.role == "target" and title_targets and clue.visual not in title_targets
+            and not (clue.visual == "clothing" and title_targets & {"shirt", "pants"}))
         state = "supported" if basis else "contradicted" if conflicts else "unknown"
         evidence.append({"id": clue.id, "role": clue.role, "state": state, "basis": basis or "text"})
     return evidence

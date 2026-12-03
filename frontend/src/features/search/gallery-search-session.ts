@@ -72,16 +72,15 @@ export function createGallerySearchSession(
       const displayed = emptyOrder()
       for (const channel of GALLERY_CHANNELS) {
         latest[channel] = sortGalleryByRank(matches, next.ranking, channel, next.exact).map(({ id }) => id)
-        const previous = run.displayed[channel]
-        if (protecting && previous.length) {
-          const known = new Set(previous)
-          displayed[channel] = [...previous, ...latest[channel].filter(id => !known.has(id))]
-        } else displayed[channel] = latest[channel]
+        // The first visible batch is a stable snapshot. New IDs and later rank changes
+        // are available in `latest` but never grow or reorder the page flow.
+        const previous = next.displayed[channel]
+        displayed[channel] = previous.length ? previous : latest[channel]
       }
       next.latest = latest
       next.displayed = displayed
-      // Even a result appended below the fold deserves an update notice while the list is protected.
-      next.updateAvailable = protecting && !!run.displayed.combined.length && (
+      // The inbox can show the current rank at any time; this flag is only a notice.
+      next.updateAvailable = !!run.displayed.combined.length && (
         run.updateAvailable || GALLERY_CHANNELS.some(channel => !sameOrder(before.latest[channel], latest[channel]))
       )
     }
@@ -93,7 +92,7 @@ export function createGallerySearchSession(
     const count = Object.keys(run.ranking).length
     if (!count && !run.exact.size) return
     options.save?.({
-      signature: options.signature, ranking: run.ranking, count, descriptions: run.descriptions,
+      signature: options.signature, ranking: run.ranking, count, descriptions: run.descriptions, displayed: run.displayed,
       coverage: {
         failedIds: [...run.failed], exactIds: [...run.exact], modelRevision: run.modelRevision, hashChecked: run.hashChecked,
         state: run.analysis === 'stopped' ? 'stopped' : run.analysis === 'complete' ? 'complete' : 'partial',
@@ -212,7 +211,7 @@ export function createGallerySearchSession(
         exact: new Set(coverage?.exactIds), failed: new Set(coverage?.failedIds),
         error: '', restartRequired: coverage?.state === 'partial' && !!saved?.count && !coverage.modelRevision,
         modelRevision: coverage?.modelRevision, attempt: 0,
-        latest: emptyOrder(), displayed: emptyOrder(), updateAvailable: false,
+        latest: emptyOrder(), displayed: saved?.displayed ?? emptyOrder(), updateAvailable: false,
       })
       if (saved) update({ ranking: saved.ranking })
       if (!saved || (!coverage?.hashChecked && coverage?.state !== 'stopped')) startHash()
@@ -220,7 +219,7 @@ export function createGallerySearchSession(
     },
     protect() { if (run?.displayed.combined.length) protecting = true },
     applyLatest() {
-      if (run?.updateAvailable) update({ displayed: run.latest, updateAvailable: false })
+      if (run?.updateAvailable) update({ updateAvailable: false })
       protecting = false
     },
     retry() {
@@ -228,7 +227,7 @@ export function createGallerySearchSession(
       if (run.restartRequired || (Object.keys(run.ranking).length > 0 && !run.modelRevision)) {
         // An explicit restart can replace the prior ordering. Scores from different runtimes never merge.
         protecting = false
-        update({ ranking: {}, failed: new Set(), ...(options.skipExactPriority ? { exact: new Set<string>() } : {}), modelRevision: undefined, restartRequired: false, updateAvailable: false })
+        update({ ranking: {}, displayed: emptyOrder(), failed: new Set(), ...(options.skipExactPriority ? { exact: new Set<string>() } : {}), modelRevision: undefined, restartRequired: false, updateAvailable: false })
       }
       if (!run.hashChecked && !run.hashPending) startHash()
       startAnalysis()

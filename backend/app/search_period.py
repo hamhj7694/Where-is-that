@@ -31,30 +31,92 @@ def _iso_date(value: object) -> date | None:
         return None
 
 
-def _query_dates(query: str, current: date) -> tuple[date | None, date | None]:
-    dates = []
-    for match in re.finditer(r"(?<!\d)(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?!\d)", query):
+_ABSOLUTE_DAY = re.compile(
+    r"(?<!\d)(\d{4})\s*(?:년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일|[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})(?!\d))"
+)
+_ABSOLUTE_MONTH = re.compile(r"(?<!\d)(\d{4})\s*년\s*(\d{1,2})\s*월(?!\s*\d{1,2}\s*일)")
+_RELATIVE_WEEK = re.compile(r"(지난|저번|이번)\s*주(?![가-힣]?(?:제|문))")
+_RELATIVE_MONTH = re.compile(r"(지난|저번|이번)\s*달")
+_AGO = re.compile(r"(?:약\s*)?(\d{1,2}|한|두|세|네|일|이|삼)\s*(개월|달|주일|주|일)\s*(쯤\s*)?전")
+_RELATIVE_DAY = re.compile(r"그저께|그제|어제|오늘|금일")
+_DATE_PATTERNS = (_ABSOLUTE_DAY, _ABSOLUTE_MONTH, _RELATIVE_WEEK, _RELATIVE_MONTH, _AGO, _RELATIVE_DAY)
+_AMOUNTS = {"한": 1, "두": 2, "세": 3, "네": 4, "일": 1, "이": 2, "삼": 3}
+
+
+def without_time_expression(query: str) -> str:
+    for pattern in _DATE_PATTERNS:
+        query = pattern.sub(" ", query)
+    return " ".join(query.split())
+
+
+def _month_end(value: date) -> date:
+    return value.replace(day=calendar.monthrange(value.year, value.month)[1])
+
+
+def _query_dates(query: str, current: date) -> tuple[date, date, str] | None:
+    days = []
+    for match in _ABSOLUTE_DAY.finditer(query):
+        year, month, day, numeric_month, numeric_day = match.groups()
         try:
-            dates.append(date(*map(int, match.groups())))
+            days.append(date(int(year), int(month or numeric_month), int(day or numeric_day)))
         except ValueError:
             continue
-    if dates:
-        return dates[0], dates[-1]
-    if "지난주" in query or "지난 주" in query:
-        last_monday = current - timedelta(days=current.weekday() + 7)
-        return last_monday, last_monday + timedelta(days=6)
-    if "지난달" in query or "지난 달" in query:
-        end = current.replace(day=1) - timedelta(days=1)
-        return end.replace(day=1), end
-    if match := re.search(r"(\d{1,2})\s*(개월|달)\s*(?:쯤\s*)?전", query):
-        middle = _shift_months(current, -int(match[1]))
-        if middle > date.min + timedelta(days=7):
-            return middle - timedelta(days=7), middle + timedelta(days=7)
-    relative = {"그저께": 2, "그제": 2, "어제": 1, "오늘": 0, "금일": 0}
-    days = [current - timedelta(days=relative[word]) for word in re.findall("|".join(relative), query)]
     if days:
-        return days[0], days[-1]
-    return None, None
+        return min(days), max(days), "day"
+    if match := _ABSOLUTE_MONTH.search(query):
+        try:
+            first = date(int(match[1]), int(match[2]), 1)
+            return first, _month_end(first), "month"
+        except ValueError:
+            pass
+    if match := _RELATIVE_WEEK.search(query):
+        monday = current - timedelta(days=current.weekday() + (0 if match[1] == "이번" else 7))
+        return monday, monday + timedelta(days=6), "week"
+    if match := _RELATIVE_MONTH.search(query):
+        first = _shift_months(current.replace(day=1), 0 if match[1] == "이번" else -1)
+        return first, _month_end(first), "month"
+    if match := _AGO.search(query):
+        amount = _AMOUNTS.get(match[1], int(match[1]) if match[1].isdigit() else 0)
+        unit = match[2]
+        if unit in {"달", "개월"}:
+            anchor = _shift_months(current, -amount)
+        else:
+            elapsed = amount * (7 if unit in {"주", "주일"} else 1)
+            anchor = current - timedelta(days=min(elapsed, (current - date.min).days))
+        return anchor, anchor, "day"
+    relative = {"그저께": 2, "그제": 2, "어제": 1, "오늘": 0, "금일": 0}
+    days = [current - timedelta(days=relative[word]) for word in _RELATIVE_DAY.findall(query)]
+    if days:
+        return min(days), max(days), "day"
+    return None
+
+
+def _priority_period(parsed: tuple[date, date, str], current: date) -> dict:
+    start, end, precision = parsed
+    if precision == "month":
+        start = _shift_months(start, -1)
+        end = _month_end(_shift_months(end, 2))
+    start, end = min(start, current), min(end, current)
+    latest = _shift_months(start, MAX_MONTHS)
+    end = min(end, latest)
+    return {
+        "from": start.isoformat(), "to": end.isoformat(), "basis": "inferred",
+        "priorityFrom": start.isoformat(), "priorityTo": end.isoformat(),
+        "followupThrough": current.isoformat(), "clipped": end == latest and parsed[1] > latest,
+    }
+
+
+def continuation_period(priority: dict, window: int) -> dict | None:
+    if window == 0:
+        return priority
+    first = date.fromisoformat(priority["priorityTo"]) + timedelta(days=1)
+    limit = date.fromisoformat(priority["followupThrough"])
+    start = _shift_months(first, (window - 1) * DEFAULT_MONTHS)
+    if start > limit:
+        return None
+    stop = _shift_months(first, window * DEFAULT_MONTHS)
+    end = min(limit, stop - timedelta(days=1))
+    return {**priority, "from": start.isoformat(), "to": end.isoformat(), "clipped": False}
 
 
 def resolve_period(filters: dict | None, hints: dict | None, today: date | None = None, *, query: str = "") -> dict:
@@ -65,9 +127,9 @@ def resolve_period(filters: dict | None, hints: dict | None, today: date | None 
     inferred = (_iso_date(hints.get("fromDate")), _iso_date(hints.get("toDate")))
     if query:
         parsed = _query_dates(query, current)
-        if any(parsed):
-            inferred = parsed
-        elif not re.search(r"(지난|이번|저번|최근|며칠|얼마|오래|그저께|그제|\d\s*(?:년|월|일|주|달)|(?:한|두|세|몇)\s*(?:달|주|개월))", query):
+        if parsed and not any(explicit):
+            return _priority_period(parsed, current)
+        if not parsed and not re.search(r"(지난|이번|저번|최근|며칠|얼마|오래|그저께|그제|\d\s*(?:년|월|일|주|달)|(?:한|두|세|몇)\s*(?:달|주|개월))", query):
             inferred = (None, None)
     source = "explicit" if any(explicit) else "inferred" if any(inferred) else "default"
     start, end = explicit if source == "explicit" else inferred

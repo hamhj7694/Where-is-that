@@ -11,7 +11,7 @@ const blackWide = [[.13,.27],[.26,.55],[.39,.13],[.88,.19],[.92,.51],[.46,.66],[
 const whiteWide = [[.34,.28],[.82,.21],[.83,.63],[.49,.10],[.32,.60],[.46,.73],[.92,.39],[.69,.70]]
 const portrait = [[.16,.29],[.23,.61],[.31,.13],[.77,.23],[.81,.57],[.44,.66],[.60,.10],[.62,.70]]
 const liveStages = new Set(['S01','S02','S03','S04'])
-const transitionMs = 560
+const transitionMs = 720
 const revealMs = 620
 const svgNS = 'http://www.w3.org/2000/svg'
 let id = 0
@@ -273,7 +273,7 @@ export function mountSearchScene(host, theme) {
       return
     }
     elapsed += delta
-    angle += delta * (target.stage === 'S01' ? .0023 : .00145)
+    angle += delta * (target.stage === 'S01' ? .00155 : .001)
     const ending = !liveStages.has(target.stage) && elapsed >= (target.stage === 'S05' ? revealMs : transitionMs)
     if (sinceDraw >= 30 || ending) {
       draw()

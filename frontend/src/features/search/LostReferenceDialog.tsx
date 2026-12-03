@@ -70,8 +70,15 @@ export default function LostReferenceDialog({ open, photos, views, selected: ini
     reader.current = controller
     busy.current = true; setReading(true); setError('')
     try {
-      const ready = await prepareLostReferenceFiles(files, existing.length, { replace: replaceIndex !== undefined, signal: controller.signal })
+      let failed = 0
+      const ready = await prepareLostReferenceFiles(files, existing.length, {
+        replace: replaceIndex !== undefined, signal: controller.signal,
+        ...(isValuable ? {} : { onUnreadable: () => { failed += 1 } }),
+      })
       if (!active.current || token !== sequence.current) return
+      if (failed) setError(ready.length ? `참고 사진 ${failed}장을 읽지 못했어요. 읽을 수 있는 사진 ${ready.length}장을 추가했어요.`
+        : '참고 사진을 읽지 못했어요. 다른 사진을 선택하거나 찾는 물건을 글로 알려 주세요.')
+      if (!ready.length) return
       const additions = ready.map(file => ({ file, original: file, view: 'unspecified' as const }))
       setEntries(replaceIndex === undefined ? [...existing, ...additions] : existing.map((item, index) => index === replaceIndex ? additions[0] : item))
       setSelected(replaceIndex ?? existing.length)

@@ -64,11 +64,21 @@ function normalized(data) {
 
 async function encodeImage(blob, grayscale) {
   const { ort, transformers, session, preprocess } = await sessionFor('image')
-  let raw = await transformers.RawImage.read(blob)
-  if (grayscale) raw = raw.grayscale().rgb()
-  const { pixel_values: pixels } = await preprocess(raw)
-  const values = await session.run({ pixel_values: new ort.Tensor('float32', pixels.data, pixels.dims) })
-  return normalized(values.image_embeds.data)
+  const pixels = await (async () => {
+    try {
+      let raw = await transformers.RawImage.read(blob)
+      if (grayscale) raw = raw.grayscale().rgb()
+      return (await preprocess(raw)).pixel_values
+    } catch {
+      throw Object.assign(new Error('참고 사진을 읽지 못했어요.'), { referenceStage: 'input' })
+    }
+  })()
+  try {
+    const values = await session.run({ pixel_values: new ort.Tensor('float32', pixels.data, pixels.dims) })
+    return normalized(values.image_embeds.data)
+  } catch {
+    throw Object.assign(new Error('이 사진을 분석하지 못했어요.'), { referenceStage: 'inference' })
+  }
 }
 
 async function encodeText(value) {
@@ -91,6 +101,7 @@ self.addEventListener('message', async ({ data: { id, kind, value, grayscale } }
     const vector = kind === 'image' ? await encodeImage(value, grayscale) : await encodeText(value)
     self.postMessage({ id, vector }, [vector.buffer])
   } catch (error) {
-    self.postMessage({ id, error: error instanceof Error ? error.message : '브라우저에서 사진을 분석하지 못했어요.' })
+    self.postMessage({ id, error: error instanceof Error ? error.message : '브라우저에서 사진을 분석하지 못했어요.',
+      referenceStage: error?.referenceStage })
   }
 })

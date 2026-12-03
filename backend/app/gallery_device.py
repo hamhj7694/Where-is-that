@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 HOST = "127.0.0.1"
 PORT = 5181
@@ -38,9 +39,9 @@ def require_direct_device(request: Request) -> None:
         raise HTTPException(403, detail={"message": "이 기기에 직접 연결된 사진 분석을 확인하지 못했어요."})
 
 
-from . import gallery_rank, local_reference_rank  # noqa: E402
+from . import gallery_rank, local_reference_rank, reference_categories, reference_ocr  # noqa: E402
 from .ai_pipeline import AiPipelineError  # noqa: E402
-from .ai_schemas import AiGalleryIntentRequest, AiGalleryRankRequest  # noqa: E402
+from .ai_schemas import AiGalleryIntentRequest, AiGalleryRankRequest, GalleryThumbnail  # noqa: E402
 
 
 # A running process holds a single loaded checkpoint. A restart can replace it
@@ -71,6 +72,35 @@ def rank_gallery(payload: AiGalleryRankRequest):
         return {**gallery_rank.rank_gallery_batch(payload), "rankRevision": RANK_REVISION}
     except AiPipelineError as error:
         raise HTTPException(error.status_code, detail={"message": error.message}) from None
+
+
+class LocalReferenceCategoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    references: list[GalleryThumbnail] = Field(min_length=1, max_length=6)
+
+
+@app.post("/v1/lost-reference-category", dependencies=[Depends(require_direct_device)])
+def classify_lost_reference(payload: LocalReferenceCategoryRequest):
+    try:
+        category = reference_categories.infer_reference_category(payload.references)
+    except AiPipelineError as error:
+        raise HTTPException(error.status_code, detail={"message": error.message}) from None
+    return JSONResponse(content={"category": category, "rankRevision": RANK_REVISION},
+                        headers={"Cache-Control": "no-store"})
+
+
+class LocalReferenceOcrRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    photo: GalleryThumbnail
+
+
+@app.post("/v1/lost-reference-ocr", dependencies=[Depends(require_direct_device)])
+def ocr_lost_reference(payload: LocalReferenceOcrRequest):
+    try:
+        lines = reference_ocr.read_reference_lines(payload.photo)
+    except AiPipelineError as error:
+        raise HTTPException(error.status_code, detail={"message": error.message}) from None
+    return JSONResponse(content={"lines": lines}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/v1/lost-reference-local", dependencies=[Depends(require_direct_device)])

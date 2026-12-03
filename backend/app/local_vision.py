@@ -23,6 +23,7 @@ from typing import Any
 
 from . import config
 from .public_object_labels import OBJECT_LABELS
+from .public_knowledge import SubjectFact
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ _LABEL_MAP = {
     "반지": "ring", "목걸이": "necklace", "귀걸이": "earring", "팔찌": "bracelet",
     "신발": "shoe", "운동화": "sneaker", "구두": "dress shoe", "슬리퍼": "sandal",
     "모자": "hat", "장갑": "glove", "마스크": "mask", "스카프": "scarf", "넥타이": "tie",
+    "옷": "clothing", "의류": "clothing", "상의": "shirt", "윗옷": "shirt", "하의": "pants",
     "책": "book", "수첩": "notebook", "노트북": "laptop", "컴퓨터": "computer", "태블릿": "tablet",
     "카메라": "camera", "이어폰": "earphone", "헤드폰": "headphones", "충전기": "charger", "케이블": "cable",
     "병": "bottle", "물병": "water bottle", "컵": "cup", "텀블러": "tumbler", "도시락": "lunch box",
@@ -338,16 +340,25 @@ def _yoloe_model() -> Any:
         return model
 
 
+class _UnreadableImage(ValueError):
+    pass
+
+
 def _decode(data_url: str, *, max_pixels: int | None = None):
     if not isinstance(data_url, str) or not _DATA_URL.fullmatch(data_url):
-        raise ValueError("invalid data url")
+        raise _UnreadableImage("Invalid photo data URL")
     from PIL import Image, ImageOps
 
-    raw = base64.b64decode(data_url.split(",", 1)[1])
-    with Image.open(io.BytesIO(raw)) as original:
-        if max_pixels is not None and original.width * original.height > max_pixels:
-            raise ValueError("Photo exceeds the pixel limit")
-        return ImageOps.exif_transpose(original).convert("RGB")
+    try:
+        raw = base64.b64decode(data_url.split(",", 1)[1])
+        with Image.open(io.BytesIO(raw)) as original:
+            if max_pixels is not None and original.width * original.height > max_pixels:
+                raise _UnreadableImage("Photo exceeds the pixel limit")
+            return ImageOps.exif_transpose(original).convert("RGB")
+    except _UnreadableImage:
+        raise
+    except (ValueError, OSError, Image.DecompressionBombError) as error:
+        raise _UnreadableImage("Cannot decode photo") from error
 
 
 def _encode(image) -> str:
@@ -574,16 +585,21 @@ def score_similarity(
         return {}
     labels = target_labels(targets)
     flags = vlm_multi or {}
+
+    def image_vector(image: str) -> tuple[float, ...] | None:
+        try:
+            return embed_image(crop_target(image, labels, flags.get(image, False))[0])
+        except _UnreadableImage:
+            return None
+
     try:
-        reference_images = [crop_target(image, labels, flags.get(image, False))[0] for image in references]
-        candidate_images = {
-            candidate_id: crop_target(image, labels, flags.get(image, False))[0]
-            for candidate_id, image in candidates.items()
-        }
-        reference_vectors = [embed_image(image) for image in reference_images]
+        reference_vectors = [vector for image in references if (vector := image_vector(image)) is not None]
+        if not reference_vectors:
+            return {}
         return {
-            candidate_id: _score(embed_image(image), reference_vectors, image=True)
-            for candidate_id, image in candidate_images.items()
+            candidate_id: _score(vector, reference_vectors, image=True)
+            for candidate_id, image in candidates.items()
+            if (vector := image_vector(image)) is not None
         }
     except (ValueError, OSError, RuntimeError, ImportError) as error:
         logger.warning("local vision similarity failed: %s", error)
@@ -597,6 +613,7 @@ def score_text_image_similarity(
     vlm_multi: dict[str, bool] | None = None,
     *, object_query: str = "",
     evidence_out: dict[str, list[dict]] | None = None,
+    knowledge: "SubjectFact | None" = None,
 ) -> dict[str, int]:
     """텍스트 시각 특징을 영어 프롬프트로 바꿔 공개 사진(크롭)과 비교한다."""
     clean_texts = tuple(text.strip()[:120] for text in texts if isinstance(text, str) and text.strip())
@@ -620,16 +637,21 @@ def score_text_image_similarity(
         clue_vectors = []
         if evidence_out is not None:
             from .search_intent import visual_clues
-            clues = visual_clues(object_query)
+            clues = visual_clues(object_query, knowledge)
             subject = next((clue.visual for clue in clues if clue.role == "target"), "")
             for clue in clues:
                 base = subject if clue.role not in {"target", "scene"} else ""
                 phrase = f"{base} with {clue.visual}" if base else clue.visual
                 detail = embed_text("a close-up of " + clue.visual) if clue.role == "distinguishing" and base else None
                 clue_vectors.append((clue, embed_text("a photo of " + phrase), detail))
+        has_scene = any(clue.role == "scene" for clue, _, _ in clue_vectors)
         scores: dict[str, int] = {}
         for candidate_id, image in candidates.items():
-            vector = embed_image(crop_target(image, object_labels or labels, flags.get(image, False))[0])
+            try:
+                vector = embed_image(crop_target(image, object_labels or labels, flags.get(image, False))[0])
+                scene_vector = embed_image(image) if has_scene else vector
+            except _UnreadableImage:
+                continue
             score = _score(vector, text_vectors)
             if anchor_vectors:
                 # Inferred attributes can refine an object match but cannot establish one.
@@ -643,7 +665,7 @@ def score_text_image_similarity(
             if evidence_out is not None:
                 evidence_out[candidate_id] = []
                 for clue, clue_vector, detail in clue_vectors:
-                    compared = embed_image(image) if clue.role == "scene" else vector
+                    compared = scene_vector if clue.role == "scene" else vector
                     relevance = _score(compared, [clue_vector])
                     if detail:
                         relevance = min(relevance, _score(compared, [detail]))

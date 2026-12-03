@@ -18,6 +18,7 @@ interface Props {
   onDraft: (patch: Partial<SearchDraft>) => void; onSubmit: (draft?: SearchDraft, autoRankConsent?: boolean) => void
   onError: (message: string) => void
   initialAttachmentOpen?: boolean
+  ready?: boolean
   submitLabel?: string
   secondaryAction?: ReactNode
 }

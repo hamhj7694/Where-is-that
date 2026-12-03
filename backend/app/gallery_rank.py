@@ -5,14 +5,7 @@ import re
 from . import local_vision, search_intent
 from .ai_pipeline import AiPipelineError
 from .ai_schemas import AiGalleryRankRequest
-
-_FALLBACK_TERMS = {
-    "너트": "metal nut",
-    "와셔": "washer",
-    "워셔": "washer",
-    "볼트": "bolt",
-    "나사": "screw",
-}
+from .public_object_labels import MECHANICAL_OBJECT_LABELS
 
 def gallery_query_prompt(query: str) -> str:
     return gallery_search_prompts(query)["prompt"]
@@ -24,7 +17,7 @@ def gallery_search_prompts(query: str) -> dict[str, str]:
     words = [word for token in search_intent.WORD.findall(query) for word in (token, search_intent.SUFFIX.sub("", token))]
     targets = list(dict.fromkeys(
         [clue.visual for clue in clues if clue.role == "target"]
-        + [_FALLBACK_TERMS[word] for word in words if word in _FALLBACK_TERMS]
+        + [MECHANICAL_OBJECT_LABELS[word] for word in words if word in MECHANICAL_OBJECT_LABELS]
     ))
     details = list(dict.fromkeys(clue.visual for clue in clues if clue.role not in {"target", "scene"}))
     scenes = list(dict.fromkeys(clue.visual for clue in clues if clue.role == "scene"))
@@ -41,7 +34,9 @@ def gallery_search_prompts(query: str) -> dict[str, str]:
         return {"prompt": primary[:160], "contextPrompt": context[:160]}
 
     subject = "a photo of " + " and ".join(targets)
-    if len(targets) > 1 or any(word in _FALLBACK_TERMS for word in words):
+    fallback_object = primary.removeprefix("a photo of ").split(" with ", 1)[0]
+    if (len(targets) > 1 or any(word in MECHANICAL_OBJECT_LABELS for word in words)
+            or (primary != query and primary.startswith("a photo of ") and fallback_object not in targets)):
         primary = subject
     context = subject
     if details:

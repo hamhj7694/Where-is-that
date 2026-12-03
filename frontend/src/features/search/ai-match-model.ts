@@ -47,6 +47,13 @@ const NON_PERSON_TERMS = new Set([
 const isPersonName = (term: string) =>
   KOREAN_NAME.test(term) && SURNAMES.has(term[0]) && !NON_PERSON_TERMS.has(term)
 
+export function koreanPersonName(term: string): string {
+  const value = term.trim()
+  const core = value.replace(/(?:이라고|이라는|라고|라는|씨|님)$/, '')
+  if (isPersonName(core)) return core
+  return isPersonName(value) ? value : ''
+}
+
 function cleanTerms(value: readonly unknown[] | undefined, limit: number): string[] {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
@@ -72,7 +79,7 @@ export function normalizeCriteria(value: unknown): AiSearchCriteria {
     any: cleanTerms(raw.any, MAX_TERMS),
     exclude: cleanTerms(raw.exclude, MAX_TERMS),
     prefer: cleanTerms(raw.prefer, MAX_PREFER),
-    imageFeatures: cleanTerms(raw.imageFeatures, MAX_TERMS).filter(term => !isPersonName(term)),
+    imageFeatures: cleanTerms(raw.imageFeatures, MAX_TERMS).filter(term => !koreanPersonName(term)),
   }
 }
 
@@ -254,7 +261,8 @@ const lostQueryModifier = /^(?:(?:검정|검은|까만|흰|하얀|하양|파란|
 export function lostTextEvidenceTerms(query: string): string[] {
   const words = (query.normalize('NFKC').toLowerCase().match(lostQueryWords) ?? []).flatMap(word => {
     if (lostQueryFiller.test(word)) return []
-    const stem = word.replace(/(?:에서|에는|으로|이나|하고|처럼|을|를|은|는|이|가|에|와|과|도)$/, '')
+    const name = koreanPersonName(word)
+    const stem = name && name !== word ? name : word.replace(/(?:에서|에는|으로|이나|하고|처럼|을|를|은|는|이|가|에|와|과|도)$/, '')
     if (stem.length >= 2) return [stem]
     return word.length >= 2 || ['책', '키', '컵'].includes(word) ? [word] : []
   })

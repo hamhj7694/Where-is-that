@@ -172,6 +172,7 @@ interface Props {
   showDirection?: boolean
   customDropdowns?: boolean
   toolbarActions?: ReactNode
+  lookupFoundRegion?: boolean
 }
 
 export default function LostResultFilters({
@@ -181,6 +182,7 @@ export default function LostResultFilters({
   showDirection = true,
   customDropdowns = false,
   toolbarActions,
+  lookupFoundRegion = false,
 }: Props) {
   const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState(false)
@@ -230,7 +232,9 @@ export default function LostResultFilters({
   }
   function remove(key: LostResultFilterKey) {
     const next = new URLSearchParams(params)
-    next.delete(key); next.delete('page'); setParams(next)
+    next.delete(key)
+    if (lookupFoundRegion && key === 'region') next.delete('foundRegion')
+    next.delete('page'); setParams(next)
     setTimeout(() => trigger.current?.focus(), 0)
   }
   function reset() {
@@ -238,6 +242,7 @@ export default function LostResultFilters({
     setError('')
     const next = new URLSearchParams(params)
     for (const key of keys) next.delete(key)
+    if (lookupFoundRegion) next.delete('foundRegion')
     next.delete('page')
     setParams(next)
     if (alwaysOpen) {
@@ -247,18 +252,25 @@ export default function LostResultFilters({
     setOpen(false)
     setTimeout(() => trigger.current?.focus(), 0)
   }
-  function apply(event: FormEvent) {
+  function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const submitter = (event.nativeEvent as SubmitEvent).submitter
+    const localRegion = submitter instanceof HTMLButtonElement && submitter.value === 'filter'
     const problem = validateLostResultDates(values)
     if (problem) { setError(problem); return }
     const next = new URLSearchParams(params)
     for (const key of keys) {
+      if (lookupFoundRegion && localRegion && (key === 'from' || key === 'to')) continue
       const value = key === 'from' || key === 'to' ? values[key].replaceAll('/', '-') : values[key]
       if (value) next.set(key, value)
       else next.delete(key)
     }
     if (!hasColorFilter) next.delete('color')
     if (!showDirection) next.delete('view')
+    if (lookupFoundRegion && !localRegion) {
+      if (values.region) next.set('foundRegion', values.region)
+      else next.delete('foundRegion')
+    }
     next.delete('page'); setParams(next); close()
   }
   const selectProps = (key: LostResultFilterKey) => ({
@@ -356,7 +368,7 @@ export default function LostResultFilters({
             {customDropdowns
               ? <FilterSelect id={prefix + 'region'} label={labelOf('region')} value={values.region} options={regionFilterOptions} onChange={value => changeValue('region', value)} className="filter-field--wide" />
               : <div className="filter-field filter-field--wide">
-                  <label htmlFor={prefix + 'region'}>{labelOf('region')}</label>
+                  <label htmlFor={prefix + 'region'}>{lookupFoundRegion ? '습득지역' : labelOf('region')}</label>
                   <select {...selectProps('region')}><option value="">{allLabels.region}</option>
                     {values.region && !REGIONS.some(region => region === values.region) && <option value={values.region}>{values.region}</option>}
                     {REGIONS.map(region => <option key={region} value={region}>{region}</option>)}
@@ -383,13 +395,15 @@ export default function LostResultFilters({
             <div className="filter-accordion__help">
               {!compact && <>
                 <p>방향은 샘플 사진 정보에 적용돼요.</p>
-                <p>분류는 경찰청 공개 분류, 지역은 보관기관 위치, 날짜는 습득일 기준이에요.</p>
+                <p>{lookupFoundRegion ? '지역은 습득지역 기준이에요. 보관기관 주소는 상세에서 볼 수 있어요.'
+                  : '분류는 경찰청 공개 분류, 지역은 보관기관 위치, 날짜는 습득일 기준이에요.'}</p>
               </>}
               {error && <p role="alert" className="form-error">{error}</p>}
             </div>
             {!compact && <div className="filter-accordion__actions">
               <button type="button" className="button button--secondary" onClick={reset}>초기화</button>
-              <button type="submit" className="button button--primary">조건 적용</button>
+              {lookupFoundRegion && values.region && <button type="submit" value="filter" className="button button--secondary">현재 목록만 좁히기</button>}
+              <button type="submit" className="button button--primary">{lookupFoundRegion && values.region ? '이 지역에서 다시 찾기' : '조건 적용'}</button>
             </div>}
           </div>}
         </form>

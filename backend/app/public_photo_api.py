@@ -1,4 +1,7 @@
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+from time import monotonic
 from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
@@ -16,6 +19,8 @@ from . import config, police_api
 router = APIRouter(prefix="/api/lostfound", tags=["Lost found"])
 _MAX_PIXELS = 16_000_000
 _IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/bmp"}
+_recent_thumbnails: OrderedDict[str, tuple[float, str]] = OrderedDict()
+_thumbnail_lock = Lock()
 _workers = ThreadPoolExecutor(max_workers=6, thread_name_prefix="public-photo")
 _client = httpx.Client(
     timeout=config.VISUAL_MATCH_FETCH_TIMEOUT,
@@ -102,6 +107,30 @@ def photo_fingerprints(request: PhotoFingerprintRequest) -> dict[str, dict[str, 
     }}
 
 
+def thumbnail_data(content: bytes, *, side: int, quality: int) -> str | None:
+    with Image.open(BytesIO(content)) as original:
+        if original.width * original.height > _MAX_PIXELS:
+            return None
+        image = ImageOps.exif_transpose(original).convert("RGB")
+    image.thumbnail((side, side), Image.Resampling.LANCZOS)
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG", quality=quality)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def recent_public_thumbnail(url: str) -> str | None:
+    public_url = _public_photo_url(url)
+    if not public_url:
+        return None
+    with _thumbnail_lock:
+        saved = _recent_thumbnails.get(public_url)
+        if saved and saved[0] > monotonic():
+            _recent_thumbnails.move_to_end(public_url)
+            return saved[1]
+        _recent_thumbnails.pop(public_url, None)
+    return None
+
+
 def read_public_thumbnail(url: str, *, side: int = 448, quality: int = 86) -> tuple[str | None, str | None]:
     public_url = _public_photo_url(url)
     if not url:
@@ -109,14 +138,14 @@ def read_public_thumbnail(url: str, *, side: int = 448, quality: int = 86) -> tu
     if not public_url:
         return None, "invalid"
     try:
-        with Image.open(BytesIO(_download_public_bytes(public_url))) as original:
-            if original.width * original.height > _MAX_PIXELS:
-                return None, "decode"
-            image = ImageOps.exif_transpose(original).convert("RGB")
-        image.thumbnail((side, side), Image.Resampling.LANCZOS)
-        buffer = BytesIO()
-        image.save(buffer, format="JPEG", quality=quality)
-        return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"), None
+        data = thumbnail_data(_download_public_bytes(public_url), side=side, quality=quality)
+        if data and (side, quality) == (config.VISUAL_MATCH_THUMBNAIL_SIDE, config.VISUAL_MATCH_THUMBNAIL_QUALITY):
+            with _thumbnail_lock:
+                _recent_thumbnails[public_url] = (monotonic() + 300, data)
+                _recent_thumbnails.move_to_end(public_url)
+                while len(_recent_thumbnails) > 192:
+                    _recent_thumbnails.popitem(last=False)
+        return (data, None) if data else (None, "decode")
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
         if status >= 500:

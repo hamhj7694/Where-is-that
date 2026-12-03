@@ -13,13 +13,15 @@ import xml.etree.ElementTree as ET
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import closing
+from .public_knowledge import ReviewedSubject, SearchKnowledge
+
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from . import config, db, local_vision, lostfound_codes, search_intent, search_period
+from . import config, db, local_vision, lostfound_codes, name_terms, search_intent, search_period
 
 logger = logging.getLogger(__name__)
 
@@ -304,7 +306,7 @@ def _term_matches(term: str, text: str) -> bool:
 _PUBLIC_QUERY_WORD = re.compile(r"[0-9a-z가-힣]+(?:[*●○×?][0-9a-z가-힣]+)*")
 _PUBLIC_QUERY_FILLER = re.compile(
     r"^(?:혹시|제가|제|내|저는|나는|저|분실물|물건|것|같은|같아요|있어요|있는|"
-    r"잃어\S*|잃었\S*|분실했\S*|분실한|놓고|두고|찾아\S*|찾고|싶어요|"
+    r"잃어\S*|잃었\S*|분실했\S*|분실한|놓고|두고|찾아\S*|찾고|싶어요|언젠지|언제인지|모르지만|모르겠\S*|그때|그즈음|"
     r"해주세요|부탁\S*|어제|그제|그저께|오늘|지난\S*|이번\S*|최근|쯤|근처|인근|"
     r"\d+(?:년|월|일|시|분|주|달|개월|일에|월에)?)$"
 )
@@ -316,13 +318,14 @@ _PUBLIC_QUERY_MODIFIER = re.compile(
 
 def _public_text_query_terms(query: str) -> list[str]:
     words = []
-    for word in _PUBLIC_QUERY_WORD.findall(unicodedata.normalize("NFKC", query).lower()):
+    for word in _PUBLIC_QUERY_WORD.findall(unicodedata.normalize("NFKC", search_period.without_time_expression(query)).lower()):
         if _PUBLIC_QUERY_FILLER.fullmatch(word):
             continue
         if local_vision.is_public_object_name(word):
             words.append(word)
             continue
-        stem = re.sub(r"(?:에서|에는|으로|이나|하고|처럼|을|를|은|는|이|가|에|와|과|도)$", "", word)
+        name = name_terms.person_name(word)
+        stem = name if name and name != word else re.sub(r"(?:에서|에는|으로|이나|하고|처럼|을|를|은|는|이|가|에|와|과|도)$", "", word)
         if len(stem) >= 2:
             words.append(stem)
         elif len(word) >= 2 or word in {"책", "키", "컵"}:
@@ -353,7 +356,7 @@ def text_signal_score(item: dict, criteria: dict[str, list[str]], keyword: str) 
     terms = []
     for key in ("include", "any", "prefer", "imageFeatures"):
         terms.extend(criteria.get(key, []))
-    terms.extend(token for token in re.split(r"\s+", keyword.lower()) if len(token) >= 2)
+    terms.extend(token for token in re.split(r"\s+", search_period.without_time_expression(keyword).lower()) if len(token) >= 2)
     terms = list(dict.fromkeys(terms))
     name = str(item.get("name") or "").lower()
     subject = str(item.get("subject") or "").lower()
@@ -468,6 +471,7 @@ def _cached_period_page(source: str, params: dict[str, str], page: int) -> dict:
 def _period_candidates(
     period: dict, filters: dict | None, category: dict[str, str], cursor: dict | None,
     on_page: Callable[[list[dict]], None] | None = None,
+    *, reference_category: str = "",
 ) -> dict:
     # 매 요청에서 출처별 한 페이지를 진행한다. 우선 분류가 전체 날짜 조회를 막지 않는다.
     date_params = {"START_YMD": period["from"].replace("-", ""), "END_YMD": period["to"].replace("-", "")}
@@ -488,6 +492,14 @@ def _period_candidates(
     pages = dict(cursor.get("pages", {})) if cursor and cursor.get("scope") == scope else {}
     signatures = dict(cursor.get("pageSignatures") or {}) if cursor and cursor.get("scope") == scope else {}
     sizes = dict(cursor.get("pageSizes") or {}) if cursor and cursor.get("scope") == scope else {}
+    # Photo-derived priority is an independent lane, which may arrive after broad page 1.
+    reference_params = lostfound_codes.category_params(reference_category)
+    reference = [{**params, **reference_params} for params in broad] if reference_params and not priority else []
+    if not cursor or cursor.get("referenceCategory") != reference_category:
+        for storage in (pages, signatures, sizes):
+            for key in list(storage):
+                if key.startswith("reference:"):
+                    del storage[key]
     seen: set[str] = set()
     sources: dict[str, list[dict]] = {source: [] for source in SOURCES}
     photo_priority: list[str] = []
@@ -497,7 +509,7 @@ def _period_candidates(
 
     with ThreadPoolExecutor(max_workers=min(4, config.BROWSE_MAX_WORKERS)) as executor:
         jobs = {}
-        for kind, group in (("priority", priority), ("broad", broad)):
+        for kind, group in (("priority", priority), ("reference", reference), ("broad", broad)):
             for source in SOURCES:
                 for index, params in enumerate(group):
                     key = f"{kind}:{source}:{index}"
@@ -528,7 +540,7 @@ def _period_candidates(
                                "code": "lostfound_page_shape_changed", "message": "공개 API의 페이지 응답 범위가 달라졌어요."})
                 continue
             sizes[key] = actual_size
-            if key.startswith(("broad:", "priority:")) and result["items"]:
+            if result["items"]:
                 signature = hashlib.sha256(json.dumps(sorted(item["id"] for item in result["items"])).encode()).hexdigest()
                 if number > 1 and signatures.get(key) == signature:
                     errors.append({"source": source, "page": number, "lane": key.split(":")[0], "code": "lostfound_repeated_page",
@@ -546,7 +558,7 @@ def _period_candidates(
             sources[source].extend(new_items)
             if on_page:
                 on_page(new_items)
-            if key.startswith("priority:"):
+            if key.startswith(("priority:", "reference:")):
                 photo_priority.extend(item["id"] for item in items if item.get("imageUrl"))
             records_seen = (number - 1) * actual_size + len(result["items"])
             one_page_sample = key.startswith("priority:") and not key.endswith(":0")
@@ -570,17 +582,53 @@ def _period_candidates(
             "pagesRead": sum(abs(position) - int(position > 0) for position in positions),
             "complete": all(position < 0 for position in positions),
         }
+    reference_pending = any(0 < pages.get(f"reference:{source}:{i}", 1) <= PERIOD_MAX_PAGE
+                            for source in SOURCES for i in range(len(reference)))
     return {
         "bySource": sources,
         "sources": [source for source in SOURCES if source in available],
         "photoPriority": list(dict.fromkeys(photo_priority)),
+        "referencePending": reference_pending,
         "periodRows": period_rows,
         "errors": errors,
         "coverage": {**period, "sources": coverage, "complete": all(value["complete"] for value in coverage.values())},
-        "periodCursor": {"scope": scope, "pages": pages, "pageSignatures": signatures, "pageSizes": sizes},
-        "hasMore": any(0 < pages.get(f"broad:{source}:{i}", 1) <= PERIOD_MAX_PAGE
+        "periodCursor": {"scope": scope, "pages": pages, "pageSignatures": signatures, "pageSizes": sizes,
+                         **({"referenceCategory": reference_category} if reference_category else {})},
+        "hasMore": reference_pending or any(0 < pages.get(f"broad:{source}:{i}", 1) <= PERIOD_MAX_PAGE
                        for source in SOURCES for i in range(len(broad))),
     }
+
+
+def _collect_period_windows(period, filters, category, cursor, query, on_page=None, *, reference_category=""):
+    photo_options = {"reference_category": reference_category} if reference_category else {}
+    if "priorityTo" not in period:
+        return _period_candidates(period, filters, category, cursor, on_page, **photo_options), cursor
+    signature = hashlib.sha256(json.dumps([period, filters, category, query], sort_keys=True).encode()).hexdigest()
+    current = cursor if cursor and cursor.get("dateScope") == signature else None
+    index = (current.get("dateWindow") or 0) if current else 0
+    if current and current.get("dateAdvance"):
+        index += 1
+        current = None
+    active = search_period.continuation_period(period, index)
+    if active is None:
+        active, index, current = period, 0, None
+    active = {**active, "phase": "priority" if index == 0 else "followup"}
+    collected = _period_candidates(active, filters, category, current, on_page, **photo_options)
+    collected["periodCursor"].update(dateScope=signature, dateWindow=index)
+    return collected, current
+
+
+def _finish_period_window(collection: dict) -> None:
+    coverage = collection["coverage"]
+    if "followupThrough" not in coverage:
+        return
+    pending = coverage["to"] < coverage["followupThrough"]
+    complete = coverage["complete"] and not collection["errors"]
+    coverage["followupPending"] = pending
+    collection["periodCursor"]["dateAdvance"] = pending and complete and not collection.get("referencePending", False)
+    # Once the date feed is complete, additional unfiltered name pages cannot improve its coverage.
+    if complete:
+        collection["hasMore"] = pending or collection.get("referencePending", False)
 
 
 def order_period_photos(items: list[dict], priority_ids: list[str], criteria: dict, query: str) -> list[dict]:
@@ -847,7 +895,8 @@ def browse_all(
         period = search_period.resolve_period(filters, hints if has_ai else None, query=cleaned if has_ai else "")
         api_keywords = criteria.get("apiKeywords") or ([cleaned] if cleaned else [])
         preferred = search_period.category_priority((hints or {}).get("itemCategory"), cleaned, api_keywords) if has_ai else {}
-        collection = _period_candidates(period, filters, preferred, period_cursor, on_page)
+        collection, active_cursor = _collect_period_windows(period, filters, preferred, period_cursor, cleaned, on_page)
+        period = {**period, **collection["coverage"]}
         results, errors = collection["bySource"], collection["errors"]
         photo_priority = collection["photoPriority"]
         limit_reached = not collection["coverage"]["complete"]
@@ -856,7 +905,9 @@ def browse_all(
         # Continue the name lane independently of the much larger date lane.
         lookup_page = name_page
         if lookup_page is None:
-            lookup_page = (period_cursor.get("namePage") or 0) if period_cursor else 1
+            lookup_page = (active_cursor.get("namePage") or 0) if active_cursor else 1
+        if period.get("phase") == "followup":
+            lookup_page = 0
         approved = _public_lookup_keywords([*search_intent.approved_public_terms(cleaned), *_direct_name_terms(cleaned)]) if has_ai else []
         if cleaned and lookup_page > 0 and (approved or not has_ai):
             lookup_options = {}
@@ -877,6 +928,7 @@ def browse_all(
             collection["hasMore"] = collection["hasMore"] or bool(collection["_nextNamePage"])
         if cleaned and collection.get("periodCursor") is not None:
             collection["periodCursor"]["namePage"] = collection.get("_nextNamePage", 0)
+        _finish_period_window(collection)
     elif use_codes:
         results, errors, total_reported, pages_scanned, limit_reached = _browse_filtered(
             param_sets, rows, max_pages, visual_need, page_cache, on_page,
@@ -1018,8 +1070,12 @@ def _recent_photo_pages(
 def _public_lookup_keywords(terms: list[str]) -> list[str]:
     # The official name field needs product words, never the raw memory or address.
     words = _PUBLIC_QUERY_WORD.findall(" ".join(terms).lower())
-    return list(dict.fromkeys(word for word in words if word in search_intent.PUBLIC_ENTITIES or local_vision.is_public_object_name(word)
-                              or (len(word) >= 2 and lostfound_codes.is_category_term(word))))[:3]
+    approved = list(dict.fromkeys(word for word in words
+                                  if word in search_intent.PUBLIC_ENTITIES or local_vision.is_public_object_name(word)
+                                  or (len(word) >= 2 and lostfound_codes.is_category_term(word))))
+    if any(local_vision._object_label(word) in {"shirt", "pants"} for word in approved):
+        approved = [word for word in approved if local_vision._object_label(word) != "clothing"]
+    return approved[:3]
 
 
 def search_all(
@@ -1131,9 +1187,35 @@ def search_all(
     }
 
 
+def search_verified_name_lane(
+    knowledge: "SearchKnowledge", subject: "ReviewedSubject", filters: dict, known_ids: set[str],
+    *, outcomes: list[bool] | None = None,
+) -> list[dict]:
+    """One optional page per source, independent of the primary search cursor."""
+    term = knowledge.take_name_lookup(subject)
+    if not term:
+        return []
+    items = {}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        pending = [executor.submit(search, source, term, 1, 40) for source in SOURCES]
+        for worker in pending:
+            try:
+                result = worker.result()
+            except PoliceError:
+                if outcomes is not None:
+                    outcomes.append(False)
+                continue
+            if outcomes is not None:
+                outcomes.append(True)
+            for item in result["items"]:
+                if item["id"] not in known_ids and metadata_pass(item, filters):
+                    items.setdefault(item["id"], item)
+    return list(items.values())
+
+
 def search_in_period(
     keyword: str, page: int, rows: int, hints: dict | None, cursor: dict | None,
-    *, original_query: str, photo_category: str, filters: dict | None,
+    *, original_query: str, photo_category: str, filters: dict | None, reference_category: str = "",
 ) -> dict:
     criteria = _normalize_criteria(hints)
     query = original_query or keyword
@@ -1141,13 +1223,18 @@ def search_in_period(
     keywords = criteria.get("apiKeywords", [])
     terms = _public_text_query_terms(query)
     preferred = search_period.category_priority(photo_category, " ".join(terms), keywords)
-    collected = _period_candidates(period, filters, preferred, cursor)
+    photo_options = {"reference_category": reference_category} if reference_category else {}
+    collected, cursor = _collect_period_windows(period, filters, preferred, cursor, query, **photo_options)
+    period = {**period, **collected["coverage"]}
+    found_region = (filters or {}).get("region", "")
     # Unrecognized free text stays local; the date feed already supplies the broad candidate pool.
-    lookups = _public_lookup_keywords([*search_intent.approved_public_terms(query), *terms, *keywords, keyword])
+    # Public name APIs have no found-region parameter. Use the date/category
+    # region stream and score its descriptions, including records without photos.
+    lookups = [] if found_region or period.get("phase") == "followup" else _public_lookup_keywords([*search_intent.approved_public_terms(query), *terms, *keywords, keyword])
     next_cursor = dict(collected["periodCursor"])
     name_scope = hashlib.sha256(json.dumps([next_cursor["scope"], lookups, rows]).encode()).hexdigest()
     # A saved date-only cursor has never read the new name stream.
-    name_page = 1 if cursor else page
+    name_page = 1 if cursor or period.get("phase") else page
     positions = {}
     if cursor and cursor.get("nameScope") == name_scope and cursor.get("namePage") is not None:
         name_page = cursor["namePage"]
@@ -1166,6 +1253,16 @@ def search_in_period(
     # Query evidence belongs to this request, even when source rows are reused.
     named_items = [dict(item) for item in named.get("items", [])]
     pool = {item["id"]: dict(item) for rows in collected["bySource"].values() for item in rows}
+    if found_region:
+        for item_id, item in list(pool.items()):
+            reported = next((region for region in lostfound_codes.REGION_CODES
+                             if str(item.get("foundPlace") or "").strip().startswith(region)), "")
+            if reported and reported != found_region:
+                del pool[item_id]
+                continue
+            # This value comes from the documented found-region endpoint, not
+            # the custody office. The exact foundPlace may still be missing.
+            item["foundRegion"] = found_region
     if search_intent.clues_for(query):
         for item in [*named_items, *pool.values()]:
             evidence = search_intent.text_evidence(query, item)
@@ -1178,7 +1275,11 @@ def search_in_period(
             for clue in item.get("searchEvidence", [])
         )
 
-    lexical = [item for item in named_items if metadata_pass(item, period) and has_text(item)]
+    # The default date window bounds the broad feed. The name endpoint can
+    # return older, directly relevant records when the user gave no date.
+    unrestricted_names = period["basis"] == "default"
+    name_filters = filters if unrestricted_names else {**(filters or {}), **period}
+    lexical = [item for item in named_items if metadata_pass(item, name_filters) and has_text(item)]
     lexical_ids = {item["id"] for item in lexical}
     priority = set(collected["photoPriority"])
     ordered = sorted(pool.values(), key=lambda item: (
@@ -1187,17 +1288,26 @@ def search_in_period(
         item["foundDate"],
     ), reverse=True)
     photos = order_period_photos(ordered, collected["photoPriority"], criteria, query)
+    reference_params = lostfound_codes.category_params(reference_category) if not query else {}
     context = [
         item for item in ordered if item["id"] not in lexical_ids
-        and has_text(item)
+        and (has_text(item) or reference_params and lostfound_codes.category_params(
+            str(item.get("category") or ""),
+        ).get("PRDT_CL_CD_01") == reference_params["PRDT_CL_CD_01"])
     ]
     errors = [*collected["errors"], *named.get("errors", [])]
+    collected["errors"] = errors
+    if unrestricted_names and named.get("sources"):
+        collected["coverage"]["unrestrictedNameLookup"] = True
+    collected["hasMore"] = collected["hasMore"] or bool(next_cursor["namePage"])
+    collected["periodCursor"] = next_cursor
+    _finish_period_window(collected)
     return {
         "query": keyword, "apiKeywords": named.get("apiKeywords", []), "matched": named.get("matched", 0),
         "sources": [source for source in SOURCES if source in collected["sources"] or source in named.get("sources", [])],
         "items": lexical, "photoItems": photos, "contextItems": context, "errors": errors,
         "periodRows": collected.get("periodRows"),
-        "total": len(lexical) + len(context), "hasMore": collected["hasMore"] or bool(next_cursor["namePage"]),
+        "total": len(lexical) + len(context), "hasMore": collected["hasMore"],
         "scanLimitReached": not collected["coverage"]["complete"] or bool(named.get("scanLimitReached")),
         "coverage": collected["coverage"], "periodCursor": next_cursor,
     }

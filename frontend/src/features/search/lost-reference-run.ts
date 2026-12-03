@@ -10,6 +10,14 @@ export function canUseLostReferenceSearch() {
 }
 
 export const LOST_REFERENCE_BATCH_SIZE = 8
+
+export class LostReferenceUnreadable extends Error {
+  constructor() { super('참고 사진을 읽지 못했어요. 다른 사진을 선택하거나 찾는 물건을 글로 알려 주세요.') }
+}
+
+export function lostReferencePartialMessage(failed: number, usable: number) {
+  return `참고 사진 ${failed}장을 읽거나 분석하지 못했어요. 사용할 수 있는 사진 ${usable}장으로 검색해요.`
+}
 export const LOST_REFERENCE_UNAVAILABLE = '이 환경에서는 참고 사진을 비교할 수 없어요. 사진을 빼고 글로 검색해 주세요.'
 
 export async function verifyLostReferenceDevice(signal: AbortSignal): Promise<string> {
@@ -25,8 +33,38 @@ export async function verifyLostReferenceDevice(signal: AbortSignal): Promise<st
   return status.rankRevision
 }
 
-type ScoredImage = Pick<AiVisualMatchResult, 'imageSimilarity' | 'textSimilarity'>
+type ScoredImage = Pick<AiVisualMatchResult, 'imageSimilarity' | 'textSimilarity' | 'referenceSupport'>
 type PublicPhoto = { id: string; imageUrl: string }
+type DeviceComparison = { results?: AiVisualMatchResult[]; rankRevision?: string }
+const DEVICE_RETRY_DELAYS = [350, 900, 2000, 4000]
+
+function waitForDevice(milliseconds: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted()
+    const cancel = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }, milliseconds)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+async function requestDeviceComparison(input: object, signal: AbortSignal): Promise<DeviceComparison> {
+  for (const delay of DEVICE_RETRY_DELAYS) {
+    try {
+      return await requestGalleryModel('lost-reference-local', signal, input) as DeviceComparison
+    } catch (error) {
+      if (!(error instanceof Error && 'status' in error && error.status === 429)) throw error
+      await waitForDevice(delay, signal)
+    }
+  }
+  return await requestGalleryModel('lost-reference-local', signal, input) as DeviceComparison
+}
+
 const withReferenceDeadline = (own: AbortSignal, outer: AbortSignal) => searchSignal(AbortSignal.any([own, outer]), PUBLIC_BATCH_TIMEOUT)
 
 /** Retains only the selected input and public scores for one visible search. */
@@ -37,9 +75,16 @@ export class LostReferenceRun {
   private revision: string | null = null
   private browser: BrowserReferenceRank | null = null
   private files: File[]
+  private readonly selectedCount: number
+  private usableCount: number | null = null
+
+  get referenceCounts() {
+    return this.usableCount === null ? null : { failed: this.selectedCount - this.usableCount, usable: this.usableCount }
+  }
 
   constructor(readonly recordId: string, readonly scope: string, readonly sourceKey: string, files: readonly File[]) {
     this.files = [...files]
+    this.selectedCount = files.length
   }
 
   get active() { return !this.controller.signal.aborted }
@@ -53,7 +98,34 @@ export class LostReferenceRun {
     this.scores.clear()
   }
 
-  private async compareInBrowser(query: string, candidates: { id: string; image: string }[], signal: AbortSignal) {
+  private referenceThumbnails() {
+    return this.thumbnails ??= Promise.allSettled(this.files.map(file => makeThumbnail(file))).then(decoded => {
+      this.controller.signal.throwIfAborted()
+      this.files = []
+      const photos = decoded.flatMap(entry => entry.status === 'fulfilled' ? [entry.value] : [])
+      this.usableCount = photos.length
+      return photos
+    })
+  }
+
+  async inferCategory(signal: AbortSignal): Promise<string> {
+    const deadline = searchSignal(AbortSignal.any([signal, this.controller.signal]), 15000)
+    const revision = await verifyLostReferenceDevice(deadline)
+    if (revision === browserModelRevision) {
+      const { BrowserReferenceRank } = await import('./browser-reference-rank')
+      deadline.throwIfAborted()
+      const analysis = this.browser ??= new BrowserReferenceRank()
+      return analysis.inferCategory(this.files, deadline)
+    }
+    const references = await this.referenceThumbnails()
+    if (!references.length) return ''
+    const result = await requestGalleryModel('lost-reference-category', deadline, { references }) as {
+      category?: string; rankRevision?: string
+    }
+    return result.rankRevision === revision ? result.category ?? '' : ''
+  }
+
+  private async browserRank(query: string, signal: AbortSignal) {
     const { BrowserReferenceRank } = await import('./browser-reference-rank')
     signal.throwIfAborted()
     const analysis = this.browser ??= new BrowserReferenceRank()
@@ -63,7 +135,9 @@ export class LostReferenceRun {
     }
     signal.addEventListener('abort', abort, { once: true })
     try {
-      return await analysis.compare(query, this.files, candidates, signal)
+      const context = await analysis.prepare(query, this.files, signal)
+      this.usableCount = context.references.length
+      return analysis
     } catch (error) {
       abort()
       throw error
@@ -78,22 +152,14 @@ export class LostReferenceRun {
     if (!this.revision) this.revision = await verifyLostReferenceDevice(signal)
     signal.throwIfAborted()
     const browser = this.revision === browserModelRevision
-    if (!browser && !this.thumbnails) {
-      this.thumbnails = Promise.allSettled(this.files.map(makeThumbnail)).then(decoded => {
-        this.controller.signal.throwIfAborted()
-        this.files = []
-        const photos = decoded.flatMap(entry => entry.status === 'fulfilled' ? [entry.value] : [])
-        if (photos.length !== decoded.length || !photos.length) {
-          throw new Error('참고 사진을 읽지 못했어요. 사진을 다시 선택해 주세요.')
-        }
-        return photos
-      })
-    }
+    const thumbnails = browser ? null : this.referenceThumbnails()
     const pending = new Map(candidates.filter(photo => !this.scores.has(photo.imageUrl)).map(photo => [photo.imageUrl, photo.id]))
     const failures: Record<string, PhotoFailure> = {}
     if (pending.size) {
-      const references = browser ? null : await this.thumbnails
+      const references = await thumbnails
+      const analysis = browser ? await this.browserRank(query, signal) : null
       signal.throwIfAborted()
+      if (!this.usableCount) throw new LostReferenceUnreadable()
       // This request contains only the URLs of public records. The device request is separate.
       const publicReply = await fetch('/api/lostfound/photos/local-thumbnails', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit',
@@ -109,11 +175,11 @@ export class LostReferenceRun {
       const pairs = [...pending].filter(([url]) => /^data:image\/jpeg;base64,/.test(photos?.[url] ?? ''))
       if (pairs.length) {
         const batch = pairs.map(([url, id]) => ({ id, image: photos[url] }))
-        const checked = browser
-          ? await this.compareInBrowser(query, batch, signal)
-          : await requestGalleryModel('lost-reference-local', signal, {
+        const checked = analysis
+          ? await analysis.compare(query, this.files, batch, signal)
+          : await requestDeviceComparison({
             query: query.slice(0, 300), references, candidates: batch,
-          }) as { results?: AiVisualMatchResult[]; rankRevision?: string }
+          }, signal)
         signal.throwIfAborted()
         if (checked?.rankRevision !== this.revision || !Array.isArray(checked.results)) {
           this.release()
@@ -124,6 +190,8 @@ export class LostReferenceRun {
           const url = urls.get(result.id)
           if (!url || !Number.isFinite(result.imageSimilarity)) continue
           this.scores.set(url, { imageSimilarity: result.imageSimilarity,
+            ...(result.referenceSupport === 'frame' || result.referenceSupport === 'pattern'
+              ? { referenceSupport: result.referenceSupport } : {}),
             ...(Number.isFinite(result.textSimilarity) ? { textSimilarity: result.textSimilarity } : {}) })
         }
       }

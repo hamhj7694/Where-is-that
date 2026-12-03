@@ -24,10 +24,10 @@ export class GalleryModelChanged extends Error {
   }
 }
 
-export async function makeThumbnail(file: Blob): Promise<string> {
+export async function makeThumbnail(file: Blob, maxSize = THUMBNAIL_SIZE, quality = 0.86): Promise<string> {
   const bitmap = await createImageBitmap(file)
   try {
-    const scale = Math.min(1, THUMBNAIL_SIZE / Math.max(bitmap.width, bitmap.height))
+    const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(bitmap.width * scale))
     canvas.height = Math.max(1, Math.round(bitmap.height * scale))
@@ -36,7 +36,7 @@ export async function makeThumbnail(file: Blob): Promise<string> {
     context.fillStyle = '#fff'
     context.fillRect(0, 0, canvas.width, canvas.height)
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    return canvas.toDataURL('image/jpeg', 0.86)
+    return canvas.toDataURL('image/jpeg', quality)
   } finally {
     bitmap.close()
   }
@@ -53,7 +53,7 @@ export async function requestGalleryModel(path: string, signal: AbortSignal, inp
   if (response.ok) return body
   const detail = body && typeof body === 'object' && 'detail' in body ? body.detail : null
   const message = detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string' ? detail.message : ''
-  throw new Error(message || DEVICE_UNAVAILABLE)
+  throw Object.assign(new Error(message || DEVICE_UNAVAILABLE), { status: response.status })
 }
 
 export function canUseLocalPhotoDevice(): boolean {

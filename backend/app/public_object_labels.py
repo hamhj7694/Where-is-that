@@ -46,7 +46,16 @@ authorization of the copyright holder.
 SPDX-License-Identifier: Unicode-3.0
 """
 
+MECHANICAL_OBJECT_LABELS = {
+    "너트": "metal nut",
+    "와셔": "washer",
+    "워셔": "washer",
+    "볼트": "bolt",
+    "나사": "screw",
+}
+
 OBJECT_LABELS = {
+    **MECHANICAL_OBJECT_LABELS,
     "가락신": "thong sandal",
     "가면": "performing arts",
     "가위": "scissors",

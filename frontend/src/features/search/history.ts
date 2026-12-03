@@ -1,8 +1,8 @@
 import { snapshotSearchDraft, validateSearch, type GallerySource, type SearchDraft, type SearchMode } from './model'
-import { AI_GALLERY_RANK_LIMIT, combineGalleryQuery, createGalleryAssistantState, galleryRankSignature, galleryResultItems, sortGalleryByRank, uniqueGalleryItems, type GalleryAssistantState, type GalleryRankMap } from './gallery-search-model'
+import { AI_GALLERY_RANK_LIMIT, GALLERY_CHANNELS, combineGalleryQuery, createGalleryAssistantState, galleryRankSignature, galleryResultItems, sortGalleryByRank, uniqueGalleryItems, type GalleryAssistantState, type GalleryRankMap, type GallerySearchChannel } from './gallery-search-model'
 import { findIdenticalGalleryFiles } from './gallery-deduplication'
 import { localPhotoId } from '../workspace/data'
-import type { AiContextRankedCandidate, AiVisualMatchResult } from './ai-search-api'
+import type { AiContextRankedCandidate, AiVisualMatchResult, PhotoFailure } from './ai-search-api'
 import type { FoundItem, PublicPeriodCursor, PublicSearchCoverage } from './lostfound-api'
 
 // Keep the submitted input/source separate from later edits.
@@ -28,6 +28,7 @@ export interface LostResultsSnapshot {
   keyword: string
   hintsKey: string
   requestKey?: string
+  candidateViewGeneration?: number
   params: string
   raw: FoundItem[]
   photoRaw?: FoundItem[]
@@ -43,6 +44,8 @@ export interface LostResultsSnapshot {
   partial: boolean
   rank?: { scope: string; results: AiContextRankedCandidate[] }
   visual?: { scope: string; searchKey?: string; results: AiVisualMatchResult[]; source: 'vision-model' | 'multimodal' }
+  textPhotoPaused?: boolean
+  textPhotoFailures?: [string, { reason: PhotoFailure; attempts: number }][]
   textScores?: [string, number][]
   /** 새로고침에서 신규 여부를 판단할 기준 id 목록. */
   baselineIds: string[]
@@ -85,7 +88,12 @@ export function readLostResultsSnapshot(key: string): LostResultsSnapshot | null
 
 export function clearLostResultsSnapshot(key: string): void {
   if (typeof window === 'undefined') return
-  try { window.localStorage.removeItem(LOST_RESULTS_KEY + key) } catch { /* 무시 */ }
+  try {
+    const prefix = LOST_RESULTS_KEY + key + ':found:'
+    const regional = Object.keys(window.localStorage).filter(stored => stored.startsWith(prefix))
+    for (const stored of regional) window.localStorage.removeItem(stored)
+    window.localStorage.removeItem(LOST_RESULTS_KEY + key)
+  } catch { /* 무시 */ }
 }
 
 export interface GalleryRankSnapshot {
@@ -93,6 +101,7 @@ export interface GalleryRankSnapshot {
   ranking: GalleryRankMap
   descriptions: string[]
   count: number
+  displayed?: Record<GallerySearchChannel, string[]>
   coverage?: {
     failedIds: string[]
     exactIds: string[]
@@ -129,10 +138,16 @@ export function resolveGalleryRank(
   if (!entries.length && !exactIds.length) return null
   const savedFailedIds = Array.isArray(snapshot.coverage?.failedIds) ? snapshot.coverage.failedIds : []
   const rankedIds = new Set(entries.map(([id]) => id))
+  const availableIds = new Set([...rankedIds, ...exactIds])
+  const savedOrder = snapshot.displayed
+  const displayed = savedOrder && Object.fromEntries(GALLERY_CHANNELS.map(channel => [
+    channel, Array.isArray(savedOrder[channel]) ? [...new Set(savedOrder[channel].filter(id => availableIds.has(id)))] : [],
+  ])) as GalleryRankSnapshot['displayed']
   const state = snapshot.coverage?.state === 'stopped' ? 'stopped'
     : entries.length < candidateIds.length || snapshot.coverage?.state === 'partial' ? 'partial' : 'complete'
   return {
     signature, ranking: Object.fromEntries(entries), count: entries.length,
+    displayed,
     descriptions: Array.isArray(snapshot.descriptions) ? snapshot.descriptions.filter(text => typeof text === 'string') : [],
     ...((snapshot.coverage || state === 'partial') && {
       coverage: {

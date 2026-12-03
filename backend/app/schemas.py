@@ -150,17 +150,21 @@ class DeleteAccountRequest(BaseModel):
 
 
 class PeriodCursor(BaseModel):
+    dateScope: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    dateWindow: int | None = Field(default=None, ge=0, le=60000)
+    dateAdvance: bool | None = None
     scope: str = Field(pattern=r"^[a-f0-9]{64}$")
+    referenceCategory: str | None = Field(default=None, max_length=20)
     nameScope: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     namePage: int | None = Field(default=None, ge=0, le=LOSTFOUND_SEARCH_MAX_PAGES)
     namePages: dict[Annotated[str, Field(pattern=r"^(police|portal):[0-2]$")],
                     Annotated[int, Field(ge=0, le=LOSTFOUND_SEARCH_MAX_PAGES)]] | None = Field(default=None, max_length=6)
-    pageSignatures: dict[Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
+    pageSignatures: dict[Annotated[str, Field(pattern=r"^(broad|priority|reference):(police|portal):[0-9]{1,2}$")],
                          Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] | None = Field(default=None, max_length=64)
-    pageSizes: dict[Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
+    pageSizes: dict[Annotated[str, Field(pattern=r"^(broad|priority|reference):(police|portal):[0-9]{1,2}$")],
                     Annotated[int, Field(ge=1, le=100)]] | None = Field(default=None, max_length=64)
     pages: dict[
-        Annotated[str, Field(pattern=r"^(broad|priority):(police|portal):[0-9]{1,2}$")],
+        Annotated[str, Field(pattern=r"^(broad|priority|reference):(police|portal):[0-9]{1,2}$")],
         Annotated[int, Field(ge=-9999, le=10000)],
     ] = Field(default_factory=dict, max_length=64)
 
@@ -182,10 +186,12 @@ class LostFoundSearchRequest(BaseModel):
     originalQuery: str = Field(default="", max_length=300)
     photoSearch: bool = False
     photoCategory: str = Field(default="", max_length=100)
+    referenceCategory: str = Field(default="", max_length=20)
     periodSearch: bool = False
     periodCursor: PeriodCursor | None = None
     fromDate: str = Field(default="", max_length=10)
     toDate: str = Field(default="", max_length=10)
+    foundRegion: str = Field(default="", max_length=10)
 
     @model_validator(mode="after")
     def validate_search_input(self) -> LostFoundSearchRequest:
@@ -254,6 +260,7 @@ class FoundItem(BaseModel):
     id: str
     searchEvidence: list[dict] | None = None
     searchContextScore: float | None = None
+    foundRegion: str | None = None
     source: Literal["police", "portal"]
     atcId: str
     fdSn: str

@@ -1,0 +1,5 @@
+# Large local model weights; current production search path does not invoke this file.
+/mobileclip_blt.ts
+
+# Redundant historical master bundles are preserved locally and recoverable from the package history archive.
+/design_packages/archive/master_packages/*.zip

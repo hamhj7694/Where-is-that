@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { ArrowRight, MessageSquare } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { GALLERY_CHANNELS, GALLERY_PREVIEW_LIMIT, createGalleryAssistantState, galleryPreviewItems, galleryRankSignature, uniqueGalleryItems, type GalleryAssistantState, type GallerySearchChannel } from '../search/gallery-search-model'
-import { captureResultAnchor, type ResultAnchor } from '../motion/loading-exit'
+import { captureResultAnchor, moveWithAnchor, type ResultAnchor } from '../motion/loading-exit'
+import { useSearchRankProtection } from '../motion/useSearchNavigation'
 import { SearchMotion, SearchWaitStopped } from '../motion/SearchMotion'
 import { browserGalleryEnabled, supportsBrowserPhotoModel } from '../search/browser-photo-model'
 import { referenceColorIntent } from '../search/browser-reference-intent'
@@ -17,6 +18,9 @@ import { localPhotoId, photoFromFile, type AppPhoto } from './data'
 import { AiSearching, DemoNotice, EmptyState, PageHeading, Pagination, PhotoImage, ResultChannelLabel, RetryButton } from './components'
 import GallerySearchAssistant from './GallerySearchAssistant'
 import { useRecentVisit } from '../discovery/RecentViews'
+import { ResultReadBadge, useResultCardRead } from './ReadResultCards'
+import { useResultCardReadIds } from './ReadResultCards'
+import { SearchCandidateInbox } from './SearchCandidateInbox'
 import AiQueryOptimizer from './AiQueryOptimizer'
 import GalleryQuerySummary from './GalleryQuerySummary'
 import Modal from '../../components/Modal'
@@ -45,9 +49,9 @@ interface Props extends GallerySearchActions {
 }
 
 const channelCopy = {
-  combined: { title: '추천 사진', description: '입력한 단서와 비슷한 사진이에요. 찾는 사진이 맞는지 확인해 주세요.', more: '추천 사진 더보기' },
+  combined: { title: '추천 사진', description: '입력한 단서로 비교한 후보예요.', more: '추천 사진 더보기' },
   image: { title: '닮은 사진', description: '참고 사진과 닮은 특징을 먼저 보여줘요.', more: '닮은 사진 더보기' },
-  context: { title: '설명이 잘 맞는 사진', description: '적어둔 내용과 잘 맞는 사진을 먼저 보여줘요.', more: '잘 맞는 사진 더보기' },
+  context: { title: '설명으로 비교한 사진', description: '입력한 설명과 비교해 가까운 순서로 보여줘요.', more: '설명 비교 결과 더보기' },
 } as const
 
 function textForChannel(which: GallerySearchChannel, hasReference: boolean, hasQuery: boolean) {
@@ -90,10 +94,14 @@ function stateFor(params: URLSearchParams, channel: GallerySearchChannel): Chann
   return 'preview'
 }
 
-function GalleryResultCard({ photo, to, exactMatch, score }: { photo: AppPhoto; to: string; exactMatch: boolean; score?: number }) {
-  return <Link className="gallery-result-card" to={to} aria-label={photo.name + ' 이미지 보기' + (exactMatch ? ' · 참고 사진과 같은 이미지' : '')}
+function GalleryResultCard({ photo, to, exactMatch, score, added = false }: { photo: AppPhoto; to: string; exactMatch: boolean; score?: number; added?: boolean }) {
+  const { read, activate } = useResultCardRead('gallery:' + photo.id)
+  return <Link className="gallery-result-card" to={to} onClick={activate} onAuxClick={activate}
+    aria-label={photo.name + ' 이미지 보기' + (exactMatch ? ' · 참고 사진과 같은 이미지' : '') + (read ? ' · 읽음' : '')}
+    data-gallery-match={exactMatch ? 'same-file' : 'similarity-candidate'}
     data-rank-score={score} data-rank-basis={import.meta.env.DEV && exactMatch ? '동일 파일 우선' : undefined}>
     <div className="gallery-result-card__image"><PhotoImage photo={photo} /></div>
+    {read ? <ResultReadBadge /> : added && <span className="result-card__badge found-card__added">추가됨</span>}
     <div className="gallery-result-card__caption"><strong title={photo.name}>{photo.name}</strong>
       {exactMatch ? <span className="gallery-result-card__match">참고 사진과 같은 이미지</span> : <span>{photo.kind === 'screenshot' ? '스크린샷' : '사진'}</span>}
     </div>
@@ -125,8 +133,8 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
   const resultAnchor = useRef<ResultAnchor | undefined>(undefined)
   const rankAnchor = useRef<ResultAnchor | undefined>(undefined)
   const subscribe = useCallback((notify: () => void) => gallerySearchSession.subscribe(() => {
+    if (!restoringScroll.current) rankAnchor.current ??= captureResultAnchor(resultSurface.current)
     if (gallerySearchSession.isProtected()) {
-      rankAnchor.current ??= captureResultAnchor(resultSurface.current)
       const nextRun = gallerySearchSession.getSnapshot()
       if (nextRun && nextRun.analysis !== 'running' && !nextRun.hashPending) resultAnchor.current = rankAnchor.current
     }
@@ -140,6 +148,8 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
   const rankSignature = galleryRankSignature(draft.query, referenceId, candidateIds)
   const rankKey = JSON.stringify([galleryScope, recordId, rankSeed, rankSignature])
   const run = current?.key === rankKey ? current : null
+  const protectedView = useRef(gallerySearchSession.isProtected())
+  const protect = useSearchRankProtection(resultSurface, protectedView, rankKey, () => undefined, gallerySearchSession.protect)
   useLayoutEffect(() => {
     if (!galleryScope || !candidates.length || (!hasQuery && !referencePhoto)) return
     if (gallerySearchSession.getSnapshot()?.key === rankKey) return
@@ -159,9 +169,7 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
   useLayoutEffect(() => {
     const anchor = rankAnchor.current
     rankAnchor.current = undefined
-    if (!anchor?.element.isConnected) return
-    const delta = anchor.element.getBoundingClientRect().top - anchor.top
-    if (Math.abs(delta) > 0.55) window.scrollBy({ top: delta, behavior: 'instant' })
+    moveWithAnchor(anchor)
   }, [run])
   const ranking = run?.ranking
   const exactMatches = run?.exact ?? noExactMatches
@@ -169,8 +177,11 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
   const failedCount = run?.failed.size ?? 0
   const unreadCount = Math.max(0, candidates.length - rankedCount - failedCount)
   const hasResults = !!run?.displayed.combined.length
+  const readCardIds = useResultCardReadIds()
   const rankBusy = run?.analysis === 'running'
   const exactBusy = run?.hashPending
+  const unconfirmed = run?.analysis === 'complete' && !exactBusy && hasResults && exactMatches.size === 0
+  const reviewDescription = '일치 여부를 확인해 주세요. 아래는 검색 단서와 비교한 유사 후보예요.'
   const searching = rankBusy || (exactBusy && run?.attempt !== 0)
   const stopped = run?.analysis === 'stopped'
   const retryable = run?.analysis === 'error' || run?.analysis === 'partial'
@@ -200,10 +211,6 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
     const remember = () => {
       if (restoringScroll.current) return
       scrollPositions.set(pageKey, window.scrollY)
-      const section = resultSurface.current?.getBoundingClientRect()
-      if (window.scrollY > 0 && section && section.top < window.innerHeight - 40 && section.bottom > 40) {
-        gallerySearchSession.protect()
-      }
     }
     window.addEventListener('scroll', remember, { passive: true })
     return () => { cancelAnimationFrame(frame); cancelAnimationFrame(restoreFrame); window.removeEventListener('scroll', remember) }
@@ -266,6 +273,25 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
     const next = new URLSearchParams(params); next.set('page', String(nextPage)); setParams(next)
   }
 
+  function renderCandidateInbox(which: GallerySearchChannel) {
+    const latest = (run?.latest[which] ?? []).flatMap(photoId => {
+      const photo = photosById.get(photoId)
+      return photo ? [photo] : []
+    })
+    const displayed = run?.displayed[which] ?? []
+    const displayedSet = new Set(displayed)
+    const isAdded = (id: string) => !displayedSet.has(id)
+    const added = latest.filter(photo => isAdded(photo.id))
+    const unread = added.filter(photo => !readCardIds.has('gallery:' + photo.id)).length
+    const text = textForChannel(which, !!draft.photo, hasQuery)
+    const axis = which === 'combined' ? 'score' : which === 'image' ? 'imageSimilarity' : 'contextRelevance'
+    return <SearchCandidateInbox key={which + ':' + rankKey} title={text.title + ' 새 후보'} addedItems={added} latestItems={latest} unreadCount={unread}
+      rankChanged={latest.some((photo, index) => photo.id !== displayed[index])} itemKey={photo => photo.id}
+      renderItem={photo => <GalleryResultCard key={photo.id} photo={photo} to={photoLink(photo, which)}
+        exactMatch={exactMatches.has(photo.id)} score={import.meta.env.DEV ? ranking?.[photo.id]?.[axis] : undefined}
+        added={isAdded(photo.id)} />} />
+  }
+
   useRecentVisit('result', !!recordId && !!gallery && (rankedCount > 0 || exactMatches.size > 0) && !searching && !stopped)
   if (fromHistory && !galleryFiles?.length) return <main id="main-content" className="content-workspace">
     <PageHeading title="찾은 이미지" back={{ to: '/history', label: '찾은 기록으로' }} />
@@ -287,9 +313,16 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
     const page = Math.min(totalPages, Math.max(1, Math.floor(Number(params.get('page')) || 1)))
     const shown = full ? ranked.slice((page - 1) * 12, page * 12) : galleryPreviewItems(ranked)
     return <section className={'gallery-result-section' + (!full && which !== 'combined' ? ' gallery-result-section--secondary' : '')} key={which} aria-labelledby={panelId + '-' + which}>
-      {full ? <h2 className="visually-hidden" id={panelId + '-' + which}>{text.title}</h2>
-        : <div className="gallery-result-section__heading"><ResultChannelLabel channel={which} id={panelId + '-' + which} title={text.title} description={text.description} />
-          {state === 'preview' && ranked.length > GALLERY_PREVIEW_LIMIT && <Link className="gallery-result-section__more" to={linkTo(which)} aria-label={text.more}>더 보기<ArrowRight aria-hidden="true" /></Link>}
+      {full ? <><h2 className="visually-hidden" id={panelId + '-' + which}>{text.title}</h2>
+        {unconfirmed && <p className="field__help">{reviewDescription}</p>}</>
+        : <div className="gallery-result-section__heading"><ResultChannelLabel channel={which} id={panelId + '-' + which} title={text.title}
+            description={which === 'combined' && unconfirmed ? reviewDescription : text.description} />
+          <div className="gallery-result-section__actions">
+            {renderCandidateInbox(which)}
+            {state === 'preview' && ranked.length > GALLERY_PREVIEW_LIMIT
+              ? <Link className="gallery-result-section__more" to={linkTo(which)} aria-label={text.more}>더 보기<ArrowRight aria-hidden="true" /></Link>
+              : <span className="gallery-result-section__more-slot" aria-hidden="true" />}
+          </div>
         </div>}
       {state === 'error' ? <EmptyState title="결과를 불러오지 못했어요" description="다른 결과를 살펴보거나 다시 시도해 주세요." error><RetryButton onClick={() => retry(which)} /></EmptyState>
         : state === 'loading' ? <AiSearching compact label="사진을 골라보고 있어요" />
@@ -304,15 +337,19 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
   }
 
   const assistantToggle = <button type="button" className="button button--secondary" ref={toggle} aria-controls={panelId} aria-expanded={open} disabled={!!editor} onClick={() => showAssistant(!open)}><MessageSquare aria-hidden="true" />{open ? '도우미 접기' : '검색 도우미'}</button>
+  const pageActions = channel || wide ? <div className="gallery-results__page-actions">
+    {channel && renderCandidateInbox(channel)}
+    {wide && assistantToggle}
+  </div> : undefined
   const renderQuerySummary = (action?: ReactNode, feedback?: ReactNode) => <GalleryQuerySummary
     key={draft.query + ':' + (draft.photo ? localPhotoId(draft.photo) : 'text')} draft={draft} editButtonRef={editButton}
     onEdit={startEditing} onSearch={query => commitSearch({ ...draft, query })} secondaryAction={action} feedback={feedback} />
   return <div className={'gallery-search-shell' + (wide && open ? ' gallery-search-shell--open' : '')}><main id="main-content" className="content-workspace gallery-results" onClickCapture={event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0 || !(event.target instanceof Element)) return
     const link = event.target.closest('a')
-    if (link) rememberScroll(link)
+    if (link) rememberScroll(link.closest('dialog') ? undefined : link)
   }}>
-    <PageHeading title={channel ? textForChannel(channel, !!draft.photo, hasQuery).title : '찾은 이미지'} back={channel ? { to: linkTo(), label: '찾은 이미지로' } : fromHistory ? { to: '/history', label: '찾은 기록으로' } : undefined} action={wide ? assistantToggle : undefined} />
+    <PageHeading title={channel ? textForChannel(channel, !!draft.photo, hasQuery).title : '찾은 이미지'} back={channel ? { to: linkTo(), label: '찾은 이미지로' } : fromHistory ? { to: '/history', label: '찾은 기록으로' } : undefined} action={pageActions} />
     <div className="result-search-tools">
       {editor ? <div className="gallery-query-editor"><SearchComposer mode="gallery" draft={editor.draft} error={editorError} textareaRef={editorInput} initialAttachmentOpen={editor.photoEdit} submitLabel="다시 검색"
         onDraft={patch => { setEditor(previous => previous ? { ...previous, draft: { ...previous.draft, ...patch } } : previous); setEditorError('') }} onSubmit={commitEditing} onError={setEditorError}
@@ -325,40 +362,34 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
         {referenceDescriptions.map((description, index) => <p key={index}>{description}</p>)}
       </details>}
       <p role="status" className="visually-hidden">{editNotice}</p>
-      {retryable && <div className="result-search-tools__error">
-        <p className="form-error" role="alert">{rankError || (failedCount
-          ? '일부 사진을 분석하지 못했어요. 파일을 옮겼다면 사진이나 폴더를 다시 연결해 주세요.'
-          : '아직 분석하지 않은 사진이 있어요. 확인한 사진을 보거나 분석을 다시 시작할 수 있어요.')}</p>
-        <button type="button" className="button button--secondary" onClick={gallerySearchSession.retry}>
-          {run.restartRequired ? '전체 사진 다시 분석' : '사진 분석 다시 시도'}
-        </button>
-      </div>}
     </div>
     <div className="gallery-results__toolbar"><p>{gallery.name} · {gallery.files.length.toLocaleString('ko-KR')}장</p>
       {!wide && assistantToggle}
     </div>
-    {(searching || exactBusy || retryable || stopped) && <DemoNotice><span role="status">
+    <DemoNotice><span role="status">
       {exactBusy && !rankBusy && '같은 파일 확인 중 · '}
       {`분석 완료 ${formatPhotoCount(rankedCount)}`}
       {failedCount > 0 && ` · 실패 ${formatPhotoCount(failedCount)}`}
       {unreadCount > 0 && ` · 미분석 ${formatPhotoCount(unreadCount)}`}
-    </span></DemoNotice>}
-    <SearchMotion key={rankKey + ':' + (run?.attempt ?? 0)} pending={!!searching} partial={hasResults}
+    </span></DemoNotice>
+    <SearchMotion key={rankKey} pending={!!searching} partial={hasResults}
+      autoScrollKey={!channel && run?.attempt ? rankKey : undefined} continuing={hasResults && (run?.attempt ?? 0) > 1}
       kind="gallery" results={resultSurface} anchor={resultAnchor} onStop={stopWaiting} />
     <div className="gallery-results__sections" ref={resultSurface}
-      onFocusCapture={event => { if ((event.target as HTMLElement).closest('.gallery-result-section')) gallerySearchSession.protect() }}
-      onPointerDownCapture={event => { if ((event.target as HTMLElement).closest('a, button, input')) gallerySearchSession.protect() }}>
-      {run?.updateAvailable && <div className="gallery-rank-update">
-        <span role="status" className="visually-hidden">{searching ? '새 사진이 추가됐어요.' : '검색이 끝났어요.'}</span>
-        <button type="button" className="button button--secondary" onClick={() => {
-          gallerySearchSession.applyLatest()
-          requestAnimationFrame(() => resultSurface.current?.querySelector<HTMLElement>('.gallery-result-card')?.focus({ preventScroll: true }))
-        }}>{searching ? '최신 순위 반영' : '최종 순위 보기'}</button>
-      </div>}
+      onFocusCapture={event => { if ((event.target as HTMLElement).closest('.gallery-result-section')) protect() }}
+      onPointerDownCapture={event => { if ((event.target as HTMLElement).closest('a, button, input')) protect() }}>
       {stopped && <SearchWaitStopped onRetry={gallerySearchSession.retry} retained={hasResults} />}
       {(hasResults || (!!run && !searching && !retryable && !stopped))
         && (channel ? renderChannel(channel, true) : GALLERY_CHANNELS.map(which => renderChannel(which)))}
     </div>
+    {retryable && <div className="result-search-tools__error">
+      <p className="form-error" role="alert">{rankError || (failedCount
+        ? '일부 사진을 분석하지 못했어요. 파일을 옮겼다면 사진이나 폴더를 다시 연결해 주세요.'
+        : '아직 분석하지 않은 사진이 있어요. 확인한 사진을 보거나 분석을 다시 시작할 수 있어요.')}</p>
+      <button type="button" className="button button--secondary" onClick={gallerySearchSession.retry}>
+        {run.restartRequired ? '전체 사진 다시 분석' : '사진 분석 다시 시도'}
+      </button>
+    </div>}
   </main>
     {wide ? open && <div className="gallery-assistant-dock"><GallerySearchAssistant id={panelId} wide state={assistant} baseQuery={draft.query} inputRef={assistantInput} onChange={changeAssistant} onClose={() => showAssistant(false)} onApply={onRefine} /></div>
       : <Modal open={open} title="검색 도우미" focusKey={panelId} className="gallery-assistant-modal" initialFocus={assistantInput} onClose={() => showAssistant(false)}><GallerySearchAssistant id={panelId} wide={false} hideHeading state={assistant} baseQuery={draft.query} inputRef={assistantInput} onChange={changeAssistant} onClose={() => showAssistant(false)} onApply={onRefine} /></Modal>}

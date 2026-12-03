@@ -11,6 +11,8 @@ from app import local_vision, police_api
     ("고양이", "고양이", "cat"),
     ("카메라를", "카메라", "camera"),
     ("당근을 잃어버렸어요", "당근", "carrot"),
+    ("나사를 잃어버렸어요", "나사", "screw"),
+    ("볼트", "볼트", "bolt"),
 ])
 def test_public_lookup_shares_object_vocabulary(query, term, label):
     terms = police_api._public_text_query_terms("비공개메모 " + query)
@@ -33,7 +35,7 @@ def test_f2_name_page_survives_finished_date_scan(monkeypatch):
     monkeypatch.setattr(police_api, "search", read)
     def run(page, cursor):
         return police_api.search_in_period("오징어", page, 1, {}, cursor,
-                                          original_query="오징어", photo_category="", filters={})
+                                          original_query="오징어", photo_category="", filters={"from": today, "to": today})
     first = run(1, None)
     assert first["items"] == [] and first["hasMore"]
     second = run(2, first["periodCursor"])
@@ -46,6 +48,32 @@ def test_f2_name_page_survives_finished_date_scan(monkeypatch):
     legacy = {"scope": first["periodCursor"]["scope"], "pages": {}}
     run(2, legacy)
     assert set(requests) == {(source, "오징어", 1) for source in police_api.SOURCES}
+
+
+def test_default_period_expands_only_name_matches(monkeypatch):
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *args: {
+        "bySource": {}, "sources": list(police_api.SOURCES), "errors": [], "photoPriority": [],
+        "coverage": {"complete": True}, "periodCursor": {"scope": "c" * 64, "pages": {}}, "hasMore": False,
+    })
+
+    def read(source, keyword, page, rows):
+        assert keyword == "킹콩"
+        items = [
+            {"id": source + "-yes", "source": source, "name": "킹콩 열쇠고리", "subject": "", "category": "",
+             "foundDate": "2020-10-01", "imageUrl": "https://www.lost112.go.kr/img/yes.jpg"},
+            {"id": source + "-no", "source": source, "name": "일반 열쇠고리", "subject": "", "category": "",
+             "foundDate": "2020-10-01", "imageUrl": "https://www.lost112.go.kr/img/no.jpg"},
+        ]
+        return {"items": items, "totalCount": len(items)}
+
+    monkeypatch.setattr(police_api, "search", read)
+    result = police_api.search_in_period("킹콩", 1, 40, {}, None, original_query="킹콩", photo_category="", filters={})
+    expected = {source + "-yes" for source in police_api.SOURCES}
+    assert {item["id"] for item in result["items"]} == expected
+    assert all(item["imageUrl"] for item in result["items"])
+    assert not result["photoItems"]
+    assert result["coverage"]["unrestrictedNameLookup"]
+    assert police_api._public_lookup_keywords(["홍길동", "비공개메모", "킹콩"]) == ["킹콩"]
 
 
 def test_failed_name_lane_is_partial_and_retries_with_same_cursor(monkeypatch):

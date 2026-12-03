@@ -1,5 +1,5 @@
 import type { Candidate } from './catalog-model'
-import type { SearchEvidence } from './lostfound-api'
+import { REGIONS, type SearchEvidence } from './lostfound-api'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
 
 // 사진 특징 후보를 마지막에 배치해 설명·조건 후보를 먼저 보여준다.
@@ -129,10 +129,15 @@ export function lostResultFilterLabel(key: LostResultFilterKey, value: string): 
   return key === 'view' ? REFERENCE_PHOTO_VIEWS.find(option => option.value === value)?.label ?? '전체 방향' : value
 }
 
+export function readFoundRegionLookup(params: URLSearchParams) {
+  return REGIONS.find(region => region === params.get('foundRegion')) ?? ''
+}
+
 /** Candidate directions are explicit sample/source metadata, not query-photo labels. */
-export function filterCandidateRecords<T extends Candidate>(items: readonly T[], params: URLSearchParams): T[] {
+export function filterCandidateRecords<T extends Candidate>(items: readonly T[], params: URLSearchParams, foundRegionOnly = false): T[] {
   const filters = readLostResultFilters(params)
   if (validateLostResultDates(filters)) return []
+  const region = filters.region || (foundRegionOnly ? readFoundRegionLookup(params) : '')
   return items.filter(item => {
     // API 분류는 '지갑 > 여성용 지갑' 형태라 대분류만 고르면 하위 분류까지 포함한다.
     const categoryMatches = !filters.category || item.category === filters.category
@@ -141,7 +146,9 @@ export function filterCandidateRecords<T extends Candidate>(items: readonly T[],
     const hasDate = !!item.foundAt && isValidLostResultDate(item.foundAt)
     return (categoryMatches)
       && (!filters.color || item.color === filters.color)
-      && (!filters.region || item.region === filters.region || !!item.foundPlace?.startsWith(filters.region))
+      && (!region || (foundRegionOnly
+        ? item.foundRegion ? item.foundRegion === region : !!item.foundPlace?.trim().startsWith(region)
+        : item.region === region || !!item.foundPlace?.startsWith(region)))
       && (!filters.from || hasDate && item.foundAt! >= filters.from)
       && (!filters.to || hasDate && item.foundAt! <= filters.to)
       && (!filters.view || view === filters.view)

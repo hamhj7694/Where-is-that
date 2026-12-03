@@ -86,6 +86,33 @@ def test_target_labels_keep_english_features_and_drop_colors():
     assert "black" not in labels
 
 
+@pytest.mark.parametrize("mode", ["text", "photo"])
+def test_photo_scoring_keeps_readable_candidates_when_one_image_is_damaged(monkeypatch, mode):
+    readable = _data_url()
+    damaged = "data:image/jpeg;base64,QUJDRA=="
+    monkeypatch.setattr(local_vision, "clip_available", lambda: True)
+    monkeypatch.setattr(config, "YOLOE_ENABLED", False)
+
+    def embed_image(data_url):
+        local_vision._decode(data_url)
+        return (1.0, 0.0)
+
+    monkeypatch.setattr(local_vision, "embed_image", embed_image)
+    monkeypatch.setattr(local_vision, "embed_text", lambda _: (1.0, 0.0))
+    candidates = {"first": readable, "broken": damaged, "last": readable}
+    if mode == "text":
+        evidence = {}
+        scores = local_vision.score_text_image_similarity(
+            ["지갑"], candidates, object_query="지갑", evidence_out=evidence,
+        )
+        assert set(evidence) == {"first", "last"}
+    else:
+        scores = local_vision.score_similarity([damaged, readable], candidates)
+        assert local_vision.score_similarity([damaged], candidates) == {}
+
+    assert scores == {"first": 100, "last": 100}
+
+
 def test_crop_target_without_labels_returns_original():
     original = _data_url()
 

@@ -21,13 +21,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import ai_api, ai_pipeline, config, db, geo, image_similarity, kakao, local_vision, name_terms, police_api
-from . import public_discovery, public_photo_api, recovery, search_intent, search_period, security, valuables_store
+from . import lostfound_codes, public_discovery, public_knowledge_api, public_photo_api, recovery, search_intent, search_period, security, valuables_store
 from .schemas import (
     ACCOUNT_DELETE_CONFIRMATION,
     BrowseJobStart,
     BrowseJobStatus,
     DeleteAccountRequest,
     FindEmailRequest,
+    FoundItem,
     FoundItemDetail,
     KakaoCallbackRequest,
     KakaoCallbackResponse,
@@ -59,7 +60,7 @@ VISUAL_MATCH_MIN = 40
 # 40점부터 사진 점수를 남기고, 50점부터 '사진 특징이 맞음'으로 등급도 올린다.
 VISUAL_STRONG_MIN = 50
 # 정렬 키·임계값·웹 참고 정책을 바꿀 때만 올린다. 캐시가 옛 규칙을 계속 쓰지 않게 한다.
-BROWSE_ALGO_VERSION = 30
+BROWSE_ALGO_VERSION = 31
 
 
 def _browse_page_cap(payload: "LostFoundBrowseRequest") -> int:
@@ -405,6 +406,7 @@ app.add_middleware(
 app.include_router(ai_api.router)
 app.include_router(public_photo_api.router)
 app.include_router(public_discovery.router)
+app.include_router(public_knowledge_api.router)
 
 
 def api_error(status_code: int, code: str, message: str) -> HTTPException:
@@ -896,6 +898,8 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
             "originalQuery": payload.originalQuery.strip(),
             "photoSearch": payload.photoSearch,
             "photoCategory": payload.photoCategory.strip(),
+            **({"referenceCategory": payload.referenceCategory} if payload.referenceCategory else {}),
+            **({"foundRegion": payload.foundRegion} if payload.foundRegion else {}),
             "period": search_period.resolve_period(
                 {"from": payload.fromDate, "to": payload.toDate}, payload.hints,
                 query=payload.originalQuery or payload.keyword,
@@ -905,7 +909,7 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
         sort_keys=True,
         ensure_ascii=False,
     )
-    return "search:v12:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return "search:v14:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _lostfound_list_key(payload: LostFoundListRequest) -> str:
@@ -1472,6 +1476,8 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             source_job["photoRetryJobId"] = job_id
         _browse_jobs[job_id] = {
             "jobId": job_id,
+            "searchMode": payload.searchMode,
+            "filters": payload.filters,
             "status": "done" if cached is not None else "pending",
             "result": cached,
             "scope": scope,
@@ -1488,6 +1494,27 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
     if cached is None:
         _browse_executor.submit(_run_browse_job, job_id, payload, previous)
     return {"jobId": job_id, "status": "done" if cached is not None else "pending"}
+
+
+@app.post("/api/lostfound/browse/jobs/{job_id}/ai-candidates", response_model=list[FoundItem])
+def rank_basic_browse_candidates(job_id: str, payload: LostFoundBrowseRequest) -> list[dict]:
+    """Pass collected public records through the existing direct AI ranking."""
+    if payload.searchMode != "ai" or not payload.keyword.strip():
+        return []
+    period = search_period.resolve_period(payload.filters, payload.hints, query=payload.keyword)
+    if period["basis"] != "default":
+        return []
+    with _browse_jobs_lock:
+        job = _browse_jobs.get(job_id)
+        if not job or job.get("searchMode") != "basic" or job["status"] != "done":
+            return []
+        if job["filters"] != payload.filters:
+            return []
+        result = job["result"] or {}
+        candidates = [item.copy() for item in result.get("allItems") or result.get("items") or []]
+    return _rank_browse_result(
+        {"allItems": candidates}, payload.hints or {}, payload.keyword, 1, payload.rows, evidence_only=True,
+    )["allItems"]
 
 
 @app.get("/api/lostfound/browse/jobs/{job_id}", response_model=BrowseJobStatus)
@@ -1513,6 +1540,13 @@ def get_lostfound_browse_job(job_id: str, afterVersion: int | None = None) -> di
         }
 
 
+@app.get("/api/lostfound/reference-categories")
+def public_reference_categories() -> dict:
+    from .reference_categories import category_catalog
+
+    return category_catalog()
+
+
 @app.post("/api/lostfound/search", response_model=LostFoundSearchResponse)
 def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     if not police_api.configured():
@@ -1521,6 +1555,15 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
             "lostfound_not_configured",
             "경찰청 유실물 조회 설정이 필요해요. 서버 .env를 확인해 주세요.",
         )
+    if payload.foundRegion and (not payload.periodSearch or payload.foundRegion not in lostfound_codes.REGION_CODES):
+        raise api_error(400, "invalid_found_region", "조회할 습득지역을 확인해 주세요.")
+    if payload.referenceCategory:
+        from .reference_categories import CATEGORY_EXAMPLES
+
+        if (not payload.photoSearch or not payload.periodSearch
+                or payload.referenceCategory not in CATEGORY_EXAMPLES
+                or not lostfound_codes.category_params(payload.referenceCategory)):
+            raise api_error(422, "invalid_reference_category", "사진에서 확인한 공개 품목을 확인해 주세요.")
     cache_key = _lostfound_search_key(payload)
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_SEARCH_TTL)
@@ -1532,7 +1575,9 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
                 payload.keyword, payload.page, payload.rows, payload.hints,
                 payload.periodCursor.model_dump() if payload.periodCursor else None,
                 original_query=payload.originalQuery, photo_category=payload.photoCategory,
-                filters={"from": payload.fromDate, "to": payload.toDate},
+                reference_category=payload.referenceCategory,
+                filters={"from": payload.fromDate, "to": payload.toDate,
+                         **({"region": payload.foundRegion} if payload.foundRegion else {})},
             )
         else:
             options = {}

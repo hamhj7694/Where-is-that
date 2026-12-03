@@ -1,11 +1,50 @@
 export const exitDurationMs = 500
 
 const resultCardSelector = 'a.gallery-result-card, a.found-card, a.context-card'
+const automaticScroll = new WeakMap<HTMLElement, () => void>()
 
-export function firstRenderedResult(surface: HTMLElement | null) {
+export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, reduced: boolean) {
+  automaticScroll.get(surface)?.()
+  const inputs = new AbortController()
+  let frame = 0
+  const start = performance.now()
+  const keepUntil = start + (reduced ? 120 : 1_550)
+  const stop = () => {
+    cancelAnimationFrame(frame)
+    inputs.abort()
+    automaticScroll.delete(surface)
+  }
+  automaticScroll.set(surface, stop)
+  const passive = { signal: inputs.signal, passive: true }
+  window.addEventListener('wheel', stop, passive)
+  window.addEventListener('touchmove', stop, passive)
+  window.addEventListener('pointerdown', stop, passive)
+  window.addEventListener('keydown', event => { if (isSearchScrollKey(event)) stop() }, { signal: inputs.signal })
+  window.addEventListener('focusin', stop, { signal: inputs.signal })
+
+  card.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' })
+  const margin = Number.parseFloat(getComputedStyle(card).scrollMarginTop) || 0
+  const track = (now: number) => {
+    if (!card.isConnected || !surface.contains(card) || !card.getClientRects().length) { stop(); return }
+    // The first scroll uses the browser's motion. Keep its destination aligned
+    // as the loading frame shrinks above the first card.
+    if (reduced || now - start >= 500) {
+      const scrolling = document.scrollingElement
+      const limit = scrolling ? Math.max(0, scrolling.scrollHeight - scrolling.clientHeight) : Infinity
+      const top = Math.max(0, Math.min(limit, window.scrollY + card.getBoundingClientRect().top - margin))
+      if (Math.abs(top - window.scrollY) > 1) window.scrollTo({ top, behavior: 'instant' })
+    }
+    if (now < keepUntil) frame = requestAnimationFrame(track)
+    else stop()
+  }
+  frame = requestAnimationFrame(track)
+}
+
+export function firstRenderedResult(surface: HTMLElement | null, includeReview = true) {
   if (!surface) return
   for (const card of surface.querySelectorAll<HTMLAnchorElement>(resultCardSelector)) {
-    if (card.getClientRects().length) return card
+    if (card.closest('dialog, [data-search-passive-results]')) continue
+    if (card.getClientRects().length && (includeReview || !card.closest('[data-search-review]'))) return card
   }
 }
 
@@ -15,8 +54,9 @@ export interface ResultAnchor {
 }
 
 export function captureResultAnchor(result: HTMLElement | null): ResultAnchor | undefined {
-  if (!result) return
+  if (!result || automaticScroll.has(result)) return
   const visible = (element: HTMLElement) => {
+    if (element.closest('dialog')) return false
     const rect = element.getBoundingClientRect()
     return rect.bottom > 24 && rect.top < window.innerHeight - 24
   }
@@ -29,13 +69,18 @@ export function captureResultAnchor(result: HTMLElement | null): ResultAnchor | 
   if (element) return {element,top:element.getBoundingClientRect().top}
 }
 
-function moveWithAnchor(anchor: ResultAnchor | undefined) {
+export function moveWithAnchor(anchor: ResultAnchor | undefined) {
   if (!anchor?.element.isConnected) return
   const delta = anchor.element.getBoundingClientRect().top - anchor.top
   if (Math.abs(delta) > 0.55) window.scrollBy({top:delta,behavior:'instant'})
 }
 
 const scrollKeys = new Set(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '])
+
+export function isSearchScrollKey(event: KeyboardEvent) {
+  return scrollKeys.has(event.key) && !(event.target instanceof HTMLElement
+    && event.target.closest('input, textarea, select, [contenteditable], button'))
+}
 
 export function collapseLoadingFrame(
   frame: HTMLElement,
@@ -63,7 +108,7 @@ export function collapseLoadingFrame(
     window.addEventListener('touchmove',releaseAnchor,passive)
     window.addEventListener('pointerdown',releaseAnchor,passive)
     window.addEventListener('keydown',event => {
-      if (scrollKeys.has(event.key)) releaseAnchor()
+      if (isSearchScrollKey(event)) releaseAnchor()
     },{signal:inputs.signal})
     moveWithAnchor(anchor)
   }

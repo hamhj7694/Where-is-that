@@ -3,7 +3,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import local_vision, police_api, search_intent, web_reference
+from . import local_vision, name_terms, police_api, public_knowledge_api, search_intent, search_period, web_reference
 from .ai_pipeline import (
     AiPipelineError,
     match_visual_features,
@@ -37,6 +37,11 @@ def reject_proxy_gallery() -> None:
     })
 
 
+def _context_terms(query: str) -> list[str]:
+    words = re.findall(r"[가-힣A-Za-z][가-힣A-Za-z0-9-]+", query)
+    return list(dict.fromkeys(name_terms.person_name(word) or word for word in words))[:8]
+
+
 class PublicTextInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -49,11 +54,17 @@ def prepare_public_text(request: PublicTextInput) -> AiSearchPlan:
     query = request.query.strip()
     if not query:
         raise HTTPException(422, detail={"message": "물건의 특징을 글로 적어 주세요."})
-    terms = list(dict.fromkeys(re.findall(r"[가-힣A-Za-z][가-힣A-Za-z0-9-]+", query)))[:8]
+    terms = _context_terms(search_period.without_time_expression(query))
     # Keep free text and unknown words available for in-service matching, not as consent for an outside model.
     channel = AiChannelPlan(query=query[:100], keywords=terms)
     intent = search_intent.intent_payload(query, request.filters.model_dump())
-    question = ["어떤 물건에 그려져 있는지 기억나면 함께 적어 주세요."] if intent["uncertainTarget"] and "그림" in query else []
+    intent["publicLookupRecommended"] = public_knowledge_api.should_lookup_public_name(query)
+    if intent["uncertainTarget"] and "그림" in query:
+        question = ["어떤 물건에 그려져 있는지 기억나면 함께 적어 주세요."]
+    elif intent["lookupAdvice"] == "clarify_design_or_name":
+        question = ["적은 이름이 물건에 적힌 글자, 그림, 제품명 중 어디에 해당하는지 기억나나요?"]
+    else:
+        question = []
     return AiSearchPlan(
         originalQuery=query, refinedQuery=" ".join(query.split())[:200],
         channels={name: channel for name in ("combined", "image", "context")},
@@ -104,7 +115,7 @@ class PublicContextInput(BaseModel):
 @router.post("/search/rank-context-local")
 def rank_public_context(request: PublicContextInput) -> dict:
     query = request.originalQuery.strip() or request.searchQuery.strip()
-    terms = list(dict.fromkeys(re.findall(r"[가-힣A-Za-z][가-힣A-Za-z0-9-]+", query)))[:8]
+    terms = _context_terms(query)
     results = []
     for candidate in request.candidates:
         row = candidate.model_dump()

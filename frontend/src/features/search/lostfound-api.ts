@@ -15,6 +15,7 @@ export interface FoundItem {
   id: string
   searchEvidence?: SearchEvidence[] | null
   searchContextScore?: number | null
+  foundRegion?: string | null
   source: LostFoundSource
   atcId: string
   fdSn: string
@@ -149,6 +150,10 @@ export interface LostSearchHints extends Record<string, unknown> {
 }
 
 export interface PublicPeriodCursor {
+  referenceCategory?: string | null
+  dateScope?: string | null
+  dateWindow?: number | null
+  dateAdvance?: boolean | null
   pageSizes?: Record<string, number>
   scope: string
   pages: Record<string, number>
@@ -158,9 +163,14 @@ export interface PublicPeriodCursor {
 }
 
 export interface PublicSearchCoverage {
+  unrestrictedNameLookup?: boolean
   from: string
   to: string
   basis: 'default' | 'explicit' | 'inferred'
+  priorityFrom?: string
+  priorityTo?: string
+  phase?: 'priority' | 'followup'
+  followupPending?: boolean
   clipped: boolean
   dateBufferDays?: number
   complete: boolean
@@ -266,10 +276,12 @@ export interface LostPhotoSearchOptions {
   originalQuery: string
   photoSearch: boolean
   photoCategory: string
+  referenceCategory?: string
   periodSearch?: boolean
   periodCursor?: PublicPeriodCursor
   fromDate?: string
   toDate?: string
+  foundRegion?: string
 }
 
 /** 이름 조회와 별도로 사진이 있는 공개 목록을 조회할 수 있다. */
@@ -376,6 +388,15 @@ export function getBrowseJob(jobId: string, signal?: AbortSignal, afterVersion?:
   return request<BrowseJobStatus>('/lostfound/browse/jobs/' + encodeURIComponent(jobId) + version, { signal })
 }
 
+export function rankBasicBrowseCandidates(jobId: string, keyword: string, hints: LostSearchHints,
+  filters: LostBrowseFilters, signal: AbortSignal): Promise<FoundItem[]> {
+  return request<FoundItem[]>('/lostfound/browse/jobs/' + encodeURIComponent(jobId) + '/ai-candidates', {
+    method: 'POST',
+    signal: searchSignal(signal, 20_000),
+    body: browseBody(keyword, 1, 40, hints, filters, 200, 0, undefined, 'ai'),
+  })
+}
+
 export function fetchLostFoundDetail(source: LostFoundSource, atcId: string, fdSn: string): Promise<FoundItem> {
   return request<FoundItem>(`/lostfound/${source}/${encodeURIComponent(atcId)}/${encodeURIComponent(fdSn)}`)
 }
@@ -459,14 +480,19 @@ export function dedupeLostFound(items: readonly FoundItem[]): FoundItem[] {
 }
 
 /** 공개 API 응답을 기존 후보 카드 모델로 변환한다. AI 점수·재정렬은 하지 않는다. */
+export function foundCandidateId(item: FoundItem) {
+  return `${item.source}:${item.atcId}:${item.fdSn}`
+}
+
 export function toCandidate(item: FoundItem, detailed = false): Candidate {
   const hasCoords = detailed && typeof item.lat === 'number' && typeof item.lng === 'number'
   return {
-    id: `${item.source}:${item.atcId}:${item.fdSn}`,
+    id: foundCandidateId(item),
     source: item.source,
     atcId: item.atcId,
     fdSn: item.fdSn,
     region: inferRegion(item),
+    ...(item.foundRegion ? { foundRegion: item.foundRegion } : {}),
     title: item.name,
     image: item.imageUrl || null,
     photoStatus: item.imageUrl ? 'verified_photo' : 'no_photo',
