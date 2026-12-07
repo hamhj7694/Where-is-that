@@ -341,9 +341,18 @@ def _has_public_text_evidence(item: dict, terms: list[str]) -> bool:
     fields = ("name", "subject", "notes", "category")
     if terms and all(_PUBLIC_QUERY_MODIFIER.fullmatch(term) for term in terms):
         fields += ("color",)
-    text = " ".join(str(item.get(field) or "") for field in fields)
-    text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text).lower())
-    return any(_term_matches(term, text) for term in terms)
+    values = [unicodedata.normalize("NFKC", str(item.get(field) or "")).lower() for field in fields]
+    text = re.sub(r"\s+", " ", " ".join(values))
+    if any(_term_matches(term, text) for term in terms):
+        return True
+    # Match a joined Korean compound inside one field. A title ending in the
+    # first half and a note beginning with the other half are separate clues.
+    for term in terms:
+        if re.fullmatch(r"[가-힣]{4,}", term):
+            pattern = re.compile(r"(?<!\w)" + r"\s*".join(term) + r"(?!\w)")
+            if any(pattern.search(value) for value in values):
+                return True
+    return False
 
 
 def _direct_name_terms(query: str) -> list[str]:
@@ -352,6 +361,17 @@ def _direct_name_terms(query: str) -> list[str]:
     objects = [term for term in terms if subjects.intersection(local_vision.direct_object_labels(term))]
     # Keep the user's item in the bounded name lookup. Do not add free-form memories.
     return objects[:2] or (terms[:1] if len(query.split()) == 1 else [])
+
+
+def has_period_text_evidence(item: dict, terms: list[str]) -> bool:
+    evidence = item.get("searchEvidence", [])
+    targets = {clue["state"] for clue in evidence if clue["role"] == "target"}
+    if "contradicted" in targets and "supported" not in targets:
+        return False
+    return _has_public_text_evidence(item, terms) or any(
+        clue["state"] == "supported" and clue["role"] in {"target", "distinguishing"}
+        for clue in evidence
+    )
 
 
 def text_signal_score(item: dict, criteria: dict[str, list[str]], keyword: str) -> int:
@@ -1345,21 +1365,11 @@ def search_in_period(
             item["searchEvidence"] = evidence
             item["searchContextScore"] = search_intent.public_context_score(evidence)
 
-    def has_text(item: dict) -> bool:
-        evidence = item.get("searchEvidence", [])
-        targets = [clue["state"] for clue in evidence if clue["role"] == "target"]
-        if "contradicted" in targets and "supported" not in targets:
-            return False
-        return _has_public_text_evidence(item, terms) or any(
-            clue["state"] == "supported" and clue["role"] in {"target", "distinguishing"}
-            for clue in evidence
-        )
-
     # The default date window bounds the broad feed. The name endpoint can
     # return older, directly relevant records when the user gave no date.
     unrestricted_names = period["basis"] == "default"
     name_filters = filters if unrestricted_names else {**(filters or {}), **period}
-    lexical = [item for item in named_items if metadata_pass(item, name_filters) and has_text(item)]
+    lexical = [item for item in named_items if metadata_pass(item, name_filters) and has_period_text_evidence(item, terms)]
     lexical_ids = {item["id"] for item in lexical}
     priority = set(collected["photoPriority"])
     ordered = sorted(pool.values(), key=lambda item: (
@@ -1371,7 +1381,7 @@ def search_in_period(
     reference_params = lostfound_codes.category_params(reference_category) if not query else {}
     context = [
         item for item in ordered if item["id"] not in lexical_ids
-        and (has_text(item) or reference_params and lostfound_codes.category_params(
+        and (has_period_text_evidence(item, terms) or reference_params and lostfound_codes.category_params(
             str(item.get("category") or ""),
         ).get("PRDT_CL_CD_01") == reference_params["PRDT_CL_CD_01"])
     ]

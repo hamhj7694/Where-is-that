@@ -32,6 +32,13 @@ it.each([
   expect(hasLostTextEvidence(item, lostTextEvidenceTerms(query))).toBe(expected)
 })
 
+it('붙여 쓴 복합어는 같은 등록 필드 안의 띄어쓰기만 허용한다', () => {
+  const terms = lostTextEvidenceTerms('수채화팔레트')
+  expect(hasLostTextEvidence({ name: '물품', notes: '수채화 팔레트' }, terms)).toBe(true)
+  expect(hasLostTextEvidence({ name: '수채화', notes: '팔레트' }, terms)).toBe(false)
+  expect(hasLostTextEvidence({ name: '물품', notes: '수채화용 대형 팔레트' }, terms)).toBe(false)
+})
+
 it('공개 설명이 없는 사진은 더 강한 비교 근거로 독립 표시한다', () => {
   expect(hasLostPhotoEvidence(40, true)).toBe(true)
   expect(hasLostPhotoEvidence(40, false)).toBe(false)

@@ -5,6 +5,28 @@ import pytest
 from app import local_vision, police_api
 
 
+@pytest.mark.parametrize("query,title", [
+    ("독서받침대", "독서 받침대"),
+    ("수채화팔레트", "수채화 팔레트"),
+    ("뜨개바늘집", "뜨개 바늘집"),
+])
+def test_spacing_in_one_public_field_delivers_context_without_a_name_lookup(monkeypatch, query, title):
+    today = date.today().isoformat()
+    rows = [
+        {"id": "relevant", "source": "police", "name": "보관 물품", "notes": title, "foundDate": today},
+        {"id": "unrelated", "source": "police", "name": title.split()[0], "notes": title.split()[1], "foundDate": today},
+    ]
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *args, **kwargs: {
+        "bySource": {"police": rows}, "sources": ["police"], "errors": [], "photoPriority": [],
+        "coverage": {"complete": True}, "periodCursor": {"scope": "a" * 64, "pages": {}}, "hasMore": False,
+    })
+    def unexpected_lookup(*args):
+        pytest.fail("A local spelling match must not trigger an additional public name request")
+    monkeypatch.setattr(police_api, "search", unexpected_lookup)
+    response = police_api.search_in_period(query, 1, 20, {}, None, original_query=query, photo_category="", filters={})
+    assert [item["id"] for item in response["contextItems"]] == ["relevant"]
+
+
 @pytest.mark.parametrize("query,term,label", [
     ("오징어를 잃어버렸어요", "오징어", "squid"),
     ("문어", "문어", "octopus"),

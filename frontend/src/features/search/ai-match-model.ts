@@ -273,8 +273,14 @@ export function lostTextEvidenceTerms(query: string): string[] {
 export function hasLostTextEvidence(item: TextSource, terms: readonly string[]): boolean {
   const fields = [item.name, item.subject, item.notes, item.category]
   if (terms.length && terms.every(term => lostQueryModifier.test(term))) fields.push(item.color)
-  const text = fields.join(' ').normalize('NFKC').replace(/\s+/g, ' ').toLowerCase()
-  return terms.some(term => termMatches(term, text))
+  const values = fields.map(field => (field ?? '').normalize('NFKC').toLowerCase())
+  const text = values.join(' ').replace(/\s+/g, ' ')
+  if (terms.some(term => termMatches(term, text))) return true
+  return terms.some(term => {
+    if (!/^[가-힣]{4,}$/u.test(term)) return false
+    const pattern = new RegExp('(?<![\\p{L}\\p{N}_])' + [...term].join('\\s*') + '(?![\\p{L}\\p{N}_])', 'u')
+    return values.some(value => pattern.test(value))
+  })
 }
 
 export interface CriteriaMatch {
