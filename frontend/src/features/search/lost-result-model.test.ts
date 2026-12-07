@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Candidate } from './catalog-model'
 import type { FoundItem, SearchEvidence } from './lostfound-api'
-import { assessLostMixedPhoto, assessLostTextPhoto, lostRegistryVisualEvidence, referenceDescriptionScores, combinedLostScore, filterCandidateRecords, hasConflictingLostTarget, hasLostPhotoEvidence, prioritizeLostShapePhotos, isLostReferenceResultPath, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
+import { assessLostMixedPhoto, assessLostTextPhoto, lostRegistryVisualEvidence, referenceDescriptionScores, referenceRegistryMatches, combinedLostScore, filterCandidateRecords, hasConflictingLostTarget, hasLostPhotoEvidence, prioritizeLostShapePhotos, isLostReferenceResultPath, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
 import { hasLostTextEvidence, lostTextEvidenceTerms } from './ai-match-model'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
 
@@ -37,6 +37,11 @@ it('붙여 쓴 복합어는 같은 등록 필드 안의 띄어쓰기만 허용�
   expect(hasLostTextEvidence({ name: '물품', notes: '수채화 팔레트' }, terms)).toBe(true)
   expect(hasLostTextEvidence({ name: '수채화', notes: '팔레트' }, terms)).toBe(false)
   expect(hasLostTextEvidence({ name: '물품', notes: '수채화용 대형 팔레트' }, terms)).toBe(false)
+})
+
+it('fully masked text supplies no clue while a partially visible name still matches', () => {
+  expect(hasLostTextEvidence({ name: '보관품', notes: '***' }, ['우산', '홍길동'])).toBe(false)
+  expect(hasLostTextEvidence({ name: '보관품', notes: '홍*동' }, ['홍길동'])).toBe(true)
 })
 
 it('공개 설명이 없는 사진은 더 강한 비교 근거로 독립 표시한다', () => {
@@ -106,6 +111,12 @@ it('reads clear blue shades and folding variants while keeping unspecified detai
   expect(unspecificBlue.map(clue => clue.state)).toEqual(['unknown', 'unknown'])
   expect(assessLostTextPhoto({ imageSimilarity: 78 }, unspecificBlue, true)).toBe('review')
   expect(lostRegistryVisualEvidence('블루투스 이어폰')(registeredPhotoCase('audio', '이어폰', '검정'))).toEqual([])
+})
+
+it('uses the requested item color for photo evidence when its container has another color', () => {
+  const read = lostRegistryVisualEvidence('검은 가방 속에 있던 빨간 지갑', { itemQuery: '빨간 지갑' })
+  expect(read(registeredPhotoCase('red', '빨간 지갑', '빨강')).map(clue => clue.state)).toEqual(['supported'])
+  expect(read(registeredPhotoCase('black', '검은 지갑', '검정')).map(clue => clue.state)).toEqual(['contradicted'])
 })
 
 it('keeps explicit mixed-search clues ahead of a higher but conflicting photo score', () => {
@@ -291,6 +302,23 @@ function registeredPhotoCase(id: string, name: string, color = '', category = '�
     orgName: '', tel: '', status: '', address: '', mapUrl: null, lat: null, lng: null }
 }
 
+it('orders photo-less records by details from the reference itself, including notes, without borrowing a photo', () => {
+  const create = (id: string, notes: string, type = '지갑') => ({
+    ...registeredPhotoCase(id, type, '', type + ' > 기타'), notes,
+  })
+  const plain = create('plain', '')
+  const full = create('full', '블랙 가죽, 지퍼가 달림')
+  const one = create('one', '갈색 레더 / 지퍼 없음')
+  const other = create('other', '검정색 가죽 지퍼', '가방')
+  const rows = [plain, one, other, full]
+  const profile = { category: '지갑', object: 'wallet', details: ['검정', '가죽', '지퍼'] }
+  const scores = referenceDescriptionScores(rows, [], profile.category, true, profile)
+  expect(referenceRegistryMatches(rows, scores, lostRegistryVisualEvidence('')).map(row => row.id))
+    .toEqual([full.id, one.id, plain.id])
+  expect(scores.get(one.id)! - scores.get(plain.id)!).toBe(8)
+  expect(referenceDescriptionScores(rows, [], '지갑').get(full.id)).toBe(referenceDescriptionScores(rows, [], '지갑').get(plain.id))
+})
+
 it('uses stronger photo evidence to match a related description even when the category classifier abstains', () => {
   const anchor = registeredPhotoCase('pic', '접이식 우산', '남색')
   const close = registeredPhotoCase('close', '남색 접이식 우산')
@@ -314,6 +342,29 @@ it('uses a confident category while keeping the broader unlabeled descriptions o
   const unknown = registeredPhotoCase('unknown', '물건 1개')
   const inferred = referenceDescriptionScores([wallet, unknown], [], '지갑')
   expect([...inferred.keys()]).toEqual([wallet.id])
+})
+
+it('shows a photo-less registered description for a reference, independently of direct photo matches', () => {
+  const plain = registeredPhotoCase('plain', '반지갑', '블랙', '지갑 > 기타')
+  const description = { ...registeredPhotoCase('notes', '습득물'), notes: '검정 지갑을 보관합니다.' }
+  const unrelated = registeredPhotoCase('bag', '가방', '블랙', '가방')
+  const pictured = { ...plain, atcId: 'photo', imageUrl: '/wallet.jpg' }
+  const rows = [plain, description, unrelated, pictured, { ...pictured, imageUrl: null }]
+  const scores = referenceDescriptionScores(rows, [], '지갑')
+  const matches = referenceRegistryMatches(rows, scores, lostRegistryVisualEvidence(''))
+  expect(matches.map(row => row.atcId).sort()).toEqual(['notes', 'plain'])
+  expect(referenceRegistryMatches(rows, new Map(), lostRegistryVisualEvidence(''))).toEqual([])
+  expect(referenceRegistryMatches([], new Map(), lostRegistryVisualEvidence(''), matches)).toEqual(matches)
+  expect(referenceRegistryMatches([{ ...plain, imageUrl: '/new.jpg' }], new Map(), lostRegistryVisualEvidence(''), [plain])).toEqual([])
+})
+
+it('honors explicit color conflicts in mixed reference searches and never assigns a photo score', () => {
+  const black = registeredPhotoCase('black', '지갑', '블랙(검정)', '지갑')
+  const red = registeredPhotoCase('red', '지갑', '레드(빨강)', '지갑')
+  const rows = [red, black]
+  const matches = referenceRegistryMatches(rows, referenceDescriptionScores(rows, [], '지갑'), lostRegistryVisualEvidence('검정 지갑'))
+  expect(matches).toEqual([black])
+  expect(matches[0].visualScore).toBeUndefined()
 })
 
 it('uses a shared object only when separate reference neighbors agree and one has additional visual support', () => {

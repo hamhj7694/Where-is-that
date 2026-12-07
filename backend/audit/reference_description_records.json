@@ -1,0 +1,11 @@
+[
+  {"source":"police","name":"지갑 A","category":"지갑 > 기타 지갑","foundDate":"2026-12-06","notes":"붉은 캔버스 소재"},
+  {"source":"portal","name":"지갑 B","category":"지갑 > 기타 지갑","foundDate":"2026-12-06","notes":"검정 가죽으로 만든 반지갑"},
+  {"source":"police","name":"지갑 C","category":"지갑 > 기타 지갑","foundDate":"2026-12-06"},
+  {"source":"portal","name":"지갑 D","category":"지갑 > 기타 지갑","foundDate":"2026-12-06","subject":"브라운 가죽"},
+  {"source":"police","name":"가방 E","category":"가방 > 배낭","foundDate":"2026-12-06","color":"검정","notes":"가죽"},
+  {"source":"portal","name":"가방 F","category":"가방 > 배낭","foundDate":"2026-12-06","notes":"노란 천 소재, 앞부분에 캐릭터 그림"},
+  {"source":"police","name":"가방 G","category":"가방 > 배낭","foundDate":"2026-12-06","notes":"파란 천 소재, 줄무늬"},
+  {"source":"portal","name":"가방 H","category":"가방 > 배낭","foundDate":"2026-12-06"},
+  {"source":"police","name":"열쇠 I","category":"기타물품 > 기타","foundDate":"2026-12-06","notes":"노란색 고리"}
+]

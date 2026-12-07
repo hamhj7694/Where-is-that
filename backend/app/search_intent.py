@@ -83,6 +83,31 @@ def matches(text: str, alias: str) -> bool:
     return any(SUFFIX.sub("", token) == word or token == word for token in WORD.findall(normal(text)))
 
 
+def _target_field(text: str, aliases: tuple[str, ...]) -> str:
+    """Look for an independent occurrence before declaring a compound collision."""
+    value = normal(text)
+    collision = False
+    for alias in aliases:
+        if not matches(value, alias):
+            continue
+        if re.fullmatch("[a-z -]+", alias):
+            if re.search(r"(?<![a-z])" + re.escape(alias) + r"s?(?![a-z])", value):
+                return "supported"
+            collision = True
+        elif len(alias) < 2 or not re.fullmatch("[가-힣]+", alias):
+            return "supported"
+        elif alias not in value:
+            # A spaced spelling can be legitimate, but two unrelated words
+            # in adjacent fields or across a word boundary prove no conflict.
+            if re.search(r"(?<![가-힣])" + r"\s*".join(alias) + r"(?![가-힣])", value):
+                return "supported"
+        elif local_vision.has_object_word(value, alias):
+            return "supported"
+        else:
+            collision = True
+    return "contradicted" if collision else "unknown"
+
+
 # Local catalog stores organizational labels and their public IDs, never user inputs.
 @lru_cache(maxsize=1)
 def _fashion_labels() -> dict:
@@ -121,6 +146,46 @@ def public_catalog_terms(query: str) -> tuple[str, ...]:
     if name_terms.person_name(ko) and not normal(query).startswith(("브랜드 ", "브랜드: ")):
         return (en,)
     return (ko, en)
+
+
+# A storage relation has a grammatical direction. The noun before "에" is
+# the container; before an attributive "을 넣을 수 있는" it is the contents.
+_STORAGE_RELATION = re.compile(
+    r"(?<![가-힣A-Za-z0-9])(?P<noun>[가-힣]+?)"
+    r"(?:(?:\s*(?:안|속))?에(?:는|도)?\s*(?:쏙\s*)?"
+    r"(?:넣(?:을\s*수\s*있(?:게|는|도록)|는|은|어\s*둔|었[가-힣]*)|들어가(?:는|도록)|들어간|있던|들어\s*있던)"
+    r"|(?P<contents>을|를)\s*(?:넣(?:을\s*수\s*있는|는|은)|담(?:을\s*수\s*있는|는|은)))"
+    r"(?=\s|[.,!?]|$)"
+)
+
+
+@lru_cache(maxsize=512)
+def focused_item_query(query: str) -> str:
+    """Keep the original interpretation unless an independent target survives."""
+    spans = []
+    for match in _STORAGE_RELATION.finditer(query):
+        if not local_vision.is_public_object_name(match["noun"]):
+            continue
+        if match["contents"] and not any(local_vision._object_label(word) for word in
+                                         WORD.findall(re.split(r"[.,!?]", query[match.end():], 1)[0])[:4]):
+            continue
+        start = match.start()
+        # A color immediately qualifying the container does not describe its contents.
+        modifier = re.search(r"([가-힣]+)\s+$", query[:start])
+        if modifier and local_vision.requested_colors((modifier[1],)):
+            start = modifier.start()
+        spans.append((start, match.end()))
+    if not spans:
+        return query
+    parts = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(query[cursor:start])
+        cursor = end
+    remaining = " ".join(" ".join([*parts, query[cursor:]]).split())
+    if any(clue.role == "target" for clue in clues_for(remaining)):
+        return remaining
+    return query
 
 
 @lru_cache(maxsize=512)
@@ -200,6 +265,13 @@ def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
             term = next(guess for guess in guesses if guess in STATE_WORDS)
             add("state", term, (term,), STATE_WORDS[term])
             continue
+        # A two-syllable family-name spelling on its own remains a private-text clue.
+        # In front of an item, the same spelling can be a visual modifier.
+        if (name_terms.person_name(token) and local_vision._VISUAL_FEATURE_MAP.get(token) in local_vision._COLOR_WORDS
+                and not local_vision.is_public_object_name(token)
+                and not any(local_vision._object_label(word) for word, pos in words if pos > position)):
+            add("private_text", token, (token,))
+            continue
         colors = local_vision.requested_colors((token,))
         if colors and (token.endswith("색") or any(guess in local_vision._VISUAL_FEATURE_MAP for guess in guesses)):
             color = colors[0]
@@ -245,6 +317,7 @@ def requires_public_photo(query: str, features: tuple[str, ...] = ()) -> bool:
 
 
 def intent_payload(query: str, filters: dict, fact: SubjectFact | None = None) -> dict:
+    query = focused_item_query(query)
     clues = clues_for(query, fact)
     targets = [clue for clue in clues if clue.role == "target"]
     unresolved = [clue for clue in clues if clue.role == "uncertain"
@@ -277,7 +350,7 @@ def intent_payload(query: str, filters: dict, fact: SubjectFact | None = None) -
 
 
 def approved_public_terms(query: str) -> list[str]:
-    clues = clues_for(query)
+    clues = clues_for(focused_item_query(query))
     return [clue.text for scope in ("public_entity", "public_item") for clue in clues if clue.scope == scope]
 
 
@@ -287,6 +360,7 @@ def visual_clues(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...
 
 
 def text_evidence(query: str, row: dict, fact: SubjectFact | None = None) -> list[dict]:
+    query = focused_item_query(query)
     title = str(row.get("name") or "")
     description = " ".join(str(row.get(field) or "") for field in ("subject", "notes"))
     title_targets = {clue.visual for clue in clues_for(title) if clue.role == "target"}
@@ -305,10 +379,16 @@ def text_evidence(query: str, row: dict, fact: SubjectFact | None = None) -> lis
             continue
         exact = clue.origin in {"verified_public", "local_lexicon", "local_catalog"} or clue.dimension in {"printed_text", "shape", "material", "pattern"}
         matcher = match_label if exact else matches
-        basis = next((key for key, value in fields if any(matcher(value, alias) for alias in clue.aliases)), "")
+        compound_conflict = False
+        if clue.role == "target":
+            states = [(key, _target_field(value, clue.aliases)) for key, value in fields]
+            basis = next((key for key, state in states if state == "supported"), "")
+            compound_conflict = any(state == "contradicted" for _, state in states)
+        else:
+            basis = next((key for key, value in fields if any(matcher(value, alias) for alias in clue.aliases)), "")
         # Only an explicit comparable registry color can contradict a color clue.
         colors = local_vision.colors_from_label(row.get("color")) if clue.role == "color" else ()
-        conflicts = (colors and clue.visual not in colors) or (
+        conflicts = compound_conflict or (colors and clue.visual not in colors) or (
             clue.role == "target" and title_targets and clue.visual not in title_targets
             and not (clue.visual == "clothing" and title_targets & {"shirt", "pants"}))
         state = "supported" if basis else "contradicted" if conflicts else "unknown"

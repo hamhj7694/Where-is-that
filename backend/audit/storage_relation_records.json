@@ -1,0 +1,107 @@
+[
+  {
+    "source": "portal",
+    "name": "가방",
+    "category": "가방 > 남성용가방",
+    "color": "블랙(검정)",
+    "foundDate": "2026-12-06"
+  },
+  {
+    "source": "portal",
+    "name": "검정 가방",
+    "category": "가방 > 여성용가방",
+    "color": "블랙(검정)",
+    "foundDate": "2026-12-04"
+  },
+  {
+    "source": "police",
+    "name": "검정 접이식 우산",
+    "category": "기타물품 > 기타",
+    "color": "블랙(검정)",
+    "foundDate": "2026-11-14"
+  },
+  {
+    "source": "portal",
+    "name": "검정 지갑",
+    "category": "지갑 > 기타 지갑",
+    "color": "블랙(검정)",
+    "foundDate": "2026-12-02"
+  },
+  {
+    "source": "portal",
+    "name": "검정색 배낭",
+    "category": "가방 > 기타가방",
+    "color": "블랙(검정)",
+    "foundDate": "2026-11-30"
+  },
+  {
+    "source": "portal",
+    "name": "교통카드",
+    "category": "카드 > 교통카드",
+    "color": "화이트(흰)",
+    "foundDate": "2026-12-06"
+  },
+  {
+    "source": "portal",
+    "name": "남색 가방",
+    "category": "가방 > 기타가방",
+    "color": "블루바이올렛(남보라)",
+    "foundDate": "2026-12-02"
+  },
+  {
+    "source": "police",
+    "name": "남색 접이식 우산",
+    "category": "기타물품 > 기타",
+    "color": "코발트(짙은청록)",
+    "foundDate": "2026-11-09"
+  },
+  {
+    "source": "police",
+    "name": "빨간 지갑",
+    "category": "지갑 > 여성용 지갑",
+    "color": "레드(빨강)",
+    "foundDate": "2026-12-06"
+  },
+  {
+    "source": "police",
+    "name": "빨간색 지갑",
+    "category": "지갑 > 기타 지갑",
+    "color": "레드(빨강)",
+    "foundDate": "2026-12-04"
+  },
+  {
+    "source": "police",
+    "name": "인형",
+    "category": "기타물품 > 기타",
+    "color": "화이트(흰)",
+    "foundDate": "2026-12-04"
+  },
+  {
+    "source": "portal",
+    "name": "장우산",
+    "category": "기타물품 > 기타",
+    "color": "블랙(검정)",
+    "foundDate": "2026-12-02"
+  },
+  {
+    "source": "portal",
+    "name": "지갑",
+    "category": "지갑 > 기타 지갑",
+    "color": "블랙(검정)",
+    "foundDate": "2026-12-06"
+  },
+  {
+    "source": "police",
+    "name": "파란색 텀블러",
+    "category": "기타물품 > 기타",
+    "color": "코발트(짙은청록)",
+    "foundDate": "2026-11-26"
+  },
+  {
+    "source": "police",
+    "name": "흰색 텀블러",
+    "category": "기타물품 > 기타",
+    "color": "화이트(흰)",
+    "foundDate": "2026-11-28"
+  }
+]

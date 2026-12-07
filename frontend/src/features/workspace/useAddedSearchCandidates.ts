@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { fillVisibleCandidateSlots } from './visible-candidate-slots'
 
 interface Snapshot {
   key: string
@@ -41,7 +42,7 @@ function readSnapshot(key: string): Snapshot {
 
 /** Keep the first displayed batch stable and remember later arrivals through detail-page visits. */
 export function useAddedSearchCandidates(scope: string, candidateIds: Iterable<string>, ready: boolean,
-  initialBaselineIds?: Iterable<string>, capture = true): SearchCandidateUpdates {
+  initialBaselineIds?: Iterable<string>, capture = true, visibleCapacity = 0): SearchCandidateUpdates {
   const key = storageKey(scope)
   const incoming = [...candidateIds]
   const incomingKey = JSON.stringify(incoming)
@@ -63,13 +64,15 @@ export function useAddedSearchCandidates(scope: string, candidateIds: Iterable<s
     const baseline = new Set(baselineIds)
     const added = new Set(current.addedIds)
     for (const id of incoming) if (!baseline.has(id)) added.add(id)
-    const next = { key, baselineIds, addedIds: [...added], baselineReady: true }
+    const visibleIds = visibleCapacity > 0 && current.baselineReady
+      ? fillVisibleCandidateSlots(baselineIds, incoming, visibleCapacity) : baselineIds
+    const next = { key, baselineIds: visibleIds, addedIds: [...added], baselineReady: true }
     snapshotRef.current = next
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       try { sessionStorage.setItem(key, JSON.stringify(next)) } catch { /* Session storage is optional. */ }
       setSnapshot(next)
     } else if (snapshot.key !== key) setSnapshot(next)
-  }, [capture, incomingKey, key, ready, seededBaselineKey, snapshot.key])
+  }, [capture, incomingKey, key, ready, seededBaselineKey, snapshot.key, visibleCapacity])
 
   const added = new Set(active.addedIds)
   const baseline = new Set(active.baselineIds)

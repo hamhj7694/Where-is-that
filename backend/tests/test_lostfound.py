@@ -518,3 +518,45 @@ def test_photo_only_can_reuse_no_photo_descriptions_without_a_name_lookup(monkey
     assert result["contextItems"] == []
     assert [row["id"] for row in result["photoItems"]] == ["picture"]
     assert not police_api.search_in_period("", 1, 40, {}, None, **options)["referenceTextItems"]
+
+    monkeypatch.setattr(police_api, "search_all", lambda *args, **kwargs: {})
+    mixed = dict(options, original_query="금색 장식")
+    with_reference = police_api.search_in_period("금색 장식", 1, 40, {}, None, include_reference_text=True, **mixed)
+    assert [row["id"] for row in with_reference["referenceTextItems"]] == ["description"]
+    assert not police_api.search_in_period("금색 장식", 1, 40, {}, None, **mixed)["referenceTextItems"]
+
+
+def test_photo_only_period_accepts_unannotated_public_record():
+    row = {"name": "검정 지갑", "searchEvidence": None}
+    assert not police_api.has_period_text_evidence(row, [])
+    assert police_api.has_period_text_evidence(row, ["지갑"])
+
+
+def test_reference_search_reuses_fresh_detail_notes_on_search_cache_hits(client, monkeypatch):
+    from contextlib import closing
+    import time
+
+    row = {"source": "police", "id": "police:F1:1", "atcId": "F1", "fdSn": "1", "name": "지갑", "notes": ""}
+    rows = [row, dict(row, source="portal", id="portal:F1:1"), dict(row, fdSn="2", id="police:F1:2")]
+    calls = []
+
+    def fixed(*args, **kwargs):
+        calls.append(1)
+        return {"items": [], "sources": ["police", "portal"], "errors": [], "total": 3, "referenceTextItems": rows}
+
+    monkeypatch.setattr(police_api, "search_in_period", fixed)
+    payload = {"keyword": "", "periodSearch": True, "photoSearch": True, "includeReferenceText": True}
+    first = client.post("/api/lostfound/search", json=payload)
+    assert first.status_code == 200, first.text
+    assert not any(r["notes"] for r in first.json()["referenceTextItems"])
+    with closing(db.connect()) as connection:
+        db.cache_set(connection, "lostfound", main._lostfound_detail_key("police", "F1", "1"),
+                     {"notes": "검은 가죽", "address": "상세 주소"})
+        db.cache_set(connection, "lostfound", main._lostfound_detail_key("portal", "F1", "1"),
+                     {"notes": "오래된 정보"}, now=int(time.time()) - main.config.LOSTFOUND_DETAIL_TTL - 60)
+    second = client.post("/api/lostfound/search", json=payload)
+    assert second.status_code == 200, second.text
+    found = second.json()["referenceTextItems"]
+    assert [r["notes"] for r in found] == ["검은 가죽", "", ""]
+    assert not found[0]["address"]
+    assert calls == [1] and not FakeClient.calls

@@ -1,0 +1,158 @@
+{
+  "date": "2026-12-07",
+  "pool": "저장 공개 등록 정보 15건, 사진 제외, 고정 후보 수집·세 채널 첫 화면",
+  "runs": [
+    {
+      "query": "가방에 넣을 수 있게 작게 접히는 남색 우산",
+      "screenshot": "target-role-umbrella.jpg",
+      "channels": [
+        {
+          "channel": "추천 후보",
+          "cards": [
+            "남색 접이식 우산",
+            "검정 접이식 우산",
+            "장우산"
+          ]
+        },
+        {
+          "channel": "설명이 잘 맞는 후보",
+          "cards": [
+            "남색 접이식 우산",
+            "검정 접이식 우산",
+            "장우산"
+          ]
+        },
+        {
+          "channel": "사진이 닮은 후보",
+          "cards": []
+        }
+      ]
+    },
+    {
+      "query": "우산을 넣을 수 있는 남색 가방",
+      "screenshot": "target-role-bag.jpg",
+      "channels": [
+        {
+          "channel": "추천 후보",
+          "cards": [
+            "남색 가방",
+            "가방",
+            "검정 가방",
+            "검정색 배낭"
+          ]
+        },
+        {
+          "channel": "설명이 잘 맞는 후보",
+          "cards": [
+            "남색 가방",
+            "가방",
+            "검정 가방",
+            "검정색 배낭"
+          ]
+        },
+        {
+          "channel": "사진이 닮은 후보",
+          "cards": []
+        }
+      ]
+    },
+    {
+      "query": "검은 가방 속에 있던 빨간 지갑",
+      "screenshot": "target-role-wallet.jpg",
+      "channels": [
+        {
+          "channel": "추천 후보",
+          "cards": [
+            "빨간 지갑",
+            "빨간색 지갑",
+            "지갑",
+            "검정 지갑"
+          ]
+        },
+        {
+          "channel": "설명이 잘 맞는 후보",
+          "cards": [
+            "빨간 지갑",
+            "빨간색 지갑",
+            "지갑",
+            "검정 지갑"
+          ]
+        },
+        {
+          "channel": "사진이 닮은 후보",
+          "cards": []
+        }
+      ]
+    },
+    {
+      "query": "가방에 쏙 들어가는 흰색 텀블러",
+      "screenshot": "target-role-tumbler.jpg",
+      "channels": [
+        {
+          "channel": "추천 후보",
+          "cards": [
+            "흰색 텀블러",
+            "파란색 텀블러"
+          ]
+        },
+        {
+          "channel": "설명이 잘 맞는 후보",
+          "cards": [
+            "흰색 텀블러",
+            "파란색 텀블러"
+          ]
+        },
+        {
+          "channel": "사진이 닮은 후보",
+          "cards": []
+        }
+      ]
+    },
+    {
+      "query": "가방과 우산",
+      "screenshot": "target-role-both.jpg",
+      "channels": [
+        {
+          "channel": "추천 후보",
+          "cards": [
+            "장우산",
+            "검정 접이식 우산",
+            "남색 접이식 우산",
+            "가방"
+          ]
+        },
+        {
+          "channel": "설명이 잘 맞는 후보",
+          "cards": [
+            "장우산",
+            "검정 접이식 우산",
+            "남색 접이식 우산",
+            "가방"
+          ]
+        },
+        {
+          "channel": "사진이 닮은 후보",
+          "cards": []
+        }
+      ]
+    },
+    {
+      "query": "황금 망원경",
+      "screenshot": "target-role-none.jpg",
+      "channels": [
+        {
+          "channel": "추천 후보",
+          "cards": []
+        },
+        {
+          "channel": "설명이 잘 맞는 후보",
+          "cards": []
+        },
+        {
+          "channel": "사진이 닮은 후보",
+          "cards": []
+        }
+      ]
+    }
+  ]
+}

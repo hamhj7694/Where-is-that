@@ -6,13 +6,10 @@ from statistics import median
 import sys
 from time import perf_counter
 
-import numpy as np
-import onnxruntime as ort
-from tokenizers import Tokenizer
-
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 from app import police_api, search_intent
+from app.description_reranker import DescriptionReranker
 
 
 def evaluate(model_dir: Path):
@@ -20,16 +17,12 @@ def evaluate(model_dir: Path):
     rows = [dict(id=key, name=name, category=category, notes=notes)
             for key, name, category, notes in fixture["records"]]
     start = perf_counter()
-    tokenizer = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
-    tokenizer.enable_truncation(max_length=256)
-    tokenizer.enable_padding(pad_id=tokenizer.token_to_id("<pad>"), pad_token="<pad>")
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
-    model = ort.InferenceSession(str(model_dir / "model_int8.onnx"), options, providers=["CPUExecutionProvider"])
+    model = DescriptionReranker(model_dir)
     load_ms = round((perf_counter() - start) * 1000)
     cases = []
     for query, expected in fixture["queries"]:
-        terms = police_api._public_text_query_terms(query)
+        item_query = search_intent.focused_item_query(query)
+        terms = police_api._public_text_query_terms(item_query)
         candidates = []
         for row in rows:
             evidence = search_intent.text_evidence(query, row)
@@ -37,18 +30,13 @@ def evaluate(model_dir: Path):
                 continue
             candidates.append((row, search_intent.evidence_tier(evidence),
                                search_intent.public_context_score(evidence) or 0,
-                               police_api.text_signal_score(row, {}, query)))
+                               police_api.text_signal_score(row, {}, item_query)))
         candidates.sort(key=lambda entry: entry[1:], reverse=True)
         before = [row["id"] for row, *_ in candidates]
         after = list(before)
         start = perf_counter()
         if candidates:
-            pairs = [(query, " ".join([r["name"], r["category"], r["notes"]])) for r, *_ in candidates]
-            encoded = tokenizer.encode_batch(pairs)
-            scores = model.run(["logits"], {
-                "input_ids": np.asarray([item.ids for item in encoded], dtype=np.int64),
-                "attention_mask": np.asarray([item.attention_mask for item in encoded], dtype=np.int64),
-            })[0].flatten()
+            scores = model.score(query, [" ".join([r["name"], r["category"], r["notes"]]) for r, *_ in candidates])
             # Reorder only within the same registry-evidence tier. Stable ties keep their order.
             order = sorted(range(len(before)), key=lambda i: (candidates[i][1], scores[i]), reverse=True)
             after = [before[i] for i in order]

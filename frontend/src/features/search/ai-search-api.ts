@@ -28,6 +28,8 @@ export interface AiSearchPlan {
   /** 자연어·사진에서 분리한 AND/OR/NOT·API 탐색어. 이전 응답에는 없을 수 있다. */
   criteria?: AiSearchCriteria
   intent?: {
+    itemQuery?: string
+    descriptionReranker?: boolean
     requiresPublicPhoto?: boolean
     publicLookupRecommended?: boolean
     clues?: { id: string; role: string; visual?: string }[]

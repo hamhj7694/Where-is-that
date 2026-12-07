@@ -276,7 +276,7 @@ _WORD = re.compile(r"[^\s()\[\],·|]+")
 
 def _mask_pattern(token: str) -> re.Pattern | None:
     """가려진 글자를 한 글자 이상의 와일드카드로 바꾼 정규식."""
-    if not any(char in token for char in MASK_CHARS):
+    if not any(char in token for char in MASK_CHARS) or not any(char.isalnum() for char in token):
         return None
     # '*'는 실제 이름에서 0글자 이상을 가릴 수 있다(예: 공개값 '류*진' ↔ 원문 '류진'·'류영진').
     parts = [".{0,3}" if char in MASK_CHARS else re.escape(char) for char in token]
@@ -364,7 +364,7 @@ def _direct_name_terms(query: str) -> list[str]:
 
 
 def has_period_text_evidence(item: dict, terms: list[str]) -> bool:
-    evidence = item.get("searchEvidence", [])
+    evidence = item.get("searchEvidence") or []
     targets = {clue["state"] for clue in evidence if clue["role"] == "target"}
     if "contradicted" in targets and "supported" not in targets:
         return False
@@ -1299,6 +1299,15 @@ def search_in_period(
     query = original_query or keyword
     period = search_period.resolve_period(filters, hints, query=query)
     keywords = criteria.get("apiKeywords", [])
+    focused = search_intent.focused_item_query(query)
+    lookup_keyword = keyword
+    if focused != query:
+        # Older clients can still send the container as an explicit name hint.
+        # Rebuild the item-name lane from this request's approved public clues.
+        query = focused
+        keywords = search_intent.approved_public_terms(query)
+        criteria = {**criteria, "apiKeywords": keywords}
+        lookup_keyword = focused
     terms = _public_text_query_terms(query)
     preferred = search_period.category_priority(photo_category, " ".join(terms), keywords)
     photo_options = {"reference_category": reference_category} if reference_category else {}
@@ -1312,7 +1321,7 @@ def search_in_period(
     # region stream and score its descriptions, including records without photos.
     catalog_terms = search_intent.public_catalog_terms(query)
     lookups = [] if found_region or period.get("phase") == "followup" else _public_lookup_keywords(
-        [*search_intent.approved_public_terms(query), *terms, *keywords, keyword], catalog_terms)
+        [*search_intent.approved_public_terms(query), *terms, *keywords, lookup_keyword], catalog_terms)
     next_cursor = dict(collected["periodCursor"])
     name_scope = hashlib.sha256(json.dumps([next_cursor["scope"], lookups, rows]).encode()).hexdigest()
     brand = search_intent.catalog_brand(query)
@@ -1388,7 +1397,7 @@ def search_in_period(
     # Reference searches score these descriptions in the browser using photo evidence.
     # Reuse the public pages already collected for the visual search.
     reference_text = []
-    if include_reference_text and not query:
+    if include_reference_text:
         existing = lexical_ids | {item["id"] for item in context}
         reference_text = [
             item for item in ordered if item["id"] not in existing and not item.get("imageUrl")

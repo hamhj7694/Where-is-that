@@ -1,0 +1,82 @@
+{
+  "cases": [
+    {
+      "query": "작게 접어서 가방에 넣는 남색 우산",
+      "expected": "u2",
+      "candidates": 3,
+      "before": 1,
+      "after": 1,
+      "elapsed_ms": 375
+    },
+    {
+      "query": "손잡이가 휜 긴 남색 우산",
+      "expected": "u3",
+      "candidates": 4,
+      "before": 1,
+      "after": 1,
+      "elapsed_ms": 356
+    },
+    {
+      "query": "금색 지퍼가 달린 검은 지갑",
+      "expected": "w2",
+      "candidates": 3,
+      "before": 2,
+      "after": 1,
+      "elapsed_ms": 235
+    },
+    {
+      "query": "은빛 지퍼가 달린 검은 지갑",
+      "expected": "w1",
+      "candidates": 3,
+      "before": 1,
+      "after": 1,
+      "elapsed_ms": 280
+    },
+    {
+      "query": "파란 펜이 안에 든 투명 필통",
+      "expected": "p1",
+      "candidates": 3,
+      "before": 2,
+      "after": 1,
+      "elapsed_ms": 284
+    },
+    {
+      "query": "속이 안 보이는 파란색 필통",
+      "expected": "p2",
+      "candidates": 3,
+      "before": 1,
+      "after": 1,
+      "elapsed_ms": 215
+    },
+    {
+      "query": "고양이 그림이 있는 끈 하나짜리 검정 가방",
+      "expected": "b1",
+      "candidates": 4,
+      "before": 2,
+      "after": 1,
+      "elapsed_ms": 310
+    },
+    {
+      "query": "고양이 그림이 있고 양쪽 어깨에 메는 검정 가방",
+      "expected": "b2",
+      "candidates": 4,
+      "before": 1,
+      "after": 1,
+      "elapsed_ms": 342
+    }
+  ],
+  "baseline": {
+    "retrieved": 8,
+    "hit1": 5,
+    "hit5": 8,
+    "mrr": 0.8125
+  },
+  "reranked": {
+    "retrieved": 8,
+    "hit1": 8,
+    "hit5": 8,
+    "mrr": 1.0
+  },
+  "load_ms": 3318,
+  "median_rerank_ms": 297.0
+}

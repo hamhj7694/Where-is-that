@@ -2,6 +2,7 @@ import type { Candidate } from './catalog-model'
 import { foundCandidateId, REGIONS, type FoundItem, type SearchEvidence } from './lostfound-api'
 import type { AiSearchPlan, AiVisualMatchResult } from './ai-search-api'
 import visualTerms from './browser-visual-terms.json'
+import { matchingReferenceDetails, type ReferenceProfile } from './reference-attributes'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
 
 // 사진 특징 후보를 마지막에 배치해 설명·조건 후보를 먼저 보여준다.
@@ -48,6 +49,7 @@ function registeredTerms(row: FoundItem) {
 /** Match registered descriptions using an inferred category or evidence from strongly similar public photos. */
 export function referenceDescriptionScores(
   rows: readonly FoundItem[], compared: readonly AiVisualMatchResult[], inferredCategory: string, includeFeatures = true,
+  profile?: ReferenceProfile,
 ): Map<string, number> {
   const byId = new Map(rows.map(row => [foundCandidateId(row), row]))
   const measured = compared.filter(result => result.basis === 'photo' && Number.isFinite(result.imageSimilarity))
@@ -60,6 +62,7 @@ export function referenceDescriptionScores(
       return row ? [registeredTerms(row)] : []
     })
   const group = referenceGroup(inferredCategory) || (neighbors.every(row => row.group === neighbors[0]?.group) ? neighbors[0]?.group ?? '' : '')
+  const inferredObjects = referenceObjectTerms.filter(([name]) => name === inferredCategory).map(([, object]) => object)
   const compatible = neighbors.filter(row => genericReferenceGroups.has(group)
     || row.group === group || genericReferenceGroups.has(row.group))
   let commonObjects = [...(compatible[0]?.objects ?? [])].filter(term => compatible.every(row => row.objects.has(term)))
@@ -78,16 +81,42 @@ export function referenceDescriptionScores(
     ? [...(compatible[0]?.features ?? [])].filter(term => compatible.every(row => row.features.has(term)))
     : []
   const scores = new Map<string, number>()
-  if (genericReferenceGroups.has(group) && !commonObjects.length) return scores
+  if (genericReferenceGroups.has(group) && !commonObjects.length && !profile?.object) return scores
   for (const [id, row] of byId) {
     const terms = registeredTerms(row)
     const typeMatch = commonObjects.some(term => terms.objects.has(term))
+      || (Boolean(profile?.object && terms.objects.has(profile.object)) && (genericReferenceGroups.has(terms.group) || terms.group === group))
+      || (genericReferenceGroups.has(terms.group) && inferredObjects.some(term => terms.objects.has(term)))
     const groupMatch = !genericReferenceGroups.has(group) && terms.group === group
     if (!typeMatch && !groupMatch) continue
     const featureCount = commonFeatures.filter(term => terms.features.has(term)).length
-    scores.set(id, (typeMatch ? 54 : 40) + Math.min(featureCount, 3) * 6)
+    const direct = matchingReferenceDetails(row, profile?.details)
+    scores.set(id, (typeMatch ? 54 : 40) + Math.min(featureCount, 3) * 6 + Math.min(direct.length, 4) * 8)
   }
   return scores
+}
+
+/** Rank records without a public photo only when the reference supplies a matching clue. */
+export function referenceRegistryMatches(rows: readonly FoundItem[], scores: ReadonlyMap<string, number>,
+  readEvidence: (row: FoundItem) => readonly SearchEvidence[], restored: readonly FoundItem[] = []): FoundItem[] {
+  const byId = new Map<string, FoundItem>()
+  const withPhoto = new Set<string>()
+  const savedOrder = new Map(restored.map((row, index) => [foundCandidateId(row), index]))
+  for (const row of [...rows, ...restored]) {
+    const id = foundCandidateId(row)
+    if (row.imageUrl) withPhoto.add(id)
+    if (!byId.has(id)) byId.set(id, row)
+  }
+  const matches = []
+  for (const [id, row] of byId) {
+    if (withPhoto.has(id) || (!scores.has(id) && !savedOrder.has(id))) continue
+    const evidence = readEvidence(row)
+    if (evidence.some(clue => clue.state === 'contradicted')) continue
+    matches.push({ row, score: scores.get(id) ?? 0, supported: evidence.filter(clue => clue.state === 'supported').length,
+      saved: savedOrder.get(id) ?? Number.MAX_SAFE_INTEGER })
+  }
+  return matches.sort((a, b) => b.supported - a.supported || b.score - a.score || a.saved - b.saved)
+    .map(match => match.row)
 }
 
 const visualDetailRoles = new Set(['distinguishing', 'color', 'attribute', 'state', 'scene'])
@@ -113,6 +142,7 @@ function blueShade(value: string): 'navy' | 'light blue' | undefined {
 
 /** Read clear color and folding labels from a public record, including saved results without structured clues. */
 export function lostRegistryVisualEvidence(query: string, intent?: AiSearchPlan['intent']) {
+  query = intent?.itemQuery || query
   const requested = publicColors(query)
   const shade = requested.every(value => value === 'blue') ? blueShade(query) : undefined
   const color = requested.length === 1 ? requested[0] : requested.length === 0 && shade ? 'blue' : undefined

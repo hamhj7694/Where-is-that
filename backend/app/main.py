@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import ai_api, ai_pipeline, config, db, geo, image_similarity, kakao, local_vision, name_terms, police_api
+from . import ai_api, ai_pipeline, config, db, description_reranker, geo, image_similarity, kakao, local_vision, name_terms, police_api
 from . import lostfound_codes, public_discovery, public_knowledge_api, public_photo_api, recovery, search_intent, search_period, security, valuables_store
 from .schemas import (
     ACCOUNT_DELETE_CONFIRMATION,
@@ -126,8 +126,8 @@ PIPELINE_ALGORITHMS = [
         "summary": "과거 외부 LLM·VLM 실행 경로는 검색 개인정보 정책으로 차단돼 있다.",
         "input": ["과거 계약의 검색 문장과 참고 사진"],
         "steps": ["외부 경로는 서버에서 403으로 차단한다.","현재 검색은 로컬 단서 해석과 OpenCLIP 공개 사진 비교를 사용한다."],
-        "output": "사진 설명 · 검색 계획 · 관련도 점수 · 다듬은 문구",
-        "rules": [{"label":"제공자","value":"openai-compatible"},{"label":"호출","value":"/chat/completions · 구조화 응답"}],
+        "output": "외부 검색 모델의 호출은 차단된다. 현재 결과에는 로컬 분석 근거가 쓰인다.",
+        "rules": [{"label": "정책", "value": "외부 LLM·VLM 검색 요청 차단"}, {"label": "설정", "value": "설정된 제공자 이름은 실제 호출 이력이 아님"}],
         "code": ["backend/app/config.py","backend/app/ai_pipeline.py","backend/app/ai_graph.py"],
         "failure": "역할과 경로에 따라 규칙 기반 조건, 로컬 비교 또는 기존 순서를 유지한다.",
         "scopes": ["전체","프롬프트","역할 라우팅","실패 폴백"],
@@ -138,7 +138,7 @@ PIPELINE_ALGORITHMS = [
         "kind": "AI 모델",
         "title": "OpenCLIP · 로컬 임베딩",
         "pipeline": "candidate-compare",
-        "summary": "사진과 문장의 벡터를 비교한다. 현재 런타임은 CPU OpenCLIP이다.",
+        "summary": "기기 내 Python과 서버의 공개 사진 비교에 사용한다. 브라우저 분석판은 별도 TinyCLIP 경로를 사용한다.",
         "input": ["사진","검색 문장·정리한 영문 특징"],
         "steps": ["ViT-B-32와 laion2b_s34b_b79k 가중치로 벡터를 만든다.","코사인 유사도를 사진과 문장 축 별로 보정한다.","갤러리 전체 비교와 공개 사진 로컬 대조 분기에서 사용한다."],
         "output": "512차원 벡터와 유사도 점수",
@@ -146,18 +146,18 @@ PIPELINE_ALGORITHMS = [
         "code": ["backend/app/image_similarity.py","backend/app/gallery_rank.py"],
         "failure": "사진을 비교하지 못한 경우 상태를 표시하고 확보한 텍스트 근거를 유지한다.",
         "scopes": ["전체","임베딩","점수 보정","모델 교체"],
-        "related": ["model-yoloe","algo-gallery-compare","algo-visual-match","model-mobileclip"],
+        "related": ["model-tinyclip", "model-yoloe", "algo-gallery-compare", "algo-visual-match"],
     },
     {
         "id": "model-yoloe",
         "kind": "AI 모델",
         "title": "YOLOE · 공개 사진 관심 영역",
         "pipeline": "public-visual-match",
-        "summary": "yoloe-11s-seg.pt 사전학습 가중치를 쓴다. 설정상 활성이고 로컬에서 실제 탐지를 실행했다.",
+        "summary": "공개 사진 원본 비교 후 필요한 후보만 객체 영역을 추가 비교한다.",
         "input": ["공개 후보 사진","품목의 탐지 라벨"],
         "steps": ["로컬 공개 사진에서 객체를 탐지한다.","다중 객체 사진에서 요청 라벨과 유효한 영역이 맞으면 비교용 영역을 선택한다.","갤러리는 연결한 사진의 전체 이미지 임베딩을 사용한다."],
         "output": "선택적 비교용 크롭과 원본 후보",
-        "rules": [{"label":"가중치","value":"yoloe-11s-seg.pt · 프로젝트 추가 학습 없음"},{"label":"로컬 샘플 관찰","value":"지갑·가방 탐지 실행 · 요청 라벨 크롭 미선택"}],
+        "rules": [{"label": "가중치", "value": "YOLOE-11s · 서버 설정에 따름"}, {"label": "검색", "value": "원본 비교를 먼저 유지하고 조건이 맞는 후보만 영역 비교"}],
         "code": ["backend/app/local_vision.py","backend/app/ai_graph.py"],
         "failure": "유효한 대상 상자가 없거나 탐지·크롭이 실패하면 원본을 쓴다.",
         "scopes": ["전체","실행 조건","라벨","크롭 비교 평가"],
@@ -166,10 +166,10 @@ PIPELINE_ALGORITHMS = [
     {
         "id": "model-mobileclip",
         "kind": "AI 모델",
-        "title": "MobileCLIP BLT · 파일 보유",
+        "title": "MobileCLIP BLT · 실험용 가중치",
         "pipeline": "candidate-compare",
-        "summary": "mobileclip_blt.ts 가중치 파일이 있다. 현재 검색 경로에서 호출 증거가 없다.",
-        "input": ["로컬 가중치 파일"],
+        "summary": "실행 서버의 모델 맵에서 파일 보유 여부를 확인한다. 브라우저의 실제 모델은 TinyCLIP이다.",
+        "input": ["실행 서버의 선택적 가중치 파일"],
         "steps": ["실행 구성을 확인하면 imageSimilarity는 OpenCLIP ViT-B-32를 가리킨다.","MobileCLIP을 비교하려면 별도 런타임 연결과 같은 검증 세트에서의 실험이 필요하다."],
         "output": "현재 검색 결과에 기여하는 경로 미확인",
         "rules": [{"label":"상태","value":"파일 보유 · 추론 연동 미확인"}],
@@ -185,10 +185,10 @@ PIPELINE_ALGORITHMS = [
         "pipeline": "search-prepare",
         "summary": "품목·고유명사·시각 특징·기간을 구조화한다. 사용자가 적용한 필터는 별도로 유지된다.",
         "input": ["검색 문장","직접 적용한 필터","현재 날짜"],
-        "steps": ["로컬 규칙으로 품목, 구별 단서, 장면, 장소를 분리한다.","공개 조회에서는 허용된 공개 이름과 품목을 기간 목록과 함께 사용한다.","F2 참고 사진은 브라우저에서 미리 본다."],
+        "steps": ["원문에서 찾는 물건과 보관 물건, 속성, 상대 날짜와 분실 장소를 구분한다.", "글이 없어도 기기에서 참고 사진의 품목과 특징을 추정한다.", "허용되는 품목과 명칭 단서로 기간 목록과 이름 조회를 진행한다."],
         "output": "AiSearchPlan과 공개 조회 단서",
-        "rules": [{"label":"공개 탐색","value":"이름 조회와 품목 우선·기간 목록 조회를 병행"},{"label":"기간","value":"직접 선택한 기간 우선. 자연어로 말한 시점의 10일 전부터 오늘까지, 최대 6개월. 날짜가 없으면 최근 2개월."}],
-        "code": ["backend/app/ai_graph.py","backend/app/ai_pipeline.py","backend/prompts/interpret_search.txt","frontend/src/features/search/ai-match-model.ts"],
+        "rules": [{"label": "기간", "value": "직접 설정한 날짜 우선. 자연어 월은 앞 한 달과 뒤 두 달, 상대 날짜는 한국 시간 기준."}, {"label": "추가탐색", "value": "우선 기간을 확인한 뒤 이후 목록을 이어본다."}],
+        "code": ["backend/app/ai_api.py", "backend/app/search_intent.py", "backend/app/search_period.py", "frontend/src/features/search/browser-reference-intent.ts"],
         "failure": "모델 실패 시 원문 기반 검색을 계속한다.",
         "scopes": ["전체","고유명사","기간 표현","품목과 수식어"],
         "related": ["algo-code-filter","algo-text-tiers","algo-web-reference"],
@@ -200,7 +200,7 @@ PIPELINE_ALGORITHMS = [
         "pipeline": "direct-search",
         "summary": "직접 찾기에서 적용한 필터를 공식 API 코드와 목록 조건으로 변환한다.",
         "input": ["사용자 선택 분류·색상·지역·기간","검색 모드"],
-        "steps": ["분류·색상·지역·날짜를 소스가 지원하는 파라미터에 대응한다.","미지원 조건은 확보한 응답에서 적용한다.","F2 결과 필터는 조회한 후보에 적용하며, AI가 제안한 기간으로 전체 자료 수집 완료가 보장되지는 않는다."],
+        "steps": ["공식 명세가 지원하는 분류·색상·지역·날짜를 출처별 검색 조건에 대응한다.", "F2의 목록 안에서 거르는 조건과 해당 습득 지역을 새로 조회하는 동작을 구분한다.", "날짜 미지정 시 이름 조회로 들어온 과거 기록도 후보가 될 수 있다."],
         "output": "선택 조건을 적용한 공개 후보",
         "rules": [{"label":"직접 찾기 탐색량","value":"기간 검색은 출처별 100건 단위 · 다음 페이지 위치 유지"},{"label":"기간 확보","value":"기간 내 이어 조회 · 출처별 완료 상태와 실패 보고"}],
         "code": ["backend/app/lostfound_codes.py","backend/app/police_api.py"],
@@ -226,14 +226,14 @@ PIPELINE_ALGORITHMS = [
     {
         "id": "algo-visual-match",
         "kind": "알고리즘",
-        "title": "공개 사진 · 멀티모달/로컬 점수",
+        "title": "공개 사진 원본과 선택적 객체 영역",
         "pipeline": "public-visual-match",
         "summary": "검색 문장과 공개 후보 사진을 로컬 모델로 비교한다.",
-        "input": ["공개 후보 사진","검색 텍스트와 시각 단서"],
-        "steps": ["선택적 YOLOE 크롭과 OpenCLIP 비교를 수행한다.","F2와 직접 찾기 AI는 비교한 사진 점수를 누적하고 새 후보를 이어서 조회한다.","직접 찾기는 사진 점수와 공개 기록 단서를 등급에 반영한다."],
+        "input": ["글의 시각 단서 또는 기기 내 참고 사진", "공개 후보의 사진과 등록 정보"],
+        "steps": ["글과 공개 사진 비교는 원본을 먼저 채점한다. 조건이 맞는 후보만 YOLOE로 추가 비교한다.", "참고 사진 경로는 기기에서 동일 모델로 만든 벡터끼리 비교한다.", "공개 사진 없이 등록 단서로 찾은 후보는 별도로 표시하고, 비교 대기·실패·점수 확보 상태를 구분한다."],
         "output": "공개 사진이 확인된 후보별 점수",
         "rules": [{"label":"직접 찾기 임계값","value":"40점 점수 채택 · 50점 등급 승격"},{"label":"조기 종료","value":"높은 점수에 도달했다는 이유로 스캔을 끝내는 규칙은 현재 제거"},{"label":"로컬 대체 분기","value":"갤러리와 공개 검색의 점수 규칙은 각각 적용"}],
-        "code": ["backend/app/ai_graph.py","backend/app/image_similarity.py","backend/app/main.py","frontend/src/features/search/ai-match-model.ts"],
+        "code": ["backend/app/ai_api.py", "backend/app/local_vision.py", "frontend/src/features/search/lost-reference-run.ts", "frontend/src/features/workspace/LostSearchResults.tsx"],
         "failure": "CLIP 비교 실패와 사진 없는 후보를 구분하고, 확보한 후보를 유지한다.",
         "scopes": ["전체","점수 기준","배치 크기","로컬 분기"],
         "related": ["model-yoloe","algo-web-reference","algo-ranking"],
@@ -245,7 +245,7 @@ PIPELINE_ALGORITHMS = [
         "pipeline": "direct-search",
         "summary": "수집·비교한 후보 풀을 누적하여 정렬하고 한 페이지씩 보여준다.",
         "input": ["텍스트 등급·점수","사진 점수","습득일·ID"],
-        "steps": ["등급 오름차순, 텍스트 점수×10+사진 점수 내림차순으로 정렬한다.","동점이면 최신 습득일과 ID 내림차순으로 정리한다.","이어 찾기가 보탠 후보도 병합 후 다시 정렬하고, 화면 페이지를 자른다."],
+        "steps": ["직접 찾기 AI는 일치 등급을 우선한다. 근거 검증 모드에서는 등록 설명의 단서 점수도 반영한다.", "그다음 텍스트 신호×10과 사진 점수의 합, 최신 습득일과 식별자로 정렬한다.", "누적한 순위와 읽고 있는 목록을 구분하며 새 후보함에서 최신 순위를 반영할 수 있다."],
         "output": "현재 목록 · 수집한 총 결과 수",
         "rules": [{"label":"화면 페이지","value":"기본 40건"},{"label":"기간 커버리지","value":"결과 건수는 원천 전체 검색 완료를 뜻하지 않음"}],
         "code": ["backend/app/main.py","backend/app/police_api.py"],
@@ -260,10 +260,10 @@ PIPELINE_ALGORITHMS = [
         "pipeline": "data-collect",
         "summary": "일부 고유명사의 공개 설명과 참고 사진을 검색 단서에 더한다.",
         "input": ["웹 참고 대상으로 선별한 물품 단서"],
-        "steps": ["공개 위키·검색에서 설명과 썸네일을 얻는다.","확보한 설명과 사진은 공개 사진 비교의 보조 근거로 쓴다.","실제 습득물 후보는 공식 공개 API 목록에서 수집한다."],
+        "steps": ["공개 자료 조회가 활성화된 경우 서버가 조회 가능한 공개 명칭을 선별한다.", "Wikidata·Wikipedia로 대상과 별칭을 확인하고 허용된 Commons 자료를 보조 근거로 사용한다.", "같은 검색에 확인된 정보를 보태고 조회 실패 시 기존 후보와 점수를 유지한다."],
         "output": "보강된 시각 특징 · 참고 이미지",
-        "rules": [{"label":"캐시 기본값","value":"7일"},{"label":"참고 사진","value":"최대 2장"}],
-        "code": ["backend/app/web_reference.py","backend/app/ai_graph.py"],
+        "rules": [{"label": "외부전달", "value": "선별된 공개 명칭"}, {"label": "제한", "value": "별칭 추가 공개 API 조회에는 별도 설정과 호출 예산 적용"}],
+        "code": ["backend/app/public_knowledge_api.py", "backend/app/public_discovery.py", "frontend/src/features/search/AutomaticPublicKnowledge.tsx"],
         "failure": "참고 자료 확보에 실패하면 기존 특징으로 비교를 계속한다.",
         "scopes": ["전체","검색 소스","고유명사","참고 사진 수"],
         "related": ["algo-query-interpret","algo-visual-match"],
@@ -275,7 +275,7 @@ PIPELINE_ALGORITHMS = [
         "pipeline": "direct-search",
         "summary": "이전 작업과 검색 범위가 일치하면 조회한 페이지 및 점수를 재사용한다.",
         "input": ["검색 문장·힌트·필터","previousJobId","기존 결과·점수"],
-        "steps": ["서버 작업의 진행률을 브라우저가 약 0.9초마다 확인한다.","이어 검색은 미조회 API 페이지와 미비교 사진을 우선한다.","새 후보를 병합해서 순서를 다시 계산하고 기존 카드도 목록에 유지한다."],
+        "steps": ["서버 작업 ID로 검색 진행 상태를 확인한다.", "같은 검색을 이어가면 출처별 미조회 페이지와 미비교 사진부터 확인한다.", "누적 후보가 바뀌어도 읽던 카드를 유지하고 새 후보를 별도로 확인할 수 있다."],
         "output": "누적 후보와 재정렬 결과 · visualMore",
         "rules": [{"label":"서버 작업 보관","value":"30분"},{"label":"API 탐색 범위","value":"기간 검색에서 출처별 다음 페이지 이어 조회"}],
         "code": ["backend/app/main.py","backend/app/police_api.py","frontend/src/features/workspace/DirectSearchPage.tsx"],
@@ -305,10 +305,10 @@ PIPELINE_ALGORITHMS = [
         "pipeline": "candidate-compare",
         "summary": "연결한 사진과 스크린샷 전체를 기기에서 벡터 비교한다.",
         "input": ["참고 사진과 검색 문장","연결된 전체 사진"],
-        "steps": ["브라우저가 사진을 축소하고 로컬 서비스에 16장씩 보낸다. 원본과 연결 기록은 기기에 남는다.","사진 벡터와 문장 벡터를 비교한다. 같은 파일의 해시가 일치하면 3개 결과에서 우선한다.","종합은 이미지 30%·맥락 70%를 적용한다. 한 축만 있으면 사용할 수 있는 축을 사용한다."],
+        "steps": ["선택한 기기 사진 전체를 대상으로 한다. 빌드 설정에 따라 브라우저 TinyCLIP 또는 기기 내 OpenCLIP을 사용한다.", "같은 파일은 해시로 확인하고 다른 유사 후보도 함께 비교한다.", "브라우저에서 모델 버전과 사진 내용이 같은 벡터는 기존 인덱스를 재사용한다."],
         "output": "종합 · 이미지 · 맥락 결과와 미리보기",
-        "rules": [{"label":"처리 범위","value":"연결한 전체 사진 · 미리보기 4장 · 더보기 페이지 12장"},{"label":"저장","value":"브라우저 IndexedDB 파일·기록 · 벡터 메모리 캐시"}],
-        "code": ["backend/app/gallery_rank.py","frontend/src/features/search/gallery-local-rank.ts"],
+        "rules": [{"label": "저장", "value": "브라우저 IndexedDB 또는 기기 내 서비스의 캐시"}, {"label": "점수", "value": "선택한 모델과 입력 유형에 맞춰 계산"}],
+        "code": ["frontend/src/features/search/browser-gallery-rank.ts", "frontend/src/features/search/browser-gallery-index.ts", "backend/app/gallery_rank.py"],
         "failure": "기기 분석에 연결할 수 없거나 썸네일을 읽을 수 없으면 상태를 표시한다. 검색 문장도 기기에서 해석한다.",
         "scopes": ["전체","전체 비교","동일 파일","로컬 경계"],
         "related": ["model-similarity","algo-context-rank"],
@@ -320,13 +320,43 @@ PIPELINE_ALGORITHMS = [
         "pipeline": "context-rank",
         "summary": "수집된 공개 기록에 같은 설명 점수를 적용하고 사진 비교를 별도로 유지한다.",
         "input": ["제목·설명·비고·색상·습득 장소","검색 문장의 단서"],
-        "steps": ["페이지에 앞서 공개 기록과 단서의 일치 근거를 채점한다.","습득 장소를 현재 보관 장소와 구분한다.","사진이 있는 후보에는 시각 점수를 따로 적용한다. 종합은 큰 점수와 작은 점수의 10%를 합한다."],
+        "steps": ["수집한 공개 기록의 등록명·설명·비고·분류·색상을 대조한다.", "설정이 켜진 때만 설명 채널 상위 최대 12개를 로컬 모델로 재비교한다.", "종합은 근거 등급과 점수로 정렬한다. 글과 참고 사진이 있고 두 점수를 확보하면 사진 55%·설명 45%로 결합한다."],
         "output": "추천 후보 · 설명이 잘 맞는 후보 · 사진이 닮은 후보",
         "rules": [{"label":"설명 비교","value":"수집한 전체 후보에 같은 기준 적용"},{"label":"이전 응답","value":"점수가 없는 예전 응답은 기존 페이지별 비교 지원"}],
         "code": ["backend/app/search_intent.py","backend/app/police_api.py","frontend/src/features/workspace/LostSearchResults.tsx"],
         "failure": "맥락 채점 실패 시 확보한 검색 근거를 사용한다.",
         "scopes": ["전체","맥락 재정렬","사진 없는 후보","중복 사진"],
-        "related": ["model-multimodal","algo-visual-match","algo-query-interpret"],
+        "related": ["model-description-reranker", "algo-visual-match", "algo-query-interpret"],
+    },
+    {
+        "id": "model-tinyclip",
+        "kind": "AI 모델",
+        "title": "TinyCLIP · 브라우저 사진 분석",
+        "pipeline": "candidate-compare",
+        "summary": "Web Worker에서 사진·문장을 512차원 벡터로 표현한다.",
+        "input": ["갤러리 사진 또는 참고 사진", "문장 또는 공개 후보 사진"],
+        "steps": ["빌드 설정과 브라우저 지원 여부를 확인한다.", "워커가 로컬 모델 자산으로 사진과 글을 분석한다.", "갤러리는 모델 버전과 파일에 맞는 기기 내 벡터를 재사용한다."],
+        "output": "사진 유사도와 참고 사진에서 추정한 품목·특징",
+        "rules": [{"label": "실행", "value": "기기 내 Web Worker"}, {"label": "인덱스", "value": "갤러리 IndexedDB"}],
+        "code": ["frontend/src/features/search/browser-photo-model.ts", "frontend/src/features/search/browser-gallery-index.ts", "frontend/src/features/search/browser-reference-rank.ts"],
+        "failure": "파일 읽기와 모델 추론 오류를 구분한다.",
+        "scopes": ["전체", "브라우저 모델", "로컬 인덱스"],
+        "related": ["algo-gallery-compare", "algo-visual-match"],
+    },
+    {
+        "id": "model-description-reranker",
+        "kind": "AI 모델",
+        "title": "설명 리랭커 · 로컬 교차 인코더",
+        "pipeline": "context-rank",
+        "summary": "질문과 후보의 등록 설명을 한 쌍으로 모델에 넣어 설명 채널의 순서를 보정한다.",
+        "input": ["원래 검색 문장", "기존 설명 상위 후보의 등록 정보"],
+        "steps": ["설명이 있는 상위 최대 12건을 고른다.", "기기 서버의 ONNX 모델로 원문과 각 설명을 비교한다.", "같은 근거 등급과 기간 우선순위 안에서 설명 순서만 바꾼다."],
+        "output": "설명이 잘 맞는 후보의 보정 순서",
+        "rules": [{"label": "대상", "value": "설명 채널"}, {"label": "모델", "value": "로컬 int8 ONNX 교차 인코더"}],
+        "code": ["backend/app/description_reranker.py", "frontend/src/features/search/description-rerank.ts", "frontend/src/features/workspace/LostSearchResults.tsx"],
+        "failure": "설정이 없거나 요청이 실패하면 기존 설명 순위를 유지한다.",
+        "scopes": ["전체", "후보 범위", "설명 순위"],
+        "related": ["algo-context-rank", "algo-query-interpret"],
     },
 ]
 PIPELINE_TARGETS = {item["id"] for item in PIPELINE_ALGORITHMS}
@@ -335,7 +365,7 @@ PIPELINE_TARGETS = {item["id"] for item in PIPELINE_ALGORITHMS}
 # requests.json의 issueId와 대조해 '요청됨' 상태를 실시간으로 갱신한다.
 # 필수=동작·정확도에 직접 영향, 추천=품질 개선, 선택=여유 있을 때 손보면 좋은 항목.
 PIPELINE_ISSUES = [
-    {"id": "home-1", "page": "home", "priority": "추천", "title": "정렬식·임계값 문구를 코드와 주기적으로 대조", "detail": "Home의 결과 순서·점수 설명이 main.py의 실제 규칙(등급 → 텍스트×10+사진, 40점 표시/50점 승격)과 어긋나지 않는지 확인한다.", "pipeline": "audit", "target": ""},
+    {"id": "home-1", "page": "home", "priority": "추천", "title": "정렬식·임계값 문구를 코드와 주기적으로 대조", "detail": "직접 찾기의 등급과 설명·사진 근거, 분실물 찾기의 채널별 점수를 각각 코드와 대조한다.", "pipeline": "audit", "target": ""},
     {"id": "home-2", "page": "home", "priority": "선택", "title": "'부분 연결' 파이프라인 카드 갱신", "detail": "실제 구현 범위가 넓어진 항목은 카드의 연결 상태와 설명을 함께 고친다.", "pipeline": "audit", "target": ""},
     {"id": "gallery-prepare-1", "page": "gallery-prepare", "priority": "필수", "title": "전체 연결 범위 검증", "detail": "중첩 폴더·스크린샷·중복 이미지가 있는 갤러리로 처리 장수와 표시 장수를 대조한다.", "pipeline": "candidate-compare", "target": ""},
     {"id": "gallery-prepare-2", "page": "gallery-prepare", "priority": "추천", "title": "사진·문장 입력 유형별 검색", "detail": "참고 사진 한 장, 문장만, 둘 다 넣었을 때 로컬 비교와 오류 복구를 각각 확인한다.", "pipeline": "candidate-compare", "target": ""},
@@ -345,9 +375,9 @@ PIPELINE_ISSUES = [
     {"id": "lost-prepare-1", "page": "lost-prepare", "priority": "필수", "title": "자연어 기간 파싱 실패 시 안내", "detail": "'지난달쯤' 같은 말을 날짜로 못 바꿀 때 조용히 필터를 버리지 말고 사용자에게 알린다.", "pipeline": "search-prepare", "target": "algo-query-interpret"},
     {"id": "lost-prepare-2", "page": "lost-prepare", "priority": "추천", "title": "웹 참고 실패 시 대체 경로 안내", "detail": "인터넷 참고가 실패해도 특징만으로 비교를 계속한다는 점을 화면에 표시한다.", "pipeline": "search-prepare", "target": "algo-web-reference"},
     {"id": "lost-visual-1", "page": "lost-visual", "priority": "필수", "title": "공개 사진 비교 누락 추적", "detail": "조회·사진 확보·채점 성공 건수를 분리한다. 50점 등급 승격은 직접 찾기의 규칙이다.", "pipeline": "public-visual-match", "target": "algo-visual-match"},
-    {"id": "lost-visual-2", "page": "lost-visual", "priority": "추천", "title": "YOLOE 크롭 효과 비교", "detail": "공개 검색에서 같은 후보를 원본+VLM, 원본+CLIP, YOLOE+CLIP으로 비교해 채택률·정확도·지연을 측정한다.", "pipeline": "public-visual-match", "target": "model-multimodal"},
+    {"id": "lost-visual-2", "page": "lost-visual", "priority": "추천", "title": "YOLOE 크롭 효과 비교", "detail": "공개 검색에서 같은 후보를 원본 CLIP과 원본에 선택적 YOLOE 영역 비교를 보탠 방식으로 비교해 채택률·정확도·지연을 측정한다.", "pipeline": "public-visual-match", "target": "model-multimodal"},
     {"id": "lost-context-1", "page": "lost-context", "priority": "필수", "title": "설명과 사진 각각의 재현율 측정", "detail": "사진만 있는 목록, 사진 없는 상세 설명, 두 정보가 있는 목록을 나눠 추천·설명·사진 3개 채널을 검증한다.", "pipeline": "context-rank", "target": "algo-context-rank"},
-    {"id": "lost-context-2", "page": "lost-context", "priority": "추천", "title": "다음 페이지 후보의 맥락 확인", "detail": "페이지당 12건 맥락 비교와 이전 기록의 계산 상태를 표시해, 조각 조회를 전체 순위로 오해하지 않게 한다.", "pipeline": "context-rank", "target": "algo-ranking"},
+    {"id": "lost-context-2", "page": "lost-context", "priority": "추천", "title": "다음 페이지 후보의 맥락 확인", "detail": "전체 등록 설명 채점과 상위 12건 추가 재정렬이 구분되는지 확인한다.", "pipeline": "context-rank", "target": "algo-ranking"},
     {"id": "direct-prepare-1", "page": "direct-prepare", "priority": "필수", "title": "고유명사 탐색어 우선 유지 회귀", "detail": "'치이카와 카드'에서 고유명사가 apiKeywords에서 밀려 일반 카드보다 뒤로 가지 않는지 정기 확인한다.", "pipeline": "direct-search", "target": "algo-query-interpret"},
     {"id": "direct-prepare-2", "page": "direct-prepare", "priority": "추천", "title": "자연어 기간과 적용 기간 분리", "detail": "AI가 추정한 기간은 확인할 수 있게 하고, 사용자가 적용한 기간 전체의 소스별 조회 범위를 검사한다.", "pipeline": "direct-search", "target": "algo-code-filter"},
     {"id": "direct-browse-1", "page": "direct-browse", "priority": "필수", "title": "공식 코드 필터 사용 시 사진 스캔 풀 확보", "detail": "필터 결과 40건만 읽고 멈추면 사진 분석·더 찾아보기가 꺼진다. visual_need 전달이 유지되는지 본다.", "pipeline": "direct-search", "target": "algo-code-filter"},
@@ -363,7 +393,7 @@ PIPELINE_ISSUES = [
     {"id": "algo-map-1", "page": "algo-map", "priority": "추천", "title": "알고리즘 카드와 코드 위치 대조", "detail": "카드의 설명·임계값·코드 경로가 실제 구현과 다른 항목을 찾아 갱신한다.", "pipeline": "audit", "target": ""},
     {"id": "algo-map-2", "page": "algo-map", "priority": "선택", "title": "관련 항목 이동 경로 점검", "detail": "'함께 보면 좋은 항목' 버튼이 자주 쓰이는 조합을 가리키는지 살펴본다.", "pipeline": "audit", "target": ""},
     {"id": "algo-ranking-1", "page": "algo-detail", "priority": "추천", "title": "동점 정렬 기준 문구·코드 동기화", "detail": "최신 습득일 다음 ID 내림차순으로 정렬하는 규칙을 상세 설명과 실제 코드 모두에 유지한다.", "pipeline": "direct-search", "target": "algo-ranking"},
-    {"id": "algo-visual-match-1", "page": "algo-detail", "priority": "필수", "title": "모델 경로별 가시성 확보", "detail": "공개 VLM·로컬 CLIP·YOLOE 크롭·건너뜀·응답 실패 건수를 기록해 사진 채점 품질을 비교한다.", "pipeline": "public-visual-match", "target": "algo-visual-match"},
+    {"id": "algo-visual-match-1", "page": "algo-detail", "priority": "필수", "title": "모델 경로별 가시성 확보", "detail": "원본 CLIP·YOLOE 크롭·건너뜀·응답 실패 건수를 기록해 사진 채점 품질을 비교한다.", "pipeline": "public-visual-match", "target": "algo-visual-match"},
     {"id": "algo-browse-more-1", "page": "algo-detail", "priority": "추천", "title": "누적 탐색 재사용 검증", "detail": "같은 조건으로 이어 찾기 할 때 조회한 API 페이지·사진 점수를 재사용하고 미확인 후보만 추가하는지 본다.", "pipeline": "direct-search", "target": "algo-browse-more"},
     {"id": "algo-web-reference-1", "page": "algo-detail", "priority": "추천", "title": "이름 설명 조회와 이미지 상한 분리 유지", "detail": "참고 사진이 꽉 차도 낯선 이름의 설명은 계속 가져와야 한다.", "pipeline": "data-collect", "target": "algo-web-reference"},
     {"id": "algo-text-tiers-1", "page": "algo-detail", "priority": "추천", "title": "가려진 이름 와일드카드 과확장 검토", "detail": "*?●○×를 1~3글자로 치환하면 엉뚱한 이름까지 맞을 수 있다. 오탐을 줄일 방법을 찾는다.", "pipeline": "direct-search", "target": "algo-text-tiers"},
@@ -618,6 +648,13 @@ def pipeline_models() -> dict:
         overrides_for_clip = []
     mobile_weights = config.DATA_DIR / "models" / "mobileclip_blt.ts"
     return {"items": {
+        "model-tinyclip": {
+            "model": "TinyCLIP", "provider": "Web Worker · ONNX", "state": "client-dependent",
+        },
+        "model-description-reranker": {
+            "model": "로컬 설명 교차 인코더", "provider": "ONNX Runtime · CPU",
+            "state": "conditional" if description_reranker.configured_directory() else "unavailable",
+        },
         "model-multimodal": {
             "model": model, "provider": provider,
             "state": "policy-blocked",
@@ -915,6 +952,11 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
     changed = any(c.origin == "local_catalog" for c in clues) or (
         any(c.role == "uncertain" for c in clues) and any(c.role == "target" for c in clues))
     version = "v20" if changed else "v19"
+    original = payload.originalQuery or payload.keyword
+    if payload.periodSearch and search_intent.focused_item_query(original) != original:
+        version = "v21"
+    if any(c.role == "target" or c.visual == "gold" for c in clues):
+        version = "v22"
     return f"search:{version}:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -1553,6 +1595,47 @@ def public_reference_categories() -> dict:
     return category_catalog()
 
 
+def _reference_registration_text(result: dict, payload: LostFoundSearchRequest) -> dict:
+    """Reuse fresh public detail text for photo-less candidates, without calling the detail API."""
+    if not (payload.periodSearch and payload.photoSearch and payload.includeReferenceText):
+        return result
+    result = result.copy()
+    records = {}
+    for channel in ("items", "contextItems", "referenceTextItems"):
+        if result.get(channel):
+            result[channel] = [dict(row) for row in result[channel]]
+        for row in result.get(channel) or []:
+            if row.get("imageUrl") or (row.get("subject") and row.get("notes")):
+                continue
+            if not all(row.get(k) for k in ("source", "atcId", "fdSn")):
+                continue
+            key = _lostfound_detail_key(row["source"], row["atcId"], row["fdSn"])
+            records.setdefault(key, []).append(row)
+    if not records:
+        return result
+    keys = list(records)
+    cutoff = int(time.time()) - config.LOSTFOUND_DETAIL_TTL
+    with closing(db.connect()) as connection:
+        for start in range(0, len(keys), 400):
+            batch = keys[start:start + 400]
+            marks = ",".join("?" for _ in batch)
+            for key, encoded in connection.execute(
+                f"SELECT cache_key, payload_json FROM lostfound_cache WHERE fetched_at >= ? AND cache_key IN ({marks})",
+                [cutoff, *batch],
+            ):
+                try:
+                    detail = json.loads(encoded)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(detail, dict):
+                    continue
+                for row in records[key]:
+                    for field in ("subject", "notes"):
+                        if not row.get(field) and isinstance(detail.get(field), str):
+                            row[field] = detail[field]
+    return result
+
+
 @app.post("/api/lostfound/search", response_model=LostFoundSearchResponse)
 def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     if not police_api.configured():
@@ -1574,7 +1657,7 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_SEARCH_TTL)
     if cached is not None:
-        return {**cached, "query": payload.keyword}
+        return _reference_registration_text({**cached, "query": payload.keyword}, payload)
     try:
         if payload.periodSearch:
             result = police_api.search_in_period(
@@ -1605,7 +1688,7 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     if not result["errors"]:
         with closing(db.connect()) as connection:
             db.cache_set(connection, "lostfound", cache_key, {key: value for key, value in result.items() if key != "query"})
-    return {**result, "query": payload.keyword}
+    return _reference_registration_text({**result, "query": payload.keyword}, payload)
 
 
 @app.get("/api/lostfound/{source}/{atc_id}/{fd_sn}", response_model=FoundItemDetail)

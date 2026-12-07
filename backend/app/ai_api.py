@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import local_vision, name_terms, police_api, public_knowledge_api, search_intent, search_period, web_reference
+from . import description_reranker, local_vision, name_terms, police_api, public_knowledge_api, search_intent, search_period, web_reference
 from .ai_pipeline import (
     AiPipelineError,
     match_visual_features,
@@ -55,11 +55,16 @@ def prepare_public_text(request: PublicTextInput) -> AiSearchPlan:
     query = request.query.strip()
     if not query:
         raise HTTPException(422, detail={"message": "물건의 특징을 글로 적어 주세요."})
-    terms = _context_terms(search_period.without_time_expression(query))
+    focused = search_intent.focused_item_query(query)
+    terms = _context_terms(search_period.without_time_expression(focused))
     # Keep free text and unknown words available for in-service matching, not as consent for an outside model.
-    channel = AiChannelPlan(query=query[:100], keywords=terms)
+    channel = AiChannelPlan(query=focused[:100], keywords=terms)
     intent = search_intent.intent_payload(query, request.filters.model_dump())
-    intent["publicLookupRecommended"] = public_knowledge_api.should_lookup_public_name(query)
+    if focused != query:
+        intent["itemQuery"] = focused
+    if description_reranker.configured_directory():
+        intent["descriptionReranker"] = True
+    intent["publicLookupRecommended"] = public_knowledge_api.should_lookup_public_name(focused)
     if intent["uncertainTarget"] and "그림" in query:
         question = ["어떤 물건에 그려져 있는지 기억나면 함께 적어 주세요."]
     elif intent["lookupAdvice"] == "clarify_design_or_name":
@@ -109,15 +114,16 @@ def match_public_locally(request: PublicVisualInput) -> dict:
     if not local_vision.clip_available():
         raise HTTPException(503, detail={"message": "공개 사진 비교를 사용할 수 없어요. 글로 확인한 후보는 볼 수 있어요."})
     try:
+        focused = search_intent.focused_item_query(request.query)
         response = match_visual_features(AiVisualMatchRequest(
-            query=request.query, imageFeatures=request.imageFeatures,
+            query=focused, imageFeatures=request.imageFeatures,
             candidates=request.candidates, localOnly=True, photoOnly=True, intentEvidence=True,
             reportPhotoFailures=request.reportPhotoFailures,
             originalPhotoOnly=request.photoView == "original",
         ))
         payload = response.model_dump()
         if request.photoView == "original":
-            payload["refineIds"] = region_candidate_ids(request.query, response.results)
+            payload["refineIds"] = region_candidate_ids(focused, response.results)
         return payload
     except AiPipelineError as error:
         raise _http_error(error) from error
@@ -125,6 +131,38 @@ def match_public_locally(request: PublicVisualInput) -> dict:
 
 class PublicContextCandidate(AiContextCandidate):
     model_config = ConfigDict(extra="forbid")
+
+
+class DescriptionDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class DescriptionRerankInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=300)
+    candidates: list[DescriptionDocument] = Field(min_length=2, max_length=12)
+
+
+@router.post("/search/rerank-descriptions-local")
+def rerank_public_descriptions(request: DescriptionRerankInput) -> dict:
+    ids = [item.id for item in request.candidates]
+    if len(set(ids)) != len(ids) or not request.query.strip():
+        raise HTTPException(422, detail="Invalid description comparison")
+    directory = description_reranker.configured_directory()
+    if directory is None:
+        raise HTTPException(503, detail="Description reranker is disabled")
+    if not description_reranker.inference_slot.acquire(blocking=False):
+        raise HTTPException(429, detail="Description reranker is busy")
+    try:
+        model = description_reranker.load_model(directory)
+        logits = model.score(request.query, [item.text for item in request.candidates])
+        return {"scores": dict(zip(ids, logits, strict=True))}
+    except Exception as error:
+        raise HTTPException(503, detail="Description comparison unavailable") from error
+    finally:
+        description_reranker.inference_slot.release()
 
 
 class PublicContextInput(BaseModel):
@@ -138,7 +176,7 @@ class PublicContextInput(BaseModel):
 @router.post("/search/rank-context-local")
 def rank_public_context(request: PublicContextInput) -> dict:
     query = request.originalQuery.strip() or request.searchQuery.strip()
-    terms = _context_terms(query)
+    terms = _context_terms(search_intent.focused_item_query(query))
     results = []
     for candidate in request.candidates:
         row = candidate.model_dump()

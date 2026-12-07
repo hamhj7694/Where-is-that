@@ -1,7 +1,8 @@
 import { BrowserImageError, BrowserPhotoModel, browserModelRevision, browserSimilarity } from './browser-photo-model'
 import { asksForDifferentPhotoColor, browserVisualPrompts } from './browser-visual-prompts'
 import { referenceColorIntent } from './browser-reference-intent'
-import { inferBrowserReferenceCategory } from './browser-reference-category'
+import { inferBrowserReferenceProfile } from './browser-reference-category'
+import type { ReferenceProfile } from './reference-attributes'
 import { hasSharedPhotoPattern, referencePhotoView } from './reference-photo-view'
 
 type Candidate = { id: string; image: string }
@@ -19,8 +20,8 @@ export class BrowserReferenceRank {
   private context: Context | null = null
   private extraReferences: { views: PhotoView[]; fitted?: Float32Array[] } | null = null
 
-  inferCategory(files: readonly File[], signal: AbortSignal) {
-    return inferBrowserReferenceCategory(this.model, files, signal)
+  inferProfile(files: readonly File[], signal: AbortSignal, onCategory: (profile: ReferenceProfile) => void) {
+    return inferBrowserReferenceProfile(this.model, files, signal, onCategory)
   }
 
   close() { this.context = null; this.extraReferences = null; this.model.close() }

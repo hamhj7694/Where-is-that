@@ -188,17 +188,24 @@
     .layout:has(#flow-map.on,#home.on,#tests.on)>nav{position:static;height:auto;max-height:165px;border-right:0;border-bottom:1px solid var(--line)}
     .layout:has(#flow-map.on,#home.on,#tests.on)>main{padding:18px 14px 40px;min-width:0}
   }
+.latest-tests{margin:18px 0 28px;align-items:stretch}
+.latest-tests article{display:flex;flex-direction:column;min-width:0}
+.latest-tests article a{display:block;margin-top:auto}
+.latest-tests img{display:block;width:100%;height:225px;object-fit:cover;object-position:center 43%;border-radius:6px}
+#old-tests>summary{cursor:pointer;padding:8px 0}
+/* 숨겨진 지도에서도 노드의 측정 영역을 유지한다. 검색 결과나 다른 메뉴의 높이에는 영향을 주지 않는다. */
+#flow-map:not(.on){display:block;position:fixed;top:0;left:0;width:min(100%,1100px);max-height:100vh;overflow:hidden;visibility:hidden;pointer-events:none}
 </style>
 <link rel="stylesheet" href="/pipeline/flow-map.css">
 </head>
 <body>
 <div class="layout">
-<nav>
+<nav aria-label="파이프라인 메뉴">
   <h1>AI 파이프라인 확인실</h1>
   <div class="small">다시찾다. · 개발용 문서</div>
-  <button data-go="current-search" class="on">현재 분실물 검색</button>
-  <div class="group">이전 설계와 검수 기록</div>
-  <button data-go="home">0. 전체 기술 스택</button>
+  <button data-go="current-search">현재 분실물 검색</button>
+  <div class="group">검색 구조와 검수</div>
+  <button data-go="home" class="on">0. 검색 엔진과 연결 상태</button>
   <button data-go="flow-map">0-1. 노드 흐름 지도</button>
   <button data-go="tests">테스트</button>
 
@@ -226,7 +233,10 @@
   <button data-go="algo-detail" data-algo="algo-ranking">E5. 최종 정렬 · 페이지</button>
   <button data-go="algo-detail" data-algo="algo-browse-more">E6. 더 찾아보기 · 작업</button>
   <button data-go="algo-detail" data-algo="algo-web-reference">E7. 웹 참고 · 임베딩</button>
-  <button data-go="algo-detail" data-algo="model-multimodal">E8. AI 모델과 실행 경로</button>
+  <button data-go="algo-detail" data-algo="model-multimodal">E8. 과거 외부 모델과 현재 정책</button>
+
+  <button data-go="algo-detail" data-algo="model-tinyclip">E9. 브라우저 사진 분석</button>
+  <button data-go="algo-detail" data-algo="model-description-reranker">E10. 설명 리랭커</button>
 
   <div class="group">공통 / 점검</div>
   <button data-go="common-web">D0. 인터넷 참고·임베딩</button>
@@ -235,12 +245,55 @@
 </nav>
 
 <main>
-<p id="historical-note" class="comparison-note" hidden>이전 설계·검수 기록입니다. 현재 검색 경로는 <a href="#current-search">현재 분실물 검색</a>에서 확인하세요.</p>
-<section class="page on" id="current-search">
+<section class="page" id="current-search">
   <h2>현재 분실물 검색</h2>
-  <p class="lead">2026-12-04 확인 · 실제 검색 화면과 개발용 점검 문서는 주소가 다릅니다.</p>
+  <p class="lead">2026-12-07 · <a href="/lost-found">이 서버의 분실물 찾기</a></p>
+  <p><a href="#tests">12월 7~8일 새 검수 화면 7건</a> · <a href="#lost-context">세 결과 영역의 표시 시점과 순위</a></p>
+  <h3>보관하는 물건과 찾는 물건 구별</h3>
+  <p>5226 개발판은 원문으로 기간을 정하고, 보관 관계가 명확하면 찾는 물건과 그 특징으로 공개 목록·등록 설명·사진을 비교합니다. 사용자가 입력한 문장은 그대로 표시합니다. 로컬 설명 리랭커가 설정된 경우에만 원문과 상위 설명을 다시 비교합니다.</p>
+  <p>검수할 때 같은 공개 등록명·분류·색상 15건을 모든 문장에 제공합니다. 우산을 가방에 넣는 경우와 우산이 들어가는 가방을 찾는 경우의 추천·설명 첫 카드가 각각 우산과 가방인지 확인합니다. 지갑과 텀블러로 품목을 바꿔 반복하고, 두 품목을 함께 찾는 경우에는 둘 다 수집되는지, 목록에 없는 품목에서는 텍스트 일치 카드가 0개인지 확인합니다. 사진이 없는 통제 목록에서는 사진 일치 카드가 0개여야 합니다.</p>
+  <div id="role-evidence">
+    <h3>검색창에서 직접 확인한 결과</h3>
+    <div class="grid g2">
+      <figure style="margin:0"><a href="/pipeline/target-role-before.jpg"><img style="width:100%;height:auto" src="/pipeline/target-role-before.jpg" alt="기존 설명 결과의 파란색 가방, 장바구니, 천가방"></a><figcaption>5226 수정 전 · 실제 검색 기록의 설명 카드</figcaption></figure>
+      <figure style="margin:0"><a href="/pipeline/target-role-umbrella.jpg"><img style="width:100%;height:auto" src="/pipeline/target-role-umbrella.jpg" alt="같은 문장을 검색해 남색 접이식 우산이 첫 추천 카드로 나온 화면"></a><figcaption>수정 후 · 고정 공개 기록으로 재검색한 첫 화면</figcaption></figure>
+    </div>
+    <table>
+      <thead><tr><th>검색창에 넣은 문장</th><th>추천·설명에서 확인한 결과</th><th>화면 캡처</th></tr></thead>
+      <tbody>
+        <tr><td>가방에 넣을 수 있게 작게 접히는 남색 우산</td><td>남색 접이식 우산 → 검정 접이식 우산 → 장우산</td><td><a href="/pipeline/target-role-umbrella.jpg">우산 결과 보기</a></td></tr>
+        <tr><td>우산을 넣을 수 있는 남색 가방</td><td>남색 가방이 첫 카드</td><td><a href="/pipeline/target-role-bag.jpg">가방 결과 보기</a></td></tr>
+        <tr><td>검은 가방 속에 있던 빨간 지갑</td><td>빨간 지갑 → 빨간색 지갑</td><td><a href="/pipeline/target-role-wallet.jpg">지갑 결과 보기</a></td></tr>
+        <tr><td>가방에 쏙 들어가는 흰색 텀블러</td><td>흰색 텀블러 → 파란색 텀블러</td><td><a href="/pipeline/target-role-tumbler.jpg">텀블러 결과 보기</a></td></tr>
+        <tr><td>가방과 우산</td><td>첫 네 장에 우산 세 장과 가방 한 장</td><td><a href="/pipeline/target-role-both.jpg">복수 품목 결과 보기</a></td></tr>
+        <tr><td>황금 망원경</td><td>세 영역 모두 카드 0장</td><td><a href="/pipeline/target-role-none.jpg">빈 결과 결과 보기</a></td></tr>
+      </tbody>
+    </table>
+    <p>두 출처의 명칭·기간 조회에 저장 자료를 사용하고 후보 수집·조건 해석·정렬·카드 표시는 서비스 코드를 실행했습니다. 15건의 사진은 이 목록에서 제외했습니다. 운영 API의 오늘 남은 호출량은 미확인으로 추가 운영 호출은 0회입니다. <a href="/pipeline/target-role-browser.json">세 영역의 실제 카드 순서</a></p>
+    <h3 id="photo-card-arrivals">사진이 한 장 나온 뒤 추가 후보가 도착할 때</h3>
+    <p>‘검정 가죽 지갑’으로 검색하고 먼저 보이는 카드에 키보드 초점을 두었습니다. 같은 사진을 사용한 고정 기록 1건을 먼저 보내고 다음 목록에서 5건을 보냈습니다. 두 화면 모두 6건의 사진 비교 응답을 받았습니다. 이는 화면 표시 검수이며, 점수는 고정했습니다.</p>
+    <table><thead><tr><th>확인 시점</th><th>수정 전</th><th>수정 후</th></tr></thead><tbody>
+      <tr><td>첫 기록 도착</td><td>사진 1장 표시</td><td>사진 1장 표시</td></tr>
+      <tr><td>나머지 기록 도착</td><td>본문 1장 · 새 후보 5건</td><td>본문 4장 · 새 후보 2건</td></tr>
+      <tr><td>키보드 초점</td><td>첫 번째 카드</td><td>첫 번째 카드</td></tr>
+    </tbody></table>
+    <p>수정 후 새 후보함에서 5·6번 기록을 열람할 수 있었습니다. 프런트엔드 테스트 674건과 린트, 빌드를 통과했습니다. 같은 순서를 재현하는 스크립트는 <code>backend/scripts/replay_photo_card_arrivals.py</code>입니다. <a href="/pipeline/photo-slots-before.png">수정 전 화면</a> · <a href="/pipeline/photo-slots-after.png">수정 후 화면</a></p>
+    <h3>참고 사진의 세부 특징으로 사진 없는 기록 찾기</h3>
+    <p>브라우저에서 참고 사진 원본을 분석한 뒤, 물건이 잘 보이는 영역과 등록명·설명·색상·비고를 대조합니다. 공개 사진이 없는 후보에는 일치한 특징을 표시합니다. 기기에서 추정한 특징이나 사진 원본을 경찰청 검색어로 보내지 않습니다.</p>
+    <table><thead><tr><th>실제 브라우저 입력</th><th>사진 없는 고정 기록 9건에서 확인한 결과</th><th>화면</th></tr></thead>
+    <tbody><tr><td>검정 가죽 지갑 사진</td><td>비고에서 검정과 가죽이 모두 맞은 B, 가죽만 맞은 D, 품목만 맞은 A·C 순서</td><td><a href="/pipeline/reference-details-wallet.jpg">지갑 결과</a></td></tr>
+    <tr><td>노란 배낭 사진</td><td>비고에 노란색을 적은 F가 첫 카드. 작은 캐릭터 그림은 일치 근거로 표시되지 않음</td><td><a href="/pipeline/reference-details-bag.jpg">배낭 결과</a></td></tr>
+    <tr><td>검정 지갑 사진 + ‘사진과 비슷하지만 갈색 지갑’</td><td>갈색 가죽 D, 검정 가죽 B 순서. 사진에서 얻은 가죽 단서 유지</td><td>복합 검색</td></tr></tbody></table>
+    <p>실제 TinyCLIP 추론과 합성 등록 정보를 사용했습니다. 경찰청 운영 API에 등록된 물품의 적중률은 미측정입니다. 재현 자료는 <code>backend/audit/reference_description_records.json</code>이며 기존 검수 서버의 <code>--records</code>와 <code>--local-models</code> 옵션으로 실행할 수 있습니다.</p>
+    <h3>더 넓은 공개 기록으로 확인한 후보 수집</h3>
+    <p>저장된 공개 기간 응답 29,590건 중 사진 없는 지갑 분류는 3,256건, 가방 분류는 2,070건이었습니다. 이 두 묶음의 목록 비고는 모두 비어 있었습니다. 등록명·설명·색상에서 검정과 가죽 관련 표현을 함께 찾을 수 있는 지갑은 10건이었습니다. 목록에 비어 있는 설명과 비고는 같은 출처·관리번호·습득순번의 유효한 상세 캐시가 있을 때만 보충합니다. 이 경로의 상세 API 추가 호출은 0회입니다.</p>
+    <p>저장된 경찰청·포털기관 기록 29,590건을 ID로 중복 제거하고 같은 기록에 우산 문장을 적용했습니다. 등록명에 ‘우산’이 있는 370건은 전후 모두 설명 후보에 남았습니다. 가방 분류이면서 등록 정보에 우산·양산·umbrella가 없는 3,853건 중 설명 후보로 통과한 건수는 3,853 → 0이었습니다. 보관 관계를 고친 직후 남았던 세 건은 완전히 가린 기호가 임의의 단어와 일치한 경우였습니다. 이 수치는 등록 문구 기준이며 370건의 실제 색상과 접힘 여부는 미확인입니다. <a href="/pipeline/target-role-archive.json">동일 자료 비교 수치</a></p>
+    <h3>모델과 회귀 검수</h3>
+    <p>기존 예시 사진 5장의 원본을 로컬 OpenCLIP으로 비교했습니다. ‘가방 안에 있던 검정 지갑’은 지갑 사진 68점, 가방 사진 20점이었습니다. ‘지갑을 넣을 수 있는 노란 배낭’은 배낭 사진이 52점으로 첫 번째였습니다. 운영 목록 사진에서의 정확도는 별도 검수 대상입니다. <a href="/pipeline/target-role-visual.json">사진별 점수</a></p>
+    <p>로컬 BGE 설명 리랭커는 기존 정답표 8건에서 첫 순위 적중이 기본 5건, 재정렬 후 8건이었습니다. 자동 테스트는 프런트엔드 671건과 백엔드 776건이 통과했고 린트와 서비스 빌드도 통과했습니다. <a href="/pipeline/target-role-reranker.json">질의별 모델 결과</a></p>
+  </div>
   <section class="banner" aria-labelledby="acceptance-goal">
-    <h3 id="acceptance-goal">진행 중인 목표</h3>
+    <h3 id="acceptance-goal">12월 4일 비교 환경과 검수 기록</h3>
     <p><a href="http://127.0.0.1:5211/lost-found">5211 분실물 찾기</a>에서 글만, 사진만, 글과 사진을 함께 넣어 각각 추천·설명·사진 결과를 검증합니다. 5211은 실제 공개 API를 사용하며, 고정된 목록으로 반복하는 검수는 5212에서 진행합니다. 관련 후보가 있는 자료로 첫 관련 카드, 최종 순위, 종료 시점과 사진 실패 사유를 기록합니다. 근거가 부족한 경우의 빈 상태도 확인합니다.</p>
     <p>구버전 비교와 원본 사진 우선 분석을 유지합니다. Sentence-BERT를 이용한 재정렬은 세 입력 경로의 검수를 마친 뒤 검토합니다.</p>
   </section>
@@ -249,9 +302,9 @@
       <p>웹 5192 → 백엔드 8091 · 커밋 <code>ef0e40b</code></p>
       <p><a href="http://127.0.0.1:5192/lost-found">구버전에서 검색</a> · <a href="http://127.0.0.1:8091/pipeline#lost-visual">구버전 사진 비교 설계 보기</a></p>
     </section>
-    <section class="card"><h3>최신판 · 다시찾다.</h3>
+    <section class="card"><h3>12월 4일 비교판 · 다시찾다.</h3>
       <p>웹 5179 → 백엔드 8000 · 참고 사진은 기기 내에서 비교합니다.</p>
-      <p><a href="http://127.0.0.1:5179/lost-found">최신판에서 검색</a> · <a href="/openapi.json">이 서버의 API 명세 보기</a></p>
+      <p><a href="http://127.0.0.1:5179/lost-found">당시 5179 비교판에서 검색</a> · <a href="/openapi.json">이 서버의 API 명세 보기</a></p>
     </section>
   </div>
   <h3>무엇을 입력했을 때 어떤 비교가 실행되는가</h3>
@@ -280,33 +333,25 @@
   <output id="contract-status" aria-live="polite"></output>
 </section>
 <!-- HOME -->
-<section class="page" id="home">
+<section class="page on" id="home">
   <h2>0. 검색 엔진과 연결 상태</h2>
-  <p class="lead">2026-11-26 · 로컬 작업 트리, 실행 중인 서버 상태, 모델 추론을 대조했습니다.</p>
+  <p class="lead">2026년 12월 7일 · 현재 개발판에서 어떤 자료를 가져오고, 어떤 근거로 화면에 후보를 올리는지 확인할 수 있습니다.</p>
   <section class="banner search-overview" aria-labelledby="search-overview-title">
-    <h3 id="search-overview-title">검색 구조 한눈에 보기</h3>
+    <h3 id="search-overview-title">검색 화면별 동작</h3>
     <ul>
-      <li><b>갤러리에서 사진 찾기</b> · 연결한 사진과 스크린샷 전체를 기기 내 CLIP으로 비교해요.</li>
-      <li><b>분실물 찾기</b> · 글이나 사진으로 검색하고, 공개 목록에서 추천·설명·사진 기준의 후보를 보여줘요.</li>
-      <li><b>직접 찾기</b> · 일반 검색은 키워드로 찾고, AI 검색은 공개 사진과 설명의 단서까지 비교해요.</li>
+      <li><a href="#gallery-compare">갤러리</a>는 연결한 기기 사진을 글·사진과 비교합니다. 브라우저 분석판은 모델 버전에 맞는 로컬 벡터 인덱스를 재사용합니다.</li>
+      <li><a href="#lost-prepare">분실물 찾기</a>는 두 공개 출처에서 후보를 모읍니다. 등록 정보와 공개 사진 분석이 서로 다른 시점에 도착해 추천·설명·사진 영역의 순서와 장수가 다를 수 있습니다.</li>
+      <li><a href="#direct-prepare">직접 찾기</a>는 일반 키워드 검색과 AI 검색을 구분합니다. AI 검색 중에도 일반 목록은 독립적으로 조회합니다.</li>
     </ul>
-    <p><b>공개 검색 범위</b> · 기간을 정하지 않으면 경찰청·포털기관 공개 목록의 최근 2개월을 조회해요. 가져온 후보를 비교하며, 남은 목록은 이어서 확인할 수 있어요.</p>
-    <p><b>분실일을 말하면</b> · 말해 준 시점의 10일 전부터 오늘까지 살펴봐요. 최대 6개월이며, 필터에서 직접 선택한 날짜가 우선해요.</p>
+    <p>직접 고른 날짜가 우선입니다. 예를 들어 ‘2025년 7월’은 6월 1일부터 9월 30일까지 먼저 찾습니다. 날짜가 없으면 이름 조회와 최근 기간 목록을 병행합니다. <a href="#lost-prepare">후보 수집 범위 보기</a></p>
   </section>
-  <h3>AI 모델과 실행 경로</h3>
+  <h3>모델이 사용되는 곳</h3>
   <div class="grid g3">
-    <div class="card"><h4>멀티모달 · gpt-6-luna</h4><p>실행 서버에 표시된 OpenAI 호환 모델 ID입니다. 검색문과 사진 설명, 공개 사진의 의미 비교, 설명·장소 채점, 추천 문구 생성에 사용합니다. <code>llm</code>, <code>vlm</code>, <code>vision</code>은 같은 설정의 호환 이름입니다.</p><button class="mini algo-open" data-algo="model-multimodal">모델 상세</button></div>
-    <div class="card"><h4>OpenCLIP · ViT-B-32</h4><p><code>laion2b_s34b_b79k</code> 가중치. F1은 전체 연결 사진의 임베딩, F2/C는 선택된 로컬 비교 경로에 사용합니다. 이번 환경에서 샘플 이미지 512차원 임베딩이 정상 생성됐습니다.</p><button class="mini algo-open" data-algo="model-similarity">유사도 상세</button></div>
-    <div class="card"><h4>YOLOE-11s · 조건부 크롭</h4><p><code>yoloe-11s-seg.pt</code> 사전학습 가중치가 로컬에 있으며 샘플 탐지를 실행했습니다. F2/C 로컬 CLIP 경로에서 물건 위치를 찾습니다. 조건이 맞을 때 바운딩 박스로 자릅니다.</p><button class="mini algo-open" data-algo="model-yoloe">크롭 상세</button></div>
+    <div class="card"><h4>기기의 사진 비교</h4><p>브라우저 경로는 TinyCLIP, 로컬 Python 경로는 OpenCLIP을 사용합니다. 각 경로에서 같은 모델로 만든 벡터끼리 비교합니다.</p><a href="#algo-detail:model-tinyclip">브라우저 경로 보기</a></div>
+    <div class="card"><h4>공개 사진과 세부 영역</h4><p>공개 사진은 원본부터 비교합니다. 서버 경로에서는 선택된 후보에 YOLOE 영역 비교를 추가할 수 있습니다.</p><a href="#lost-visual">공개 사진 처리 보기</a></div>
+    <div class="card"><h4>설명 순서 보정</h4><p>조건이 맞으면 로컬 리랭커가 검색문과 상위 등록 설명을 다시 대조합니다. 추천·사진 영역은 각자의 기준으로 정렬합니다.</p><a href="#algo-detail:model-description-reranker">설명 리랭커 보기</a></div>
   </div>
-  <div class="note"><b>MobileCLIP BLT</b> 파일은 로컬에 있습니다. 현재 런타임의 가중치 로딩과 검색 호출은 OpenCLIP ViT-B-32로 확인했습니다. MobileCLIP을 운영에 적용하기 전 속도와 검색 품질을 비교할 수 있습니다.</div>
-  <h3>화면별로 실제 비교하는 범위</h3>
-  <div class="table-scroll"><table>
-    <tr><th>화면</th><th>후보 수집</th><th>비교와 결과</th></tr>
-    <tr><td>갤러리에서 찾기</td><td>연결한 전체 파일, 동일 파일 우선 확인</td><td>448px 썸네일을 기기 내 서버에서 16장씩 처리. 추천·이미지·맥락. 외부 AI에는 검색 문장을 전달할 수 있습니다.</td></tr>
-    <tr><td>분실물 찾기</td><td>이름 탐색어·품목 우선 조회와 날짜 목록을 각각 수집합니다. 추정 품목 밖의 공개 후보도 비교합니다.</td><td>공개 사진과 설명을 별도 비교. 추천·설명·사진의 3가지 결과. 사용자 필터는 결과에서 적용합니다.</td></tr>
-    <tr><td>직접 찾기</td><td>기간 검색에서 경찰청·포털기관 페이지를 개별 추적합니다. 추가 조회는 각 출처의 다음 위치에서 이어집니다.</td><td>일반 검색은 원문만. AI는 사진 최대 60장씩 분석하고 하단에 별도 일반 검색 결과를 유지합니다.</td></tr>
-  </table></div>
+  <p><a href="#flow-map">모델별 설정과 노드 지도</a> · <a href="#tests">실제로 검색한 결과 보기</a></p>
   <h3>기반 서비스</h3>
   <div class="grid g3">
     <div class="card"><h4>공개 습득물</h4><p><a href="https://www.data.go.kr/data/15058696/openapi.do" target="_blank" rel="noopener">경찰청 15058696</a> · <a href="https://www.data.go.kr/data/15057670/openapi.do" target="_blank" rel="noopener">포털기관 15057670</a>. 검색 이름 API와 분류·지역·기간 API를 함께 씁니다.</p></div>
@@ -317,7 +362,20 @@
 
 <section class="page" id="tests">
   <h2>테스트</h2>
-  <p class="lead"><time datetime="2026-11-27">2026-11-27</time> · 브라우저에서 실행한 검색과 표시 순서</p>
+  <p class="lead">2026년 12월 7~8일 · 현재 분실물 찾기에서 직접 검색한 7가지 사례입니다. 화면을 누르면 전체 크기로 볼 수 있습니다.</p>
+  <div class="note">현재 개발판과 같은 프런트엔드에서 글 검색용 기록 22건, 사진 없는 기록 9건, 실제 사진이 있는 기록 3건을 각각 고정해 검색했습니다. 사진 분석에는 기기의 TinyCLIP을 사용했습니다. 이번 검수의 운영 공개 API 호출은 0회입니다.</div>
+  <div class="grid g2 latest-tests">
+    <article class="card"><h3>등록 설명 없이 사진으로 지갑 찾기</h3><p>세 후보의 이름을 ‘소지품 A·B·C’로 정하고 품목 분류도 같게 했습니다. 지갑 사진 한 장을 넣자 3장 모두 비교됐습니다. 사진 영역은 같은 지갑 사진 B, 다른 검은 지갑 C, 노란 배낭 A 순이었습니다. 추천에는 B와 C가 나왔습니다. 첫 후보는 동일 사진을 사용한 사례입니다.</p><a href="/pipeline/new-1208-visual-wallet.jpg"><img src="/pipeline/new-1208-visual-wallet.jpg" alt="사진 비교 3장 완료, 같은 지갑과 다른 지갑이 차례로 표시된 검색 화면"></a></article>
+    <article class="card"><h3>황금 반지</h3><p>품목명이 겹치는 반지갑을 걸러내는지 확인했습니다. 추천·설명 순서는 골드 반지, 금색 커플반지, 은색 반지였습니다. 반지갑은 표시되지 않았습니다.</p><a href="/pipeline/new-1207-ring.jpg"><img src="/pipeline/new-1207-ring.jpg" alt="황금 반지 검색 결과 전체 화면"></a></article>
+    <article class="card"><h3>가방에 넣을 수 있게 작게 접히는 남색 우산</h3><p>가방은 보관 장소이고 찾는 물건은 우산입니다. 추천·설명에는 남색 접이식 우산, 검정 접이식 우산, 장우산 순으로 나왔습니다.</p><a href="/pipeline/new-1207-umbrella.jpg"><img src="/pipeline/new-1207-umbrella.jpg" alt="우산이 검색 대상인 문장의 결과"></a></article>
+    <article class="card"><h3>우산을 넣을 수 있는 남색 가방</h3><p>같은 두 물건의 역할을 뒤집었습니다. 추천·설명에는 남색 가방, 가방, 검정 가방, 검정색 배낭 순으로 나왔습니다.</p><a href="/pipeline/new-1207-bag.jpg"><img src="/pipeline/new-1207-bag.jpg" alt="가방이 검색 대상인 문장의 결과"></a></article>
+    <article class="card"><h3>황금 망원경</h3><p>같은 목록에 망원경은 없습니다. 금색이라는 단서만으로 반지를 올리는지 확인했고, 세 영역 모두 결과가 없었습니다.</p><a href="/pipeline/new-1207-absent.jpg"><img src="/pipeline/new-1207-absent.jpg" alt="망원경 검색의 세 영역 빈 상태"></a></article>
+    <article class="card"><h3>검은 가죽 지갑 사진 한 장</h3><p>추천·설명 순서는 B → D → A → C였습니다. 사진 영역에서는 공개 사진 없이 등록 정보로 찾은 후보를 따로 보여줬습니다. B에는 검정·가죽 단서가 있습니다.</p><a href="/pipeline/new-1207-photo-wallet.jpg"><img src="/pipeline/new-1207-photo-wallet.jpg" alt="지갑 사진만 입력했을 때 등록 정보로 찾은 후보"></a></article>
+    <article class="card"><h3>같은 사진과 “사진과 비슷하지만 갈색 가죽 지갑”</h3><p>같은 9건에서 색상만 글로 수정했습니다. 추천·설명과 사진 없는 보조 후보 순서가 D → B → A → C로 바뀌어 갈색 가죽 지갑 D가 먼저 나왔습니다. 두 지갑 사례에서 비교할 수 있었던 공개 후보 사진은 0장이었습니다.</p><a href="/pipeline/new-1207-mixed-wallet.jpg"><img src="/pipeline/new-1207-mixed-wallet.jpg" alt="갈색으로 조건을 바꾼 사진과 글 검색 결과"></a></article>
+  </div>
+  <details class="test-reports card" id="old-tests">
+    <summary>OLD · 2026년 11월 27일 검색 9건과 당시 회귀 테스트</summary>
+  <p class="lead">당시 브라우저에서 실행한 검색과 표시 순서</p>
   <section class="test-overview" aria-labelledby="live-tests-title">
     <h3 id="live-tests-title">실제 검색 요약</h3>
     <dl id="search-test-summary" class="test-summary"></dl>
@@ -334,6 +392,7 @@
     <p>갤러리, 분실물 찾기, 직접 찾기 AI, 직접 찾기 일반에 각각 100개의 합성 사례를 사용했습니다. 미리 정한 후보와 점수로 일괄 처리, 날짜 포함·제외, 정렬 규칙을 확인하는 테스트입니다.</p>
     <p><a href="#audit">검증 범위와 남은 점검 항목 보기</a></p>
   </details>
+  </details>
 </section>
 
 <!-- NODE MAP -->
@@ -344,7 +403,7 @@
     <h3 id="model-map-title">AI 모델 맵</h3>
     <div id="model-map-list" aria-live="polite"><p>실행 서버의 모델 정보를 확인하고 있어요.</p></div>
   </section>
-  <div class="banner"><b>보는 법:</b> A~D는 화면 흐름(A 갤러리 / B 물건 찾기 / C 직접 찾기 / D 공통), E는 개별 AI 모델·검색 방식·알고리즘 목록입니다. 노드를 끌어 옮기고 마우스 휠로 확대·축소할 수 있어요. <b>점선</b>은 공통 단계가 사진 분석에 참고로 들어가는 길이에요. 상세의 <b>알고리즘 상세 페이지에서 보기</b>를 누르면 E 화면으로 이동합니다.</div>
+  <div class="banner"><b>보는 법:</b> A · 갤러리에서 찾기, B · 물건 찾기, C · 직접 찾기, D · 공통 / 점검은 화면과 처리 흐름입니다. E · 개별 AI 모델 및 알고리즘은 실행 순서와 독립된 목록입니다. 노드를 끌어 옮기고 마우스 휠로 확대·축소할 수 있어요. <b>점선</b>은 공통 단계가 사진 분석에 참고로 들어가는 길이에요. 상세의 <b>알고리즘 상세 페이지에서 보기</b>를 누르면 E 화면으로 이동합니다.</div>
   <div class="node-frame">
     <div class="node-canvas" id="node-canvas">
       <div id="flow-react-root"><div class="card"><p>노드 지도를 만드는 중…</p></div></div>
@@ -356,16 +415,9 @@
 <!-- A1 -->
 <section class="page" id="gallery-prepare">
   <h2>A1. 갤러리에서 찾기 · 사진 연결과 준비 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">파일과 하위 폴더를 브라우저에서 읽고 연결한 목록을 IndexedDB로 보존합니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>연결한 폴더 또는 사진, 검색 문장과 선택 사항인 참고 사진.</span></div></div>
-    <div class="steps">
-      <div class="step local"><b>파일 연결·중복 처리</b><div class="what">폴더 하위의 사진을 포함합니다. 연결 시 기존 이미지와 중복되는지 확인합니다.</div><div class="code">gallery-store.ts · gallery-deduplication.ts</div></div>
-      <div class="step local"><b>동일 파일 확인</b><div class="what">참고 사진이 있으면 연결 후보의 내용 해시와 비교합니다. 동일 파일은 세 영역에 대해 최상단에 둘 수 있습니다.</div><div class="code">GallerySearchResults.tsx</div></div>
-      <div class="step local"><b>썸네일 준비</b><div class="what">원본으로부터 긴 변 최대 448px JPEG 썸네일을 만들고 디코딩 실패 파일은 건너뜁니다.</div><div class="code">gallery-local-rank.ts</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>점수화할 로컬 후보 전체와 선택한 참고 사진.</span></div></div>
-  </div>
+  <p class="lead">연결한 갤러리의 파일과 이번 검색의 참고 사진을 기기 안에서 준비합니다.</p>
+  <div class="steps"><div class="step"><b>연결</b><div class="what">사용자가 선택한 사진과 하위 폴더를 읽고 중복 파일을 확인합니다.</div><div class="code">gallery-store.ts · gallery-deduplication.ts</div></div>
+<div class="step"><b>검색 입력</b><div class="what">글, 사진, 글과 사진을 받습니다. 같은 파일은 내용 해시로 확인하고 나머지 사진도 유사도 비교 대상으로 남깁니다.</div><div class="code">GallerySearchResults.tsx</div></div></div>
   <div class="req" data-req="gallery-prepare"><h4>✎ 이 구간 수정 요청</h4><p>이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>갤러리 연결</option><option>중복 제거</option></select>
     <textarea placeholder="예: 연결 시 사진 수 제한을 늘려줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -374,17 +426,10 @@
 <!-- A2 -->
 <section class="page" id="gallery-compare">
   <h2>A2. 갤러리에서 찾기 · 전체 사진 점수화 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">기기 내부의 API가 후보 사진을 OpenCLIP 벡터로 바꿉니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>검색 문장, 참고 사진 썸네일, 연결 후보 전체.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>검색 문장 해석</b><div class="what">개발용 기기 분석 서버의 <code>/v1/gallery-intent</code>에서 품목·특징·장면을 OpenCLIP 문구로 만듭니다. 여러 품목과 장면 단서를 함께 보존합니다.</div><div class="code">gallery_rank.py · gallery_device.py</div></div>
-      <div class="step local"><b>기기 내 배치 임베딩</b><div class="what">동일 기기의 <code>/v1/gallery-local</code>로 16장씩 요청합니다. 직접 루프백 연결을 확인하고 OpenCLIP으로 임베딩을 계산합니다.</div><div class="code">gallery-local-rank.ts · local_vision.embed_gallery_images</div></div>
-      <div class="step"><b>점수</b><div class="what">사진↔사진과 문장↔사진을 코사인 유사도로 비교합니다. 종합은 이미지 30% + 문맥 70%입니다. 입력 축이 하나면 해당 점수를 공통으로 사용합니다.</div><div class="code">gallery_rank.rank_gallery_batch</div></div>
-      <div class="step fail"><b>캐시와 오류</b><div class="what">임베딩은 해시 기준 최대 2,048개를 메모리에 보관합니다. 읽지 못한 파일을 건너뛰며, 모델이나 요청이 실패하면 재시도할 수 있습니다.</div><div class="code">local_vision.py · GallerySearchResults.tsx</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>후보별 종합·이미지·문맥 점수. 12장은 상세 결과의 페이지 크기입니다.</span></div></div>
-  </div>
+  <p class="lead">현재 빌드의 분석 경로에 맞춰 연결한 사진 전체를 비교합니다.</p>
+  <div class="steps"><div class="step"><b>브라우저 TinyCLIP</b><div class="what">Web Worker에서 사진과 문장을 벡터로 만듭니다. 모델 버전과 사진 내용이 같은 경우 IndexedDB의 기존 사진 벡터를 읽고 바뀐 사진을 다시 분석합니다.</div><div class="code">browser-photo-model.ts · browser-gallery-index.ts · browser-gallery-rank.ts</div></div>
+<div class="step"><b>기기 내 OpenCLIP</b><div class="what">Python 분석 경로에서는 기기 내부의 갤러리 서버에 썸네일을 묶어 보내고 사진·문장 유사도를 계산합니다.</div><div class="code">gallery-local-rank.ts · gallery_rank.py</div></div>
+<div class="step"><b>비교 결과</b><div class="what">읽기 실패는 별도로 관리합니다. 검색 경로별 점수로 추천·이미지·맥락 순위를 만듭니다.</div><div class="code">GallerySearchResults.tsx</div></div></div>
   <div class="req" data-req="gallery-compare"><h4>✎ 이 구간 수정 요청</h4><p> 수정할 구간을 고르고 적어 주세요.</p>
     <select class="scope"><option>전체</option><option>참고 사진 설명</option><option>채점 프롬프트</option><option>ID 검증</option><option>유사도 교체</option></select>
     <textarea placeholder="예: 사진 점수가 평평하면 텍스트 설명을 더 보여줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -393,16 +438,9 @@
 <!-- A3 -->
 <section class="page" id="gallery-result">
   <h2>A3. 갤러리에서 찾기 · 결과 표시 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">채널별로 정렬하고 같은 파일은 맨 위에서 확인할 수 있게 합니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>A2 점수, 동일 파일 확인 결과, 브라우저의 이미지 메타데이터.</span></div></div>
-    <div class="steps">
-      <div class="step local"><b>추천·이미지·맥락</b><div class="what">동일 파일을 먼저 표시한 뒤 채널 점수로 정렬합니다. 점수 계산에 실패한 파일을 비교 완료로 표시하지 않습니다.</div><div class="code">gallery-search-model.ts</div></div>
-      <div class="step local"><b>목록과 상세</b><div class="what">각 미리보기 최대 4장, 더보기는 페이지당 12장입니다. 사진 상세·검색 기록을 연결합니다.</div><div class="code">GallerySearchResults.tsx · history.ts</div></div>
-      <div class="step"><b>개선 후보</b><div class="what">첫 검색 속도, 모델 버전별 캐시 재사용, 업무 스크린샷의 문자 검색을 따로 평가합니다.</div><div class="code">D2 · 평가 계획</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>사진 결과와 복원 가능한 순위 스냅샷.</span></div></div>
-  </div>
+  <p class="lead">동일 파일과 유사 사진을 채널별 순서로 보고 추가 결과를 확인합니다.</p>
+  <div class="steps"><div class="step"><b>첫 표시</b><div class="what">분석이 진행되면 먼저 확인한 사진으로 결과를 구성합니다. 동일 파일이 있어도 다른 유사 후보를 함께 볼 수 있습니다.</div><div class="code">GallerySearchResults.tsx · gallery-search-model.ts</div></div>
+<div class="step"><b>읽던 위치와 추가 결과</b><div class="what">결과 목록과 새 후보함을 구분합니다. 더 보기, 사진 상세, 기록 복원은 사용자가 보던 검색과 연결됩니다.</div><div class="code">GallerySearchResults.tsx · SearchCandidateInbox.tsx</div></div></div>
   <div class="req" data-req="gallery-result"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>3축 정렬</option><option>상세/북마크</option></select>
     <textarea placeholder="예: 이미지 유사도 카드에 점수 숫자도 표시해 줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -411,17 +449,10 @@
 <!-- B1 -->
 <section class="page" id="lost-prepare">
   <h2>B1. 분실물 찾기 · 조건과 공개 후보 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">입력한 글 또는 설정된 기간으로 공개 습득물을 조회합니다. 로컬 개발 환경에서는 선택한 참고 사진을 기기 안에서 비교할 수 있습니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>검색 문장과 사용자가 적용한 필터.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>검색 초안 해석</b><div class="what"><code>search/prepare-local</code>에서 물품과 구별 단서를 나누고 날짜 범위는 공개 목록 조회에 적용합니다.</div><div class="code">ai_api.py · search_intent.py · search_period.py</div></div>
-      <div class="step"><b>사진과 설명 후보 수집</b><div class="what">이름 탐색어 최대 3개와 날짜 목록을 조회합니다. 날짜 목록은 품목 우선 경로와 넓은 경로를 병행하며, 출처별 100건 페이지를 이어 읽습니다. 기본 기간에서 최근 일주일의 품목 첫 페이지를 분산해 보탭니다.</div><div class="code">police_api.search_in_period · LostSearchResults.tsx</div></div>
-      <div class="step branch"><b>검색 범위와 사용자 필터</b><div class="what">사용자 선택 날짜를 우선합니다. 자연어에서 확인한 시작 시점은 10일 앞당기고 종료일은 오늘로 넓힙니다. 오래된 분실일은 범위에 포함하고 시작점부터 최대 6개월까지 확인합니다. 날짜 단서가 없으면 최근 2개월입니다.</div><div class="code">search_period.py · PublicSearchScope.tsx</div></div>
-      <div class="step"><b>추천 문구 편집</b><div class="what">상단 버튼으로 패널을 엽니다. 내부 버튼에서 추천을 생성하고 문구를 수정할 수 있습니다. 다시 검색하면 현재 기록에 적용하며 바뀐 문구로 검색 조건을 계산합니다.</div><div class="code">AiQueryOptimizer.tsx · query-optimizer.ts</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>이름 후보, 독립적으로 모은 사진 후보, 설명 후보, 검색 계획.</span></div></div>
-  </div>
+  <p class="lead">글·사진·복합 입력을 받아 공개 목록 조회와 기기 내 참고 사진 분석을 시작합니다.</p>
+  <div class="steps"><div class="step"><b>무엇을 찾는지</b><div class="what">글에서 찾는 물건과 보관하는 물건, 색상·형태 같은 단서를 구분합니다. 사진만 넣으면 기기에서 품목을 추정해 수집 단서에 보탭니다.</div><div class="code">search_intent.py · browser-reference-intent.ts · lost-reference-run.ts</div></div>
+<div class="step"><b>조회 범위</b><div class="what">경찰청·포털기관의 이름 조회와 품목·기간 조회를 합칩니다. 날짜 미지정 시 이름 후보도 포함합니다. 직접 선택한 날짜가 우선이며, 자연어 월은 앞 한 달과 뒤 두 달을 포함한 기간부터 확인합니다. 상대 날짜는 한국 시간 기준입니다.</div><div class="code">police_api.py · search_period.py</div></div>
+<div class="step"><b>이어 찾기</b><div class="what">자동 조회 12회의 단위는 검색 라운드입니다. 한 라운드에서 여러 출처를 부를 수 있습니다. 남은 범위는 이어보기에서 기존 커서로 탐색합니다.</div><div class="code">LostSearchResults.tsx</div></div></div>
   <div class="req" data-req="lost-prepare"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>사진 설명</option><option>조건 정리 프롬프트</option><option>공식 코드 필터</option><option>스캔 상한</option></select>
     <textarea placeholder="예: 구 단위 지역도 코드로 좁혀 줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -430,53 +461,35 @@
 <!-- B2 -->
 <section class="page" id="lost-visual">
   <h2>B2. 분실물 찾기 · 공개 사진 비교 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">사진을 읽을 수 있는 후보를 비교합니다. 실제 비교 결과는 사진 근거와 설명 근거를 구분합니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>검색 문장·시각 특징과 공개 후보 사진. 로컬 모드에서는 최종 선택한 참고 사진 최대 6장.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>후보와 비교 묶음</b><div class="what">공식 목록의 사진을 나눠 비교합니다. 다음 목록을 읽으면 새 사진을 앞서 분석한 후보에 추가합니다.</div><div class="code">LostSearchResults.tsx · ai_graph._visual_fetch</div></div>
-      <div class="step local"><b>로컬 임베딩</b><div class="what"><code>vision/match-public-local</code>에서 문장과 공개 후보를 OpenCLIP으로 비교합니다. YOLOE가 조건에 맞는 대상 영역을 찾을 때 선택적으로 자릅니다.</div><div class="code">ai_api.py · local_vision.crop_target</div></div>
-      <div class="step local"><b>기기 내 참고 사진 비교</b><div class="what">공개 목록 API에서 받은 사진만 썸네일로 가져옵니다. 별도의 5181번 직접 연결에서 참고 사진과 공개 사진을 동일한 OpenCLIP 가중치로 비교합니다. 일반 웹 환경에서는 글 검색을 제공합니다.</div><div class="code">lost-reference-run.ts · local_reference_rank.py</div></div>
-      <div class="step fail"><b>부분 결과</b><div class="what">사진 비교 실패와 사진이 없는 경우를 구분합니다. 이미 읽은 목록과 비교 점수는 계속 볼 수 있습니다.</div><div class="code">LostSearchResults.tsx</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>사진별 유사도와 근거. 실패·누락 후보는 비교 완료라고 표시하지 않습니다.</span></div></div>
-  </div>
+  <p class="lead">공개 사진 직접 비교와, 사진이 없는 기록에서 찾은 간접 단서를 구분합니다.</p>
+  <div class="steps"><div class="step"><b>글만 입력</b><div class="what">입력한 물품과 시각 특징을 공개 사진의 원본과 비교합니다. 서버는 필요한 후보에만 객체 영역을 추가 비교합니다. 원본 비교와 영역 비교의 실패를 구분합니다.</div><div class="code">ai_api.py · local_vision.py · LostSearchResults.tsx</div></div>
+<div class="step"><b>사진 또는 사진과 글</b><div class="what">참고 사진을 기기에서 분석합니다. 브라우저 경로는 TinyCLIP, 기기 내 서비스 경로는 OpenCLIP을 사용합니다. 읽을 수 있는 참고 사진과 공개 썸네일로 비교합니다.</div><div class="code">browser-reference-rank.ts · lost-reference-run.ts · local_reference_rank.py</div></div>
+<div class="step"><b>공개 사진이 없을 때</b><div class="what">기기에서 얻은 참고 사진 특징을 등록명·설명·비고·색상과 대조합니다. 해당 후보는 등록 정보로 찾은 묶음에 표시합니다. 실제 사진 유사도는 측정할 수 없습니다.</div><div class="code">LostSearchResults.tsx · lost-result-model.ts</div></div>
+<div class="step"><b>미완료 사진</b><div class="what">비교 대기와 실제 유사도 결과를 구분하고 실패 사진만 재시도합니다. 새 점수는 같은 검색 안에서 받습니다.</div><div class="code">LostSearchResults.tsx</div></div></div>
   <div class="req" data-req="lost-visual"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
-    <select class="scope"><option>전체</option><option>사진 가져오기</option><option>census/크롭</option><option>후보 8개</option><option>점수 보정</option><option>폴백 임계값</option></select>
-    <textarea placeholder="예: 8개 자르기 전에 키워드 매칭 먼저 해줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
+    <select class="scope"><option>전체</option><option>사진 가져오기</option><option>원본·영역 비교</option><option>사진 없는 기록</option><option>점수 보정</option><option>폴백 임계값</option></select>
+    <textarea placeholder="예: 사진 비교에 실패한 이유를 보여줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
 </section>
 
 <!-- B3 -->
 <section class="page" id="lost-context">
   <h2>B3. 분실물 찾기 · 설명과 최종 순위 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">사진 증거와 설명 증거를 각각 남긴 뒤 종합 후보를 구성합니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>공개 후보 전체의 물품명·설명·비고·색상·습득 장소와 검색 문장.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>설명·장소 비교</b><div class="what">수집한 공개 후보에 같은 설명 점수를 적용합니다. 사진이 없는 후보도 설명에 따라 순위에 들어갑니다. 습득 장소와 보관 장소를 구분합니다.</div><div class="code">police_api.search_in_period · search_intent.public_context_score</div></div>
-      <div class="step"><b>사진과 설명 결합</b><div class="what">종합 점수는 max(사진, 설명) + 0.1 × min(사진, 설명). AI 점수와 텍스트 점수는 정렬에서 구분하며 텍스트 점수 상한은 39입니다.</div><div class="code">LostSearchResults.tsx · sortByRankTier</div></div>
-      <div class="step local"><b>정렬 후 중복 제거</b><div class="what">각 채널에서 동일 사진을 정리합니다. 화면은 추천 후보, 설명이 잘 맞는 후보, 사진이 닮은 후보의 순서이며 개별 채널에서 더 볼 수 있습니다.</div><div class="code">lost-photo-deduplication.ts · lost-result-model.ts</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>3가지 후보 채널. 상세의 보관기관 정보는 공식 조회 결과입니다.</span></div></div>
-  </div>
+  <p class="lead">추천·설명·사진은 같은 후보를 쓰지만 사용할 수 있는 근거와 표시 시점이 다릅니다.</p>
+  <div class="steps"><div class="step"><b>설명</b><div class="what">전체 후보의 등록명·분류·설명·비고와 검색 단서를 비교합니다. 로컬 설명 리랭커가 켜진 경우 원문과 상위 최대 12개 설명을 재비교하고 같은 등급과 기간 우선순위 안에서만 자리를 바꿉니다.</div><div class="code">search_intent.py · description_reranker.py · description-rerank.ts</div></div>
+<div class="step"><b>추천</b><div class="what">설명 근거로 먼저 표시할 수 있습니다. 참고 사진과 글을 함께 넣고 두 점수가 있으면 사진 55%와 설명 45%를 사용합니다. 다른 경로는 확보한 점수로 계산합니다. 결과 순위에는 근거 등급도 반영합니다.</div><div class="code">LostSearchResults.tsx · lost-result-model.ts</div></div>
+<div class="step"><b>사진</b><div class="what">비교한 공개 사진은 시각 근거로 분류합니다. 글 검색에서는 등록 단서가 맞고 실제 사진 비교를 기다리는 후보를 먼저 보여줄 수 있습니다. 사진이 없는 후보의 등록 단서도 따로 볼 수 있습니다.</div><div class="code">LostSearchResults.tsx</div></div>
+<div class="step"><b>첫 카드와 후속 결과</b><div class="what">추천에 카드가 있다는 것은 현재까지 근거가 도착했다는 뜻입니다. 세 영역 전체의 분석이 끝났다는 뜻은 아닙니다. 빈 자리를 채운 뒤 추가 후보는 후보함에서 확인하고 최신 순위를 반영할 수 있습니다.</div><div class="code">SearchCandidateInbox.tsx · useAddedSearchCandidates.ts</div></div></div>
   <div class="req" data-req="lost-context"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
-    <select class="scope"><option>전체</option><option>재정렬 프롬프트</option><option>ID 검증</option><option>4구역 표시</option></select>
+    <select class="scope"><option>전체</option><option>재정렬 프롬프트</option><option>ID 검증</option><option>세 채널 표시</option></select>
     <textarea placeholder="예: 지역 일치 후보를 위로 올려줘 (단, 레이아웃은 유지)"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
 </section>
 
 <!-- C1 -->
 <section class="page" id="direct-prepare">
   <h2>C1. 직접 찾기 · 검색 모드 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">AI 검색과 일반 검색의 입력은 같아도 실행 방식이 다릅니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>직접 입력한 문장 또는 키워드와 적용한 필터.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>AI 검색</b><div class="what"><code>search/prepare</code>에서 탐색어·시각 특징을 뽑아 서버 작업에 전달합니다. 사용자 필터를 별도로 전달하고 AI 추정 날짜·지역은 제안으로 표시합니다.</div><div class="code">DirectSearchPage.tsx · ai-match-model.ts</div></div>
-      <div class="step local"><b>일반 검색</b><div class="what">공개 물품명·설명 등에서 키워드를 찾습니다. 입력 토큰을 확인하고 가려진 문자도 규칙으로 비교합니다. 모델 호출 없이 작동합니다.</div><div class="code">police_api._term_matches · browse_all</div></div>
-      <div class="step local"><b>하단 일반 검색</b><div class="what">AI 진행과 별도로 같은 검색문·필터로 조회합니다. 0건이면 문장에서 물건 키워드를 규칙으로 골라 재조회하고 나머지 단서로 순서를 보완합니다.</div><div class="code">DirectBasicResults.tsx · lostfound-keywords.ts</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>서버 작업과, AI 진행·완료 중에도 볼 수 있는 별도의 일반 검색 후보.</span></div></div>
-  </div>
+  <p class="lead">같은 검색어를 넣어도 일반 검색과 AI 검색이 사용하는 근거가 다릅니다.</p>
+  <div class="steps"><div class="step"><b>일반 검색</b><div class="what">입력한 검색어와 사용자 필터로 공개 목록을 조회합니다. AI 모델 호출은 0회입니다.</div><div class="code">DirectSearchPage.tsx · police_api.py</div></div>
+<div class="step"><b>AI 검색</b><div class="what">로컬 검색 준비에서 품목과 시각 단서를 분리합니다. 일반 검색에서도 찾은 후보를 함께 고려하고 일반 결과는 별도 영역에 유지합니다.</div><div class="code">ai-search-api.ts · DirectBasicResults.tsx · DirectSearchPage.tsx</div></div></div>
   <div class="req" data-req="direct-prepare"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>조건 정리</option><option>실패 폴백</option></select>
     <textarea placeholder="예: 직접 찾기도 사진 특징을 조건에 넣어줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -485,17 +498,10 @@
 <!-- C2 -->
 <section class="page" id="direct-browse">
   <h2>C2. 직접 찾기 · 공개 조회와 이어 찾기 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">공개 API 응답과 사진 분석 기록을 이전 작업에서 이어받습니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>검색 모드·탐색어·사용자 필터, 이어 찾을 때 같은 범위의 이전 작업 ID.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>API 조회 예산</b><div class="what">검색은 최근 2개월 또는 선택·추정 기간을 출처별로 이어 조회합니다. 한 차례에 출처별 100건 페이지를 확인하며 품목 우선 경로는 넓은 후보에 보탭니다. 검색어 없는 전체 보기는 기존 목록 경로입니다.</div><div class="code">search_period.resolve_period · police_api._period_candidates</div></div>
-      <div class="step"><b>서버 작업</b><div class="what"><code>POST /api/lostfound/browse/jobs</code>가 작업 ID를 발급합니다. 화면은 약 0.9초 간격으로 조회하고 AI는 최대 60장씩, 배치 8장으로 비교합니다. 작업의 메모리 유효기간은 30분입니다.</div><div class="code">main._run_browse_job · DirectSearchPage.tsx</div></div>
-      <div class="step"><b>더 찾아보기</b><div class="what">같은 검색의 이전 작업 또는 기간 위치를 받아 읽지 않은 API 페이지를 조회합니다. AI 모드에서 이미 확인한 사진 ID·점수도 이어받습니다.</div><div class="code">main._browse_period_options · police_api._period_candidates</div></div>
-      <div class="step fail"><b>이전 작업이 만료됐을 때</b><div class="what">서버 재시작·만료 등으로 이전 작업을 사용할 수 없으면 기존 경로로 다시 조회할 수 있습니다. 브라우저가 보존한 기존 결과는 병합되며 추가 검색 실패 시에도 유지됩니다.</div><div class="code">DirectSearchPage.mergeDirectBrowseItems</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>진행 상태, 누적 후보 목록과 재계산된 페이지 수.</span></div></div>
-  </div>
+  <p class="lead">사용자가 보는 화면 페이지와 각 출처에서 읽은 공개 API 페이지를 따로 관리합니다.</p>
+  <div class="steps"><div class="step"><b>공개 조회</b><div class="what">이름·기간 탐색과 출처별 커서를 사용합니다. 적용한 날짜와 지역 조건을 전달하고 이미 확인한 후보는 출처와 레코드 식별자로 구분합니다.</div><div class="code">police_api.py</div></div>
+<div class="step"><b>검색 작업</b><div class="what">서버 작업 ID로 진행 상태와 누적 결과를 확인합니다. 같은 검색의 추가 조회에서 기존 커서와 사진 점수를 이어받습니다.</div><div class="code">main.py · DirectSearchPage.tsx</div></div>
+<div class="step"><b>오류와 종료</b><div class="what">미확인 페이지가 남았을 때와 전체 범위가 끝났을 때를 구분합니다. 일부 조회 실패 후에도 확보한 목록을 볼 수 있습니다.</div><div class="code">DirectSearchPage.tsx</div></div></div>
   <div class="req" data-req="direct-browse"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>백그라운드 작업</option><option>코드 변환</option><option>스캔 한도</option><option>등급 계산</option><option>공개 사진 분석</option></select>
     <textarea placeholder="예: 작업 결과도 서버에 1시간 동안 더 보관해 줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -504,16 +510,9 @@
 <!-- C3 -->
 <section class="page" id="direct-result">
   <h2>C3. 직접 찾기 · 누적 정렬과 표시 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">페이지를 넘기는 화면 요청과 공개 API 페이지 예산을 구분합니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>조회한 후보와 AI 조건 신호, 사용자 필터, 사진 점수.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>서버 정렬</b><div class="what">일치 등급 0~5 → 텍스트 신호 × 10 + 사진 점수 내림차순 → 최신 습득일 → ID 내림차순. AI 사진 점수는 40점부터 남기고 50점부터 등급을 올릴 수 있습니다.</div><div class="code">main._rank_browse_result · _restore_visual_scores</div></div>
-      <div class="step local"><b>페이지 표시</b><div class="what">40건씩 화면에서 잘라 보여줍니다. 추가 검색 중 기존 카드와 현재 페이지가 유지되고, 완료하면 중복을 빼고 새 관련도 순위에 반영합니다.</div><div class="code">DirectSearchPage.tsx</div></div>
-      <div class="step local"><b>진행 안내</b><div class="what">AI 검색에 로봇과 비교 장수를 표시합니다. 일반 검색과 전체 목록은 기본 진행 표시를 사용합니다. 하단 일반 후보는 기본 PC 4건·모바일 2건이며 펼쳐 볼 수 있습니다.</div><div class="code">AiSearching · DirectBasicResults.tsx</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>정렬된 목록, 확인한 범위 안내, 계속 탐색할 수 있는 후보.</span></div></div>
-  </div>
+  <p class="lead">일반 목록과 AI 목록을 독립적으로 유지하며 탐색 중인 결과 위치를 보호합니다.</p>
+  <div class="steps"><div class="step"><b>서버 순위</b><div class="what">AI 목록은 등록 단서의 일치 등급과 텍스트·사진 점수를 반영합니다. 습득일과 식별자로 동점을 정리합니다.</div><div class="code">main.py · police_api.py</div></div>
+<div class="step"><b>화면 반영</b><div class="what">먼저 확보한 카드, 조회 중인 범위, 추가 결과를 구분합니다. 후보함에서 새로 찾은 후보와 최신 순위를 확인할 수 있습니다. 일반 결과가 먼저 도착해도 AI 결과로 자동 이동하지 않습니다.</div><div class="code">DirectSearchPage.tsx · DirectBasicResults.tsx · SearchCandidateInbox.tsx</div></div></div>
   <div class="req" data-req="direct-result"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>등급 표시</option><option>정렬 우선순위</option><option>진행 모션</option><option>페이지 표시</option></select>
     <textarea placeholder="예: 등급 0 카드에 호버 시 어떤 조건이 맞았는지 툴팁으로 보여줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -522,16 +521,10 @@
 <!-- D0 -->
 <section class="page" id="common-web">
   <h2>D0. 인터넷 참고 · 공개 사진 단서 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">검색어에 있는 낯선 이름의 의미를 보완하는 선택 경로입니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>문장에서 추출한 시각 단서와 기존 참고 사진.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>검색 대상</b><div class="what">인명으로 보이는 단어를 시각 단서에서 제외합니다. 고유명사 후보는 위키·공개 검색 결과로 설명과 사진을 보강합니다.</div><div class="code">name_terms.py · web_reference.py</div></div>
-      <div class="step"><b>참고 예산·캐시</b><div class="what">추가 웹 참고 사진은 기본 최대 2장, 자료 캐시는 기본 7일입니다. 기존 참고 사진, 검색 원문과 공식 공개 사진이 실제 검색의 입력으로 이어집니다.</div><div class="code">config.WEB_REFERENCE_* · web_reference.enrich</div></div>
-      <div class="step fail"><b>실패 폴백</b><div class="what">외부 자료를 가져오지 못하면 기존 텍스트와 사진으로 비교를 이어갑니다. 웹 참고 근거를 실제 보관·소유권 증거로 해석하지 않습니다.</div><div class="code">ai_api.ai_match_public_images</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>보강된 특징과 참고 자료.</span></div></div>
-  </div>
+  <p class="lead">검색에 필요한 공개 명칭을 확인하고 연관 단서를 같은 검색에 보탭니다.</p>
+  <div class="steps"><div class="step"><b>외부에 전달할 단서</b><div class="what">서비스에서 공개 대상으로 확인할 수 있는 이름만 선별합니다. 사용자 참고 사진·이름·연락처와 검색 원문 전체를 외부 지식 제공자에 전달하지 않습니다.</div><div class="code">public_knowledge_api.py · AutomaticPublicKnowledge.tsx</div></div>
+<div class="step"><b>조회와 반영</b><div class="what">로컬 판정과 캐시를 먼저 확인하고 필요한 경우 Wikidata·Wikipedia 및 허용되는 Commons 자료를 이용합니다. 명칭과 별칭은 추가 탐색과 설명 비교를 보조합니다.</div><div class="code">public_knowledge_api.py · AutomaticPublicKnowledge.tsx</div></div>
+<div class="step"><b>실패와 건너뜀</b><div class="what">모호하거나 허용되지 않는 조회, 시간 초과 때는 이미 시작한 공개 목록 검색을 유지합니다. 공개 자료의 전형적 특징은 사용자의 명시 조건과 구분합니다.</div><div class="code">AutomaticPublicKnowledge.tsx</div></div></div>
   <div class="req" data-req="common-web"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>검색 소스</option><option>특징 추출</option><option>참고 사진 수</option><option>캐시 기간</option></select>
     <textarea placeholder="예: 참고 사진을 4장까지 늘려 줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -540,16 +533,10 @@
 <!-- D1 -->
 <section class="page" id="common-base">
   <h2>D1. 공통 기반 · 캐시와 실행 환경 <span class="tag a">코드 확인</span></h2>
-  <p class="lead">실행 상태와 품질 평가를 분리해 봅니다.</p>
-  <div class="flow">
-    <div><div class="cap"><b>입력</b><span>조회 응답, AI 설정, 브라우저 이미지 및 검색 기록.</span></div></div>
-    <div class="steps">
-      <div class="step"><b>캐시</b><div class="what">공개 검색 기본 300초, 상세 24시간, 지도 30일. 웹 참고는 7일. 갤러리 CLIP 임베딩은 프로세스 메모리에서 재사용합니다.</div><div class="code">config.py · db.py · local_vision.py</div></div>
-      <div class="step"><b>상태와 비밀값</b><div class="what"><code>/api/health</code>는 서비스 응답, <code>/api/ai/status</code>는 설정·라이브러리 가용성을 보여줍니다. 실제 API 성공이나 모델 품질은 추론과 테스트로 확인합니다.</div><div class="code">main.health · ai_pipeline.status_payload</div></div>
-      <div class="step local"><b>브라우저 기록</b><div class="what">비로그인 검색 기록과 갤러리 연결 상태는 IndexedDB로 복원합니다. 직접 찾기의 진행 작업 ID와 완료 스냅샷은 로컬/세션 저장소로 이어받습니다.</div><div class="code">useGuestHistory.ts · DirectSearchPage.tsx</div></div>
-    </div>
-    <div><div class="cap"><b>출력</b><span>키 값이 없는 상태 표시와 복원 가능한 로컬 데이터.</span></div></div>
-  </div>
+  <p class="lead">모델 설정, 실제 추론, 공개 API 응답과 기기에 저장되는 자료를 각각 확인합니다.</p>
+  <div class="steps"><div class="step"><b>개인 사진과 인덱스</b><div class="what">갤러리의 브라우저 인덱스는 기기 IndexedDB에 저장합니다. 참고 사진은 일시적으로 비교하며 원본을 분실물 검색 기록에 추가하지 않습니다.</div><div class="code">browser-gallery-index.ts · lost-reference-run.ts · history.ts</div></div>
+<div class="step"><b>실행 상태</b><div class="what">/api/health는 서비스 응답을, /api/pipeline/models는 공개 가능한 모델 설정을 보여줍니다. 설정만으로 특정 검색에서의 모델 실행이나 적중을 증명할 수 없습니다.</div><div class="code">main.py · description_reranker.py</div></div>
+<div class="step"><b>세션과 복원</b><div class="what">공개 후보·커서·사진 점수와 표시 순서를 구분합니다. 새 검색의 응답을 이전 검색과 섞지 않고 같은 검색에서는 이미 확인한 근거를 재사용합니다.</div><div class="code">LostSearchResults.tsx · DirectSearchPage.tsx</div></div></div>
   <div class="req" data-req="common-base"><h4>✎ 이 구간 수정 요청</h4><p> 이 구간의 요청을 로컬 요청함에 기록합니다.</p>
     <select class="scope"><option>전체</option><option>캐시 TTL</option><option>로그 마스킹</option><option>헬스</option></select>
     <textarea placeholder="예: 만료 캐시도 주기적으로 정리해 줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -582,8 +569,13 @@
 <!-- AUDIT -->
 <section class="page" id="audit">
   <h2>D2. 품질 점검과 개선 우선순위</h2>
-  <p class="lead">2026-11-26 확인. 코드 연결, 소규모 실행 검증, 서비스 전체 품질 평가를 구분했습니다.</p>
-  <h3>우선 바꿀 것</h3>
+  <p class="lead">12월 7~8일 검수에서는 글의 대상 구별, 빈 결과, 사진 없는 기록의 특징 대조와 사진 3장의 기기 내 비교를 확인했습니다. <a href="#tests">검색별 화면과 결과</a></p>
+  <h3>다음 검수가 필요한 항목</h3>
+  <ul><li>같은 물건을 다른 각도에서 촬영한 실제 등록 사진과 비슷한 다른 물품을 함께 두고, 사진 단독·복합 검색의 첫 관련 카드와 최종 순위를 측정합니다.</li>
+  <li>사진이 없거나 비교가 끝나지 않은 후보의 표시 근거가 명확한지, 세 영역의 첫 카드 시점과 최종 순위가 얼마나 다른지 확인합니다.</li>
+  <li>운영 조회량이 확인된 범위에서 출처별 후보 수집 누락과 추가 페이지의 정답을 검증합니다.</li></ul>
+  <details class="card test-reports"><summary>OLD · 11월 26일 점검과 당시 우선순위</summary>
+  <h3>당시 점검 항목</h3>
   <div class="table-scroll"><table>
     <tr><th>순서</th><th>발견</th><th>개선과 검증</th></tr>
     <tr><td><span class="tag r">P0</span></td><td><b>공개 후보 수집 범위</b><br>최근 2개월 기본 범위와 선택·추정 범위 최대 6개월을 이어 조회합니다. 첫 응답에서 전체 기간을 모두 읽은 상태는 아닙니다.</td><td>두 출처의 확인 페이지와 이어 조회 위치를 응답에 담습니다. 아직 읽지 않은 페이지와 비교하지 않은 사진을 별도로 표시합니다. 장기간 자동 수집과 실데이터 검색 품질 평가는 후속 작업입니다.</td></tr>
@@ -599,6 +591,7 @@
   <div class="note"><b>현재 단계에서는 평가가 먼저입니다.</b> 설치된 YOLOE-11s 사전학습 모델로 지갑·가방 샘플 탐지를 실행했습니다. 지갑 샘플에서는 <code>cell phone</code>으로 검출됐고, 가방 샘플에서는 <code>bag</code>을 포함한 5개 객체가 검출됐습니다. 두 샘플의 기본 타깃 조건으로 크롭은 적용되지 않았습니다. 탐지 성공, 타깃 라벨 매핑, 크롭 적용, 최종 검색 적중률은 각각 다른 지표입니다.</div>
   <div class="note">11월 21일 지갑 12장 평가의 이미지 R@1=100%는 입력과 정답에 같은 사진이 들어가는 자기 매칭입니다. 텍스트→사진 R@1은 8.3~16.7%였습니다. 서로 다른 각도와 조명, 배경에 여러 물건이 있는 사진, 같은 종류의 헷갈리는 물건, 사진 없는 설명을 포함한 검증셋이 필요합니다. 라벨·크롭 정책으로도 반복 오류가 남는 품목에 한해 학습 투자 여부를 결정하는 편이 적절합니다.</div>
   <p>모델 원문 <a href="https://docs.ultralytics.com/models/yoloe/" target="_blank" rel="noopener">Ultralytics YOLOE</a> · <a href="https://github.com/mlfoundations/open_clip/blob/main/docs/PRETRAINED.md" target="_blank" rel="noopener">OpenCLIP 가중치</a> · <a href="https://github.com/apple-aiml-research/ml-mobileclip" target="_blank" rel="noopener">Apple MobileCLIP</a></p>
+  </details>
   <div class="req" data-req="audit"><h4>✎ 전체 수정 요청</h4><p> 무엇을 먼저 고칠지 적어 주세요.</p>
     <select class="scope"><option>전체</option><option>당장 항목부터</option><option>나중 항목 검토</option><option>새 고도화 제안</option></select>
     <textarea placeholder="예: 당장 항목 중 라벨 변환이랑 범위 캡 먼저 고쳐줘"></textarea><button>저장하고 요청하기</button><div class="msg"></div></div>
@@ -614,6 +607,12 @@
 </div>
 
 <script>
+if (location.protocol === 'file:') {
+  document.querySelectorAll('#role-evidence a, #role-evidence img').forEach(el => {
+    const attr = el.tagName === 'IMG' ? 'src' : 'href';
+    el.setAttribute(attr, el.getAttribute(attr).replace(/^\/pipeline\//, './'));
+  });
+}
 const pages = ['current-search','home','flow-map','tests','gallery-prepare','gallery-compare','gallery-result','lost-prepare','lost-visual','lost-context','direct-prepare','direct-browse','direct-result','common-web','common-base','audit','algo-map','algo-detail'];
 const algoById = new Map();
 const boundForms = new WeakSet();
@@ -623,52 +622,29 @@ let modelMapStarted = false;
 let searchTestsStarted = false;
 const modelMapRows = [
   {id:'model-multimodal', role:'과거 외부 모델', detail:'검색의 외부 문장·사진 해석은 개인정보 정책으로 제한',
-    routes:[['A2 문장 해석','gallery-compare'],['B1 조건 정리','lost-prepare'],['B2 사진 비교','lost-visual'],['B3 설명 재정렬','lost-context'],['C1 AI 검색','direct-prepare']]},
+    routes:[]},
   {id:'model-similarity', role:'사진·문장 임베딩', detail:'갤러리 전체와 공개 사진의 로컬 유사도',
     routes:[['A2 갤러리 비교','gallery-compare'],['B2 공개 사진 로컬 비교','lost-visual']]},
   {id:'model-yoloe', role:'대상 영역 탐지', detail:'공개 사진 로컬 비교에서 필요한 경우 대상 영역을 자름',
     routes:[['B2 조건부 크롭','lost-visual']]},
-  {id:'model-mobileclip', role:'보유 모델', detail:'On-device 임베딩 모델', routes:[]},
+  {id:'model-tinyclip', role:'브라우저 사진 분석', detail:'기기에서 실행하는 TinyCLIP', routes:[['A2 갤러리 비교','gallery-compare'],['B2 참고 사진 비교','lost-visual']]},
+  {id:'model-description-reranker', role:'설명 리랭커', detail:'원문과 상위 설명을 쌍으로 비교', routes:[['B3 설명 순위','lost-context']]},
+  {id:'model-mobileclip', role:'실험용 모델', detail:'On-device 임베딩 모델', routes:[]},
 ];
-const FLOW_GROUPS = [
-  { id:'gallery', label:'A · 갤러리에서 찾기', nodes:[
-    { id:'a1', step:'A1', title:'사진 연결·준비', page:'gallery-prepare', algo:'algo-gallery-compare', role:'기기에서 사진·폴더를 연결하고 중복을 제거한다. 참고 사진은 별도로 선택한다.', input:'기기의 사진·폴더', output:'연결 갤러리와 참고 사진' },
-    { id:'a2', step:'A2', title:'전체 로컬 벡터 비교', page:'gallery-compare', algo:'algo-gallery-compare', role:'연결 사진 전체를 기기 안에서 OpenCLIP으로 비교한다. 같은 파일 해시는 우선한다.', input:'참고 사진·검색 문장·후보 사진', output:'종합·이미지·맥락 3축 점수' },
-    { id:'a3', step:'A3', title:'결과 표시', page:'gallery-result', algo:'model-similarity', role:'3축 점수로 정렬해 추천/사진/설명 화면에 보여준다.', input:'3축 점수와 갤러리 사진', output:'정렬된 사진 카드' },
-  ]},
-  { id:'lost', label:'B · 물건 찾기', nodes:[
-    { id:'b1', step:'B1', title:'조건 정리 + 공개 수집', page:'lost-prepare', algo:'algo-query-interpret', role:'문장에서 탐색·시각 단서를 정리하고 공개 후보를 수집한다.', input:'검색 문장·필터', output:'AiSearchPlan + 공개 후보' },
-    { id:'b2', step:'B2', title:'사진 특징 매칭 (AI)', page:'lost-visual', algo:'algo-visual-match', role:'로컬 OpenCLIP과 선택적 YOLOE로 공개 사진을 비교한다.', input:'시각 특징·공개 사진', output:'visualScore와 사진 특징 배지' },
-    { id:'b3', step:'B3', title:'맥락 재정렬 + 결과', page:'lost-context', algo:'algo-context-rank', role:'수집 후보에 같은 설명 점수를 적용하고 추천·설명·사진 결과를 표시한다.', input:'공개 기록과 검색 단서', output:'관련도 순 3채널 결과' },
-  ]},
-  { id:'direct', label:'C · 직접 찾기', nodes:[
-    { id:'c1', step:'C1', title:'AI·일반 검색 분기', page:'direct-prepare', algo:'algo-query-interpret', role:'AI 검색의 탐색 힌트와 사용자가 고른 필터를 분리한다. 일반 검색은 별도다.', input:'검색 문장·오늘 날짜', output:'탐색 힌트 또는 일반 검색어' },
-    { id:'c2', step:'C2', title:'코드 필터·백그라운드 스캔', page:'direct-browse', algo:'algo-code-filter', role:'사용자가 적용한 코드 필터로 조회한다. 더 찾아보기는 이전 조회와 사진 점수를 재사용한다.', input:'필터·검색 조건·previousJobId', output:'진행률과 누적 후보 풀' },
-    { id:'c3', step:'C3', title:'등급별 결과 표시', page:'direct-result', algo:'algo-ranking', role:'누적 후보를 등급·점수·최신순으로 정렬한다. 일반 검색 결과는 독립적으로 유지한다.', input:'등급·점수·습득일', output:'등급 배지가 붙은 결과 목록' },
-  ]},
-  { id:'common', label:'D · 공통 / 점검', nodes:[
-    { id:'d0', step:'D0', title:'인터넷 참고·임베딩', page:'common-web', algo:'algo-web-reference', role:'모르는 고유명사를 웹에서 조사해 설명과 참고 사진을 만든다.', input:'고유명사', output:'보강된 특징·참고 사진' },
-    { id:'d1', step:'D1', title:'캐시·비밀값·헬스', page:'common-base', algo:'', pipeline:'audit', scopes:['전체','캐시','비밀값','헬스'], role:'검색 캐시와 헬스 확인, 키·토큰을 브라우저에 노출하지 않는 경계를 맡는다.', input:'검색 응답·서버 설정', steps:['검색 300초·상세 24시간·지도 30일 캐시를 적용한다.','/api/health와 /health가 같은 상태를 돌려준다.','키·토큰은 서버 환경 변수에만 두고 응답에 담지 않는다.'], output:'캐시된 응답·헬스 상태' },
-  ]},
-];
-function algorithmLane(){
-  return { id:'algorithms', label:'E · 개별 AI 모델 / 검색 방식 / 알고리즘', nodes:[...algoById.values()].map(algo=>({
-    id:'algo-'+algo.id, step:algo.kind, title:algo.title, page:'algo-detail', algo:algo.id,
-    role:algo.summary, input:(algo.input||[]).join(' · '),
-  }))};
-}
-
 function hashParts(){
   const [id, algo] = location.hash.slice(1).split(':');
-  return { id: id || 'current-search', algo: algo || '' };
+  return { id: id || 'home', algo: algo || '' };
 }
 function go(id, algo){
-  if(!pages.includes(id)) id='current-search';
-  document.getElementById('historical-note').hidden=id==='current-search';
+  if(!pages.includes(id)) id='home';
   if(id==='algo-detail') currentAlgo = algo || currentAlgo || 'algo-query-interpret';
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===id));
-  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',
-    b.dataset.go===id && (id!=='algo-detail' || (b.dataset.algo||'')===currentAlgo)));
+  document.querySelectorAll('nav button').forEach(button=>{
+    const active=button.dataset.go===id && (id!=='algo-detail' || button.dataset.algo===currentAlgo);
+    button.classList.toggle('on',active);
+    if(active) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  });
   const target = id==='algo-detail' ? '#'+id+':'+currentAlgo : '#'+id;
   if(location.hash.slice(1)!==target.slice(1)) history.replaceState(null,'',target);
   if(id==='algo-detail') renderDetail(currentAlgo);
@@ -676,13 +652,15 @@ function go(id, algo){
     modelMapStarted=true;
     void loadModelMap();
   }
-  if(id==='tests' && !searchTestsStarted){
-    searchTestsStarted=true;
-    void loadSearchTests();
-  }
   renderTodo(id);
   window.scrollTo(0,0);
 }
+document.getElementById('old-tests').addEventListener('toggle',event=>{
+  if(event.currentTarget.open && !searchTestsStarted){
+    searchTestsStarted=true;
+    void loadSearchTests();
+  }
+});
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go,b.dataset.algo||'')));
 window.addEventListener('hashchange',()=>{const h=hashParts();go(h.id,h.algo);});
 document.getElementById('check-contract').addEventListener('click', async event=>{
@@ -831,7 +809,7 @@ async function loadModelMap(){
     if(!response.ok) throw new Error('model information unavailable');
     const {items}=await response.json();
     const states={configured:'사용 설정됨',conditional:'조건부 실행',unavailable:'사용 설정 확인 필요',
-      'weights-only':'가중치 보유 · 검색 연결 미확인',unlinked:'검색 연결 미확인','policy-blocked':'개인정보 정책상 제한'};
+      'client-dependent':'프런트 빌드와 기기 지원에 따름','weights-only':'가중치 보유 · 검색 연결 미확인',unlinked:'검색 연결 미확인','policy-blocked':'개인정보 정책상 제한'};
     const rows=modelMapRows.map(({id,role,detail,routes})=>{
       const model=items[id];
       const row=el('article','model-map__row');
@@ -911,7 +889,7 @@ function relationBox(algo){
 function renderAlgoInto(host, algo){
   host.replaceChildren();
   const head=el('div','detail-head');
-  head.appendChild(el('h3','',algo.title));
+  head.appendChild(el(host.id==='algo-detail-body'?'h2':'h3','',algo.title));
   head.appendChild(el('p','',algo.summary));
   const tags=el('div');
   [algo.kind, algo.pipeline, 'ID: '+algo.id].forEach(t=>tags.appendChild(el('span','tag',t)));
@@ -1265,9 +1243,7 @@ go(initial.id,initial.algo);
 window.addEventListener('pipeline-node-select',event=>{
   const detail=event.detail;
   if(!detail||!detail.id) return;
-  const allNodes=[...FLOW_GROUPS.flatMap(group=>group.nodes),...algorithmLane().nodes];
-  const found=allNodes.find(node=>node.id===detail.id);
-  selectFlowNode(found ? {...found,...detail} : detail);
+  selectFlowNode(detail);
 });
 </script>
 <script src="/pipeline/flow-map.js"></script>

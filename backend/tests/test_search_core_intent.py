@@ -5,6 +5,36 @@ import pytest
 from app import ai_api, gallery_rank, local_vision, police_api, search_intent, search_period
 
 
+@pytest.mark.parametrize(("query", "name", "notes", "category", "expected"), [
+    ("황금 반지", "금색 여성반지갑", "", "지갑 > 여성용 지갑", False),
+    ("반지", "습득물", "남성 반지갑입니다.", "기타물품 > 기타", False),
+    ("반지", "검정 반지갑", "안쪽에 커플반지도 있습니다.", "지갑 > 기타 지갑", True),
+    ("반지", "금반지를 습득", "", "기타물품 > 기타", True),
+    ("반지", "습득품", "", "귀금속 > 반지", True),
+    ("반지", "earring", "", "", False),
+    ("카드", "갈색 카드지갑", "", "지갑 > 기타 지갑", False),
+    ("카드", "교통카드를 습득", "", "카드 > 일반카드", True),
+    ("지갑", "남성 반지갑", "", "", True),
+    ("반지갑", "검정 반지갑", "", "", True),
+])
+def test_public_registry_compounds(query, name, notes, category, expected):
+    row = {"name": name, "notes": notes, "category": category}
+    row["searchEvidence"] = search_intent.text_evidence(query, row)
+    assert police_api.has_period_text_evidence(row, police_api._public_text_query_terms(query)) is expected
+
+
+def test_gold_modifier_in_search_and_visual_prompts():
+    query = "황금 반지"
+    assert [(c.role, c.visual) for c in search_intent.clues_for(query)] == [("color", "gold"), ("target", "ring")]
+    assert search_intent.approved_public_terms(query) == ["반지"]
+    assert search_intent.clues_for("황금")[0].role == "private_text"
+    assert "a photo of ring with gold" in local_vision.text_prompts((query,), "")
+    assert "ring" not in local_vision.target_labels("검정 반지갑")
+    assert local_vision.direct_object_labels("검정 반지갑") == ("wallet",)
+    score = lambda title: search_intent.public_context_score(search_intent.text_evidence(query, {"name": title}))
+    assert score("골드 반지") > score("은색 반지")
+
+
 @pytest.mark.parametrize(("query", "roles"), [
     ("짱구 지갑", [("distinguishing", "짱구"), ("target", "지갑")]),
     ("짱구 그림 가방", [("distinguishing", "짱구"), ("target", "가방")]),

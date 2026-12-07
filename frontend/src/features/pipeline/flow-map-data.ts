@@ -17,7 +17,7 @@ export interface PipelineAlgorithm {
   scopes: string[]
 }
 
-/** 노드 클릭 상세 패널로 넘기는 데이터 (기존 index.html의 FLOW_GROUPS 노드와 같은 모양). */
+/** 노드 클릭 상세 패널로 넘기는 데이터 . */
 export interface FlowNodeDetail extends Record<string, unknown> {
   id: string
   step: string
@@ -40,7 +40,7 @@ const FLOW_LANES = [
     label: 'A · 갤러리에서 찾기',
     nodes: [
       { id: 'a1', step: 'A1', title: '사진 연결·준비', page: 'gallery-prepare', algo: 'algo-gallery-compare', role: '기기에서 사진·폴더를 연결하고 중복을 제거한다. 참고 사진은 별도로 선택한다.', input: '기기의 사진·폴더', output: '연결 갤러리와 참고 사진' },
-      { id: 'a2', step: 'A2', title: '전체 로컬 벡터 비교', page: 'gallery-compare', algo: 'algo-gallery-compare', role: '연결 사진 전체를 기기 안에서 OpenCLIP으로 비교한다. 같은 파일 해시는 우선한다.', input: '참고 사진·검색 문장·후보 사진', output: '종합·이미지·맥락 3축 점수' },
+      { id: 'a2', step: 'A2', title: '전체 로컬 벡터 비교', page: 'gallery-compare', algo: 'algo-gallery-compare', role: '브라우저 TinyCLIP 또는 기기 내 OpenCLIP으로 연결 사진을 비교한다. 브라우저는 변경된 사진의 벡터를 갱신한다.', input: '참고 사진·검색 문장·후보 사진', output: '종합·이미지·맥락 3축 점수' },
       { id: 'a3', step: 'A3', title: '결과 표시', page: 'gallery-result', algo: 'model-similarity', role: '3축 점수로 정렬해 추천/사진/설명 화면에 보여준다.', input: '3축 점수와 갤러리 사진', output: '정렬된 사진 카드' },
     ],
   },
@@ -49,8 +49,8 @@ const FLOW_LANES = [
     label: 'B · 물건 찾기',
     nodes: [
       { id: 'b1', step: 'B1', title: '조건 정리 + 공개 수집', page: 'lost-prepare', algo: 'algo-query-interpret', role: '문장과 참고 사진에서 탐색·시각 단서를 정리하고 공개 후보를 수집한다.', input: '검색 문장·참고 사진·필터', output: 'AiSearchPlan + 공개 후보' },
-      { id: 'b2', step: 'B2', title: '사진 특징 매칭 (AI)', page: 'lost-visual', algo: 'algo-visual-match', role: '외부 VLM 우선 경로와 로컬 OpenCLIP·선택적 YOLOE 분기로 나뉜다.', input: 'imageFeatures·참고 사진·공개 사진', output: 'visualScore와 사진 특징 배지' },
-      { id: 'b3', step: 'B3', title: '맥락 재정렬 + 결과', page: 'lost-context', algo: 'algo-context-rank', role: '현재 페이지 설명 최대 12건을 대조하고 추천·설명·사진 결과를 각각 표시한다.', input: '현재 페이지 후보와 검색 단서', output: '관련도 순 3채널 결과' },
+      { id: 'b2', step: 'B2', title: '사진 특징 매칭 (AI)', page: 'lost-visual', algo: 'algo-visual-match', role: '원본 공개 사진을 먼저 비교한다. 필요한 후보는 서버에서 영역을 보며, 참고 사진은 기기에서 비교한다.', input: 'imageFeatures·참고 사진·공개 사진', output: 'visualScore와 사진 특징 배지' },
+      { id: 'b3', step: 'B3', title: '맥락 재정렬 + 결과', page: 'lost-context', algo: 'algo-context-rank', role: '수집한 기록을 모두 채점하고, 설정 시 설명 상위 최대 12건만 다시 비교한다. 추천·설명·사진 결과는 따로 표시한다.', input: '누적 공개 후보와 검색 단서', output: '관련도 순 3채널 결과' },
     ],
   },
   {
@@ -66,8 +66,8 @@ const FLOW_LANES = [
     id: 'common',
     label: 'D · 공통 / 점검',
     nodes: [
-      { id: 'd0', step: 'D0', title: '인터넷 참고·임베딩', page: 'common-web', algo: 'algo-web-reference', role: '모르는 고유명사를 웹에서 조사해 설명과 참고 사진을 만든다.', input: '고유명사', output: '보강된 특징·참고 사진' },
-      { id: 'd1', step: 'D1', title: '캐시·비밀값·헬스', page: 'common-base', algo: '', pipeline: 'audit', scopes: ['전체', '캐시', '비밀값', '헬스'], role: '검색 캐시와 헬스 확인, 키·토큰을 브라우저에 노출하지 않는 경계를 맡는다.', input: '검색 응답·서버 설정', output: '캐시된 응답·헬스 상태', steps: ['검색 300초·상세 24시간·지도 30일 캐시를 적용한다.', '/api/health와 /health가 같은 상태를 돌려준다.', '키·토큰은 서버 환경 변수에만 두고 응답에 담지 않는다.'] },
+      { id: 'd0', step: 'D0', title: '인터넷 참고·임베딩', page: 'common-web', algo: 'algo-web-reference', role: '외부 조회가 설정된 경우 확인할 수 있는 공개 이름만 조회하고 근거를 기존 검색에 보탠다.', input: '고유명사', output: '보강된 특징·참고 사진' },
+      { id: 'd1', step: 'D1', title: '캐시·비밀값·헬스', page: 'common-base', algo: '', pipeline: 'audit', scopes: ['전체', '캐시', '비밀값', '헬스'], role: '검색 캐시와 헬스 확인, 키·토큰을 브라우저에 노출하지 않는 경계를 맡는다.', input: '검색 응답·서버 설정', output: '캐시된 응답·헬스 상태', steps: ['공개 목록의 유효기간과 갤러리 기기 인덱스의 모델 버전을 구분한다.', '/api/health와 /health가 같은 상태를 돌려준다.', '키·토큰은 서버 환경 변수에만 두고 응답에 담지 않는다.'] },
     ],
   },
 ] as const

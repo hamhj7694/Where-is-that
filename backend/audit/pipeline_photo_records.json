@@ -1,0 +1,5 @@
+[
+  {"source":"police","name":"소지품 A","category":"기타물품 > 기타","foundDate":"2026-12-06","qaImage":"bag.jpg"},
+  {"source":"portal","name":"소지품 B","category":"기타물품 > 기타","foundDate":"2026-12-06","qaImage":"wallet.jpg"},
+  {"source":"police","name":"소지품 C","category":"기타물품 > 기타","foundDate":"2026-12-06","qaImage":"card.jpg"}
+]

@@ -82,10 +82,10 @@ class LocalReferenceCategoryRequest(BaseModel):
 @app.post("/v1/lost-reference-category", dependencies=[Depends(require_direct_device)])
 def classify_lost_reference(payload: LocalReferenceCategoryRequest):
     try:
-        category = reference_categories.infer_reference_category(payload.references)
+        profile = reference_categories.infer_reference_profile(payload.references)
     except AiPipelineError as error:
         raise HTTPException(error.status_code, detail={"message": error.message}) from None
-    return JSONResponse(content={"category": category, "rankRevision": RANK_REVISION},
+    return JSONResponse(content={**profile, "rankRevision": RANK_REVISION},
                         headers={"Cache-Control": "no-store"})
 
 

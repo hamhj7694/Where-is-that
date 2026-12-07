@@ -4,6 +4,7 @@ import { canUseLocalPhotoDevice, makeThumbnail, requestGalleryModel } from './ga
 
 import { browserModelRevision, browserReferenceEnabled, supportsBrowserPhotoModel } from './browser-photo-model'
 import type { BrowserReferenceRank } from './browser-reference-rank'
+import type { ReferenceProfile } from './reference-attributes'
 
 export function canUseLostReferenceSearch() {
   return (browserReferenceEnabled && supportsBrowserPhotoModel()) || canUseLocalPhotoDevice()
@@ -108,21 +109,22 @@ export class LostReferenceRun {
     })
   }
 
-  async inferCategory(signal: AbortSignal): Promise<string> {
-    const deadline = searchSignal(AbortSignal.any([signal, this.controller.signal]), 15000)
+  async inferProfile(signal: AbortSignal, onCategory: (profile: ReferenceProfile) => void): Promise<ReferenceProfile> {
+    const deadline = searchSignal(AbortSignal.any([signal, this.controller.signal]), 30000)
     const revision = await verifyLostReferenceDevice(deadline)
     if (revision === browserModelRevision) {
       const { BrowserReferenceRank } = await import('./browser-reference-rank')
       deadline.throwIfAborted()
       const analysis = this.browser ??= new BrowserReferenceRank()
-      return analysis.inferCategory(this.files, deadline)
+      return analysis.inferProfile(this.files, deadline, onCategory)
     }
     const references = await this.referenceThumbnails()
-    if (!references.length) return ''
+    if (!references.length) return { category: '' }
     const result = await requestGalleryModel('lost-reference-category', deadline, { references }) as {
-      category?: string; rankRevision?: string
+      category?: string; rankRevision?: string; object?: string; details?: string[]
     }
-    return result.rankRevision === revision ? result.category ?? '' : ''
+    return result.rankRevision === revision
+      ? { category: result.category ?? '', object: result.object, details: result.details } : { category: '' }
   }
 
   private async browserRank(query: string, signal: AbortSignal) {

@@ -33,6 +33,8 @@ export interface LostResultsSnapshot {
   raw: FoundItem[]
   photoRaw?: FoundItem[]
   contextRaw?: FoundItem[]
+  /** Public records selected by comparing their descriptions with the reference photo. */
+  referenceRegistryRows?: FoundItem[]
   fetched: number
   periodRows?: number
   total: number
@@ -73,6 +75,7 @@ export function saveLostResultsSnapshot(key: string, snapshot: LostResultsSnapsh
       raw: snapshot.raw.slice(0, 120),
       photoRaw: snapshot.photoRaw?.slice(0, 120),
       contextRaw: snapshot.contextRaw?.slice(0, 120),
+      referenceRegistryRows: snapshot.referenceRegistryRows?.slice(0, 120),
       newRaw: snapshot.newRaw.slice(0, 40),
     }))
   } catch { /* Browsers without space in either store keep the query in history. */ }

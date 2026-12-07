@@ -226,7 +226,7 @@ const MASKED_SPAN = /[^\s()[\],·|]+[*?●○×][^\s()[\],·|]+/g
 const WORD = /[^\s()[\],·|]+/g
 
 function maskPattern(token: string): RegExp | null {
-  if (![...token].some(char => MASK_CHARS.includes(char))) return null
+  if (![...token].some(char => MASK_CHARS.includes(char)) || !/[\p{L}\p{N}]/u.test(token)) return null
   // 가려진 글자는 0글자 이상일 수 있다(공개값 '류*진' ↔ 원문 '류진'·'류영진').
   const body = [...token].map(char => MASK_CHARS.includes(char) ? '.{0,3}' : char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')
   return new RegExp('^' + body + '$')

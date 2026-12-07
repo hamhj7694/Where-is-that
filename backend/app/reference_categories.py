@@ -1,6 +1,8 @@
 """Bounded, same-device reference classification for public category lookup."""
 
 from functools import lru_cache
+import json
+from pathlib import Path
 
 from . import local_vision, lostfound_codes
 from .ai_pipeline import AiPipelineError
@@ -41,17 +43,45 @@ def category_scores(vector):
     )
 
 
-def infer_reference_category(references: list[str]) -> str:
+@lru_cache(maxsize=1)
+def _attribute_facets():
+    return json.loads(Path(__file__).with_name("reference_attributes.json").read_text(encoding="utf-8"))
+
+
+def infer_reference_profile(references: list[str], *, include_details: bool = True) -> dict:
     try:
         vectors = local_vision.embed_transient_photos({str(index): photo for index, photo in enumerate(references)})
-        selections = set()
+        selections = []
         for vector in vectors.values():
             (group, score), (_, second) = category_scores(vector)[:2]
-            if group and score >= OPENCLIP_MIN and score - second >= OPENCLIP_GAP:
-                selections.add(group)
-            else:
-                # A clearly different photo blocks a forced common category.
-                selections.add("")
-        return next(iter(selections)) if len(selections) == 1 else ""
+            if score < OPENCLIP_MIN or score - second < OPENCLIP_GAP:
+                return {"category": ""}
+            objects = sorted(zip(CATEGORY_EXAMPLES[group], (local_vision._cosine(vector, target)
+                             for target in _text_vectors()[group])), key=lambda entry: -entry[1])
+            exemplar = objects[0][0] if len(objects) == 1 or objects[0][1] - objects[1][1] >= .014 else ""
+            selections.append((group, exemplar))
+        if not selections or len({group for group, _ in selections}) != 1:
+            return {"category": ""}
+        group, exemplar = selections[0]
+        profile = {"category": group}
+        if not include_details or len(set(selections)) != 1 or exemplar in {"", "room with objects", "outdoor landscape"}:
+            return profile
+        profile["object"] = exemplar
+        details = []
+        for facet in _attribute_facets():
+            options = [(option["label"], local_vision.embed_text("a photo of a " + option["phrase"].replace("ITEM", exemplar)))
+                       for option in facet]
+            votes = set()
+            for vector in vectors.values():
+                first, second = sorted(((label, local_vision._cosine(vector, target)) for label, target in options),
+                                       key=lambda entry: -entry[1])[:2]
+                votes.add(first[0] if first[1] >= OPENCLIP_MIN and first[1] - second[1] >= .022 else "")
+            if len(votes) == 1 and "" not in votes:
+                details.append(votes.pop())
+        return {**profile, "details": details}
     except (ValueError, OSError, RuntimeError, ImportError) as error:
         raise AiPipelineError(503, "local_vision_unavailable", "사진의 품목을 확인하지 못했어요.") from error
+
+
+def infer_reference_category(references: list[str]) -> str:
+    return infer_reference_profile(references, include_details=False)["category"]

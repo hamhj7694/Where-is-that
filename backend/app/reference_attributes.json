@@ -1,0 +1,36 @@
+[
+  [
+    {"phrase":"black ITEM","label":"검정","terms":["검정","검은","블랙","흑색","black"]},
+    {"phrase":"white ITEM","label":"흰색","terms":["흰","하얀","하양","화이트","white"]},
+    {"phrase":"brown ITEM","label":"갈색","terms":["갈색","브라운","고동색","brown"]},
+    {"phrase":"blue ITEM","label":"파랑 계열","terms":["파랑","파란","청색","남색","네이비","블루","blue","navy"]},
+    {"phrase":"yellow ITEM","label":"노랑","terms":["노란","노랑","옐로","yellow"]},
+    {"phrase":"red ITEM","label":"빨강","terms":["빨강","빨간","레드","적색","red"]},
+    {"phrase":"green ITEM","label":"초록","terms":["초록","녹색","그린","green"]},
+    {"phrase":"pink ITEM","label":"분홍","terms":["핑크","분홍","pink"]},
+    {"phrase":"gray ITEM","label":"회색","terms":["회색","그레이","grey","gray"]},
+    {"phrase":"colorful multicolored ITEM","label":"","terms":[]}
+  ],
+  [
+    {"phrase":"ITEM made of leather","label":"가죽","terms":["가죽","피혁","레더","leather"]},
+    {"phrase":"ITEM made of fabric","label":"직물","terms":["직물","패브릭","캔버스","나일론","천 소재","천으로","fabric","canvas","nylon"]},
+    {"phrase":"ITEM made of metal","label":"금속","terms":["금속","철제","스테인리스","메탈","metal","steel"]},
+    {"phrase":"ITEM made of plastic","label":"플라스틱","terms":["플라스틱","아크릴","plastic","acrylic"]},
+    {"phrase":"ITEM made of paper","label":"종이","terms":["종이","paper"]},
+    {"phrase":"ITEM made of wood","label":"나무","terms":["나무","목재","원목","wooden"]},
+    {"phrase":"ITEM of indistinct material","label":"","terms":[]}
+  ],
+  [
+    {"phrase":"plain solid color ITEM","label":"","terms":[]},
+    {"phrase":"ITEM with a striped pattern","label":"줄무늬","terms":["줄무늬","스트라이프","줄무니","striped"]},
+    {"phrase":"ITEM with a checkered plaid pattern","label":"체크무늬","terms":["체크","격자","바둑판","plaid","checkered"]},
+    {"phrase":"ITEM with polka dots","label":"물방울무늬","terms":["물방울","도트","땡땡이","polka"]},
+    {"phrase":"ITEM with a printed illustration","label":"그림","terms":["그림","일러스트","캐릭터","프린팅","illustration","cartoon"]}
+  ],
+  [
+    {"phrase":"plain ITEM without a visible fastener","label":"","terms":[]},
+    {"phrase":"ITEM with a visible zipper","label":"지퍼","terms":["지퍼","자크","zipper"]},
+    {"phrase":"ITEM with a visible buckle","label":"버클","terms":["버클","buckle"]},
+    {"phrase":"ITEM with a visible snap button","label":"똑딱이 단추","terms":["똑딱","스냅 단추","스냅단추","snap button"]}
+  ]
+]

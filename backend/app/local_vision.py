@@ -75,6 +75,26 @@ def _object_label(token: str) -> str | None:
     return None
 
 
+_ITEM_NOUNS = {**OBJECT_LABELS, **_LABEL_MAP}
+_NOUN_TAIL = re.compile(r"[가-힣]*")
+_NOUN_ENDING = re.compile(r"(?:입니다|이에요|예요|에서는|에서|에는|으로|하고|처럼|까지|부터|이랑|랑|[을를은는이가에와과도])$")
+
+
+def has_object_word(text: str, word: str) -> bool:
+    """Match an item unless the occurrence belongs to a compound with a different head."""
+    for match in re.finditer(re.escape(word), text):
+        tail = _NOUN_TAIL.match(text, match.end()).group()
+        if not tail or _NOUN_ENDING.fullmatch(tail):
+            return True
+        # In 반지갑 the head overlaps the apparent hit; in 카드지갑 it follows it.
+        # Check both spellings because a final syllable can itself look like a particle.
+        endings = (tail, _NOUN_ENDING.sub("", tail))
+        heads = (word[start:] + end for end in endings if end for start in range(len(word) + 1))
+        if not any(len(head) >= 2 and head in _ITEM_NOUNS for head in heads):
+            return True
+    return False
+
+
 _SKIP_LABELS = {
     "black", "white", "red", "blue", "color", "photo", "picture", "image",
     "with", "drawing", "and", "the", "for",
@@ -99,7 +119,8 @@ _VISUAL_FEATURE_MAP = {
     "노랑": "yellow", "노란": "yellow", "옐로": "yellow",
     "초록": "green", "녹색": "green", "그린": "green",
     "갈색": "brown", "브라운": "brown", "회색": "gray", "그레이": "gray",
-    "실버": "silver", "은색": "silver", "퓨시아": "fuchsia", "자홍": "fuchsia",
+    "실버": "silver", "은색": "silver", "황금": "gold", "금색": "gold", "금빛": "gold", "골드": "gold",
+    "퓨시아": "fuchsia", "자홍": "fuchsia",
     "베이지": "beige", "피치": "peach", "오렌지": "orange", "오렌지색": "orange", "핑크": "pink",
     "라임": "green", "에메랄드": "green", "샤르트뢰즈": "green", "역녹": "green",
     "바이올렛": "purple", "보라": "purple", "알리자린": "red",
@@ -113,7 +134,7 @@ _VISUAL_FEATURE_MAP = {
 # 요청한 색상이 사진에 보이지 않으면 객체 종류만 맞은 점수로 등급이 오르지 않게 한다.
 _COLOR_WORDS = frozenset({
     "black", "white", "red", "blue", "yellow", "green", "brown", "gray",
-    "silver", "fuchsia", "beige", "peach", "orange", "pink", "purple", "teal", "metal",
+    "silver", "gold", "fuchsia", "beige", "peach", "orange", "pink", "purple", "teal", "metal",
 })
 
 # YOLOE는 텍스트 프롬프트로 열린 어휘 탐지를 한다. 타깃 라벨만 주면 사진 속 다른
@@ -152,7 +173,7 @@ def target_labels(hints: str) -> tuple[str, ...]:
         if label and label not in labels:
             labels.append(label)
     for korean, english in _LABEL_MAP.items():
-        if korean in text and english not in labels:
+        if korean in text and english not in labels and has_object_word(text, korean):
             labels.append(english)
     for word in re.findall(r"[a-zA-Z][a-zA-Z\-]{2,30}", text):
         cleaned = word.strip().lower()
@@ -172,7 +193,7 @@ def direct_object_labels(query: str) -> tuple[str, ...]:
         if label:
             labels.append(label)
             continue
-        matches = [key for key in _LABEL_MAP if token == key or (len(key) > 1 and key in token)]
+        matches = [key for key in _LABEL_MAP if len(key) > 1 and key in token and has_object_word(token, key)]
         if matches:
             labels.append(_LABEL_MAP[max(matches, key=len)])
         elif token in _LABEL_MAP.values():

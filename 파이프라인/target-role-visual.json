@@ -1,0 +1,33 @@
+[
+  {
+    "query": "가방 안에 있던 검정 지갑",
+    "itemQuery": "검정 지갑",
+    "scores": {
+      "bag": 20,
+      "card": 50,
+      "coast": 14,
+      "detail": 22,
+      "wallet": 68
+    },
+    "expected": [
+      "card",
+      "wallet"
+    ],
+    "firstRelevant": 1
+  },
+  {
+    "query": "지갑을 넣을 수 있는 노란 배낭",
+    "itemQuery": "노란 배낭",
+    "scores": {
+      "bag": 52,
+      "card": 19,
+      "coast": 6,
+      "detail": 7,
+      "wallet": 7
+    },
+    "expected": [
+      "bag"
+    ],
+    "firstRelevant": 1
+  }
+]

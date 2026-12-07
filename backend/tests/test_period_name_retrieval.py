@@ -2,7 +2,54 @@ from datetime import date
 
 import pytest
 
-from app import local_vision, police_api
+from app import ai_api, local_vision, police_api, search_intent
+
+
+def test_fully_redacted_notes_supply_no_name_or_item_evidence():
+    assert not police_api.has_period_text_evidence({"notes": "***"}, ["우산", "홍길동"])
+    assert police_api.has_period_text_evidence({"notes": "홍*동"}, ["홍길동"])
+
+
+@pytest.mark.parametrize("query,targets", [
+    ("가방에 넣을 수 있게 작게 접히는 남색 우산", ["우산"]),
+    ("작게 접어서 가방에 넣는 남색 우산", ["우산"]),
+    ("우산을 넣을 수 있는 남색 가방", ["가방"]),
+    ("노트북을 담을 수 있는 배낭", ["배낭"]),
+    ("검은 가방 속에 있던 빨간 지갑", ["지갑"]),
+    ("지갑 안에 들어 있던 교통카드", ["교통카드"]),
+    ("남색 우산을 가방에 넣었다가 잃어버렸어", ["우산"]),
+    ("가방과 우산", ["가방", "우산"]),
+    ("우산 그림이 그려진 가방", ["가방"]),
+    ("가방에 넣었어요", ["가방"]),
+])
+def test_public_target_roles_agree_across_channels(query, targets):
+    plan = ai_api.prepare_public_text(ai_api.PublicTextInput(query=query))
+    assert plan.originalQuery == query
+    assert plan.intent["primaryItems"] == targets
+    assert search_intent.approved_public_terms(query) == targets
+    assert plan.channels["image"].query == search_intent.focused_item_query(query)
+
+
+def test_storage_relation_keeps_target_terms_and_visual_attributes(monkeypatch):
+    query = "가방에 넣을 수 있게 작게 접히는 남색 우산"
+    day = date.today().isoformat()
+    rows = [{"id": name, "name": name, "source": "police", "foundDate": day}
+            for name in ["남색 접이식 우산", "남색 가방"]]
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *a, **kw: {
+        "bySource": {"police": rows}, "sources": ["police"], "errors": [], "photoPriority": [],
+        "coverage": {"complete": True}, "periodCursor": {"scope": "a"*64, "pages": {}}, "hasMore": False,
+    })
+    lookups = []
+    def lookup(source, keyword, page, count):
+        lookups.append(keyword)
+        return {"items": [], "totalCount": 0}
+    monkeypatch.setattr(police_api, "search", lookup)
+    result = police_api.search_in_period("가방", 1, 10, {"apiKeywords": ["가방"]}, None,
+                                         original_query=query, photo_category="", filters={})
+    assert set(lookups) == {"우산"}
+    assert [row["name"] for row in result["contextItems"]] == ["남색 접이식 우산"]
+    plan = ai_api.prepare_public_text(ai_api.PublicTextInput(query=query))
+    assert {"color", "attribute", "target"} <= {c["role"] for c in plan.intent["clues"]}
 
 
 @pytest.mark.parametrize("query,title", [
