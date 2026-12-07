@@ -27,6 +27,66 @@ def test_local_intent_keeps_query_clues_by_role(query, roles):
         assert any(clue["role"] == role and clue["text"] == text for clue in clues), clues
 
 
+@pytest.mark.parametrize(("attached", "spaced"), [
+    ("돈모양 지갑", "돈 모양 지갑"),
+    ("사과모양 필통", "사과 모양 필통"),
+    ("고양이그림 가방", "고양이 그림 가방"),
+    ("별토콩무늬 필통", "별토콩 무늬 필통"),
+])
+def test_joined_visual_modifiers_keep_their_own_clue(attached, spaced):
+    assert search_intent.clues_for(attached) == search_intent.clues_for(spaced)
+    assert any(c.role == "distinguishing" for c in search_intent.clues_for(attached))
+
+
+def test_shape_search_samples_registry_subgroups_without_displacing_broad_pages(monkeypatch):
+    calls = []
+
+    def read(source, params, page):
+        subgroup = params.get("PRDT_CL_CD_02")
+        calls.append((source, subgroup, page))
+        include = subgroup == "PRH300"
+        rows = [{"id": source + ":photo", "imageUrl": "public.jpg"}] if include else [
+            {"id": f"{source}:{subgroup}:{page}"}]
+        for row in rows:
+            row["foundDate"] = "2026-11-30"
+        return {"items": rows, "totalCount": 2, "pageRows": 1}
+
+    monkeypatch.setattr(police_api, "_cached_period_page", read)
+    period = {"from": "2026-11-30", "to": "2026-11-30", "basis": "explicit"}
+    category = {"PRDT_CL_CD_01": "PRH000"}
+    from app.schemas import PeriodCursor
+
+    first = police_api._period_candidates(period, {}, category, None, split_category=True)
+    cursor = PeriodCursor.model_validate(first["periodCursor"])
+    assert first["photoPriority"] == [source + ":photo" for source in police_api.SOURCES]
+    assert {code for _, code, _ in calls} == {None, "PRH300"}
+    assert len(calls) == 6
+    calls.clear()
+    police_api._period_candidates(period, {}, category, cursor.model_dump(), split_category=True)
+    assert {code for _, code, _ in calls if code} == {"PRH200"}
+    assert sum(page == 2 and code is None for _, code, page in calls) == 4
+
+
+def test_lookup_color_alone_cannot_add_a_conflicting_object_to_text_results(monkeypatch):
+    orange_bag = {"id": "bag", "name": "오렌지색 핸드백", "category": "가방 > 여성용가방",
+                  "color": "오렌지(주황)", "imageUrl": "bag.jpg", "foundDate": "2026-11-30"}
+    named_by_class = {"id": "beads", "name": "오렌지색 소품", "category": "구슬",
+                      "color": "오렌지(주황)", "imageUrl": "beads.jpg", "foundDate": "2026-11-30"}
+    rows = [orange_bag, named_by_class]
+    monkeypatch.setattr(police_api, "search_all", lambda *a, **kw: {"items": [dict(row) for row in rows]})
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *a, **kw: {
+        "bySource": {"police": [dict(row) for row in rows]}, "sources": ["police"], "errors": [],
+        "photoPriority": [], "coverage": {"complete": True}, "periodCursor": {"scope": "a" * 64, "pages": {}},
+        "hasMore": False,
+    })
+    result = police_api.search_in_period("오렌지 구슬", 1, 4, {}, None, original_query="오렌지 구슬",
+                                         photo_category="", filters={"from": "2026-11-30", "to": "2026-11-30"})
+
+    assert {item["id"] for item in result["items"]} == {"beads"}
+    assert not result["contextItems"]
+    assert {item["id"] for item in result["photoItems"]} == {"bag", "beads"}
+
+
 def test_published_tokens_require_reviewed_public_words():
     assert search_intent.approved_public_terms("김지원 스누피 파우치 01012345678 강남대로") == ["스누피", "파우치"]
     assert "짱구" not in search_intent.approved_public_terms("내짱구네임 지갑")

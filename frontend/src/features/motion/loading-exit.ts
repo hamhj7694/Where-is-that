@@ -40,10 +40,13 @@ export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, red
   frame = requestAnimationFrame(track)
 }
 
-export function firstRenderedResult(surface: HTMLElement | null, includeReview = true) {
+export function firstRenderedResult(
+  surface: HTMLElement | null,
+  { includeReview = true, includePassive = false }: { includeReview?: boolean; includePassive?: boolean } = {},
+) {
   if (!surface) return
   for (const card of surface.querySelectorAll<HTMLAnchorElement>(resultCardSelector)) {
-    if (card.closest('dialog, [data-search-passive-results]')) continue
+    if (card.closest('dialog') || (!includePassive && card.closest('[data-search-passive-results]'))) continue
     if (card.getClientRects().length && (includeReview || !card.closest('[data-search-review]'))) return card
   }
 }

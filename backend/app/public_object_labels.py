@@ -56,6 +56,10 @@ MECHANICAL_OBJECT_LABELS = {
 
 OBJECT_LABELS = {
     **MECHANICAL_OBJECT_LABELS,
+    # Standalone play and craft nouns supplement the emoji vocabulary.
+    "구슬": "bead",
+    "유리구슬": "glass marble",
+    "공깃돌": "gonggi game pieces",
     "가락신": "thong sandal",
     "가면": "performing arts",
     "가위": "scissors",

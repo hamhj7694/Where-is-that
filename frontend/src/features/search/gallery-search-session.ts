@@ -72,10 +72,12 @@ export function createGallerySearchSession(
       const displayed = emptyOrder()
       for (const channel of GALLERY_CHANNELS) {
         latest[channel] = sortGalleryByRank(matches, next.ranking, channel, next.exact).map(({ id }) => id)
-        // The first visible batch is a stable snapshot. New IDs and later rank changes
-        // are available in `latest` but never grow or reorder the page flow.
-        const previous = next.displayed[channel]
-        displayed[channel] = previous.length ? previous : latest[channel]
+        // A same-file match can appear before comparison scores. Freeze the first
+        // ranked batch, with verified same-file matches at the front.
+        const previousSimilar = next.displayed[channel].filter(id => !next.exact.has(id))
+        displayed[channel] = previousSimilar.length
+          ? [...latest[channel].filter(id => next.exact.has(id)), ...previousSimilar]
+          : latest[channel]
       }
       next.latest = latest
       next.displayed = displayed
@@ -218,9 +220,13 @@ export function createGallerySearchSession(
       if (!saved) startAnalysis()
     },
     protect() { if (run?.displayed.combined.length) protecting = true },
-    applyLatest() {
-      if (run?.updateAvailable) update({ updateAvailable: false })
-      protecting = false
+    applyLatest(channel: GallerySearchChannel) {
+      if (!run || sameOrder(run.displayed[channel], run.latest[channel])) return
+      const latest = run.latest
+      const displayed = { ...run.displayed, [channel]: latest[channel] }
+      const updateAvailable = GALLERY_CHANNELS.some(which => !sameOrder(displayed[which], latest[which]))
+      update({ displayed, updateAvailable })
+      save()
     },
     retry() {
       if (!run || !options || run.analysis === 'running') return

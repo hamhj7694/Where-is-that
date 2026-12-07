@@ -497,3 +497,24 @@ def test_ai_hints_are_part_of_the_search_cache_key(client):
     assert first.status_code == second.status_code == 200
     assert len(FakeClient.calls) > first_calls
     assert second.json()["items"][0]["source"] == "portal"
+
+def test_photo_only_can_reuse_no_photo_descriptions_without_a_name_lookup(monkeypatch):
+    today = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    picture = {"id": "picture", "source": "police", "name": "접이식 우산", "category": "기타물품",
+               "foundDate": today, "imageUrl": "https://www.lost112.go.kr/test/umbrella.jpg"}
+    text = dict(picture, id="description", name="남색 접이식 우산", imageUrl=None)
+    monkeypatch.setattr(police_api, "_period_candidates", lambda *args: {
+        "bySource": {"police": [picture, text]}, "photoPriority": [], "sources": ["police"],
+        "errors": [], "coverage": {"complete": True}, "periodCursor": {"scope": "cursor"}, "hasMore": False,
+    })
+
+    def no_keyword_call(*args, **kwargs):
+        pytest.fail("Photo-only description retrieval must not add a source request")
+
+    monkeypatch.setattr(police_api, "search_all", no_keyword_call)
+    options = {"original_query": "", "photo_category": "", "filters": {}}
+    result = police_api.search_in_period("", 1, 40, {}, None, include_reference_text=True, **options)
+    assert [row["id"] for row in result["referenceTextItems"]] == ["description"]
+    assert result["contextItems"] == []
+    assert [row["id"] for row in result["photoItems"]] == ["picture"]
+    assert not police_api.search_in_period("", 1, 40, {}, None, **options)["referenceTextItems"]

@@ -67,8 +67,14 @@ it('preserves the displayed order on detail and keeps the latest order in the in
   })
   calls[0].finish()
   await vi.waitFor(() => expect(session.getSnapshot()?.analysis).toBe('partial'))
-  session.applyLatest()
-  expect(session.getSnapshot()).toMatchObject({ latest: { combined: ['second', 'first'] }, displayed: { combined: ['first'] }, updateAvailable: false })
+  session.applyLatest('combined')
+  expect(session.getSnapshot()).toMatchObject({
+    displayed: { combined: ['second', 'first'], image: ['first'] }, updateAvailable: true, analysis: 'partial',
+  })
+  session.applyLatest('image')
+  session.applyLatest('context')
+  expect(session.getSnapshot()?.updateAvailable).toBe(false)
+  expect(calls).toHaveLength(1)
 })
 
 it('keeps successful batches across a failed batch, cancellation and a targeted retry', async () => {
@@ -142,15 +148,45 @@ it('publishes same-file matches immediately and restores snapshots without start
   session.open({ ...search, reference: candidates[2].file })
   await Promise.resolve()
   expect(session.getSnapshot()).toMatchObject({ displayed: { combined: ['third'] }, analysis: 'running' })
-  calls[0].events.onBatch({ ranking: { first: score(100) }, failedIds: [], error: '' })
-  expect(session.getSnapshot()?.latest.combined).toEqual(['third', 'first'])
+  calls[0].events.onBatch({ ranking: { third: score(100) }, failedIds: [], error: '' })
+  expect(session.getSnapshot()?.displayed.combined).toEqual(['third'])
+  calls[0].events.onBatch({
+    ranking: { first: score(70, 90, 50), second: score(85, 75, 60) }, failedIds: [], error: '',
+  })
+  const order = {
+    combined: ['third', 'second', 'first'],
+    image: ['third', 'first', 'second'],
+    context: ['third', 'second', 'first'],
+  }
+  expect(session.getSnapshot()?.displayed).toEqual(order)
+  expect(session.getSnapshot()?.latest).toEqual(order)
   session.clearScope()
   session.open({
     ...search, reference: candidates[2].file,
     saved: { signature: 'query', ranking: { first: score(100) }, count: 1, descriptions: [],
+      displayed: { combined: ['third'], image: ['third'], context: ['third'] },
       coverage: { exactIds: ['third'], failedIds: ['second'], state: 'partial', hashChecked: true } },
   })
   await Promise.resolve()
   expect(calls).toHaveLength(1)
   expect(session.getSnapshot()).toMatchObject({ displayed: { combined: ['third', 'first'] }, analysis: 'partial' })
+})
+
+it('puts a late same-file match first without reordering already displayed similar photos', async () => {
+  const { scan, calls } = controlledScan()
+  let markMatch: (() => void) | undefined
+  const scanExact: Parameters<typeof createGallerySearchSession>[1] = (_ref, _files, _signal, onMatch) =>
+    new Promise(resolve => {
+      markMatch = () => { onMatch?.(candidates[2].file); resolve([candidates[2].file]) }
+    })
+  const session = createGallerySearchSession(scan, scanExact)
+  session.open({ ...search, reference: candidates[2].file })
+  await Promise.resolve()
+  calls[0].events.onBatch({ ranking: { first: score(80), second: score(60) }, failedIds: [], error: '' })
+  expect(session.getSnapshot()?.displayed.image).toEqual(['first', 'second'])
+  session.protect()
+  calls[0].events.onBatch({ ranking: { second: score(95) }, failedIds: [], error: '' })
+  markMatch?.()
+  expect(session.getSnapshot()?.displayed.image).toEqual(['third', 'first', 'second'])
+  expect(session.getSnapshot()?.latest.image).toEqual(['third', 'second', 'first'])
 })

@@ -27,7 +27,11 @@ export interface AiSearchPlan {
   }
   /** 자연어·사진에서 분리한 AND/OR/NOT·API 탐색어. 이전 응답에는 없을 수 있다. */
   criteria?: AiSearchCriteria
-  intent?: { requiresPublicPhoto?: boolean; publicLookupRecommended?: boolean }
+  intent?: {
+    requiresPublicPhoto?: boolean
+    publicLookupRecommended?: boolean
+    clues?: { id: string; role: string; visual?: string }[]
+  }
   clarificationQuestions: string[]
 }
 
@@ -148,6 +152,7 @@ export interface AiVisualMatchResponse {
   source: 'vision-model' | 'multimodal'
   usedFeatures: string[]
   failures?: Record<string, PhotoFailure>
+  refineIds?: string[]
 }
 
 const retryablePhotoFailures = ['download', 'inference', 'network', 'timeout', 'rate_limit', 'upstream'] as const
@@ -158,9 +163,32 @@ export function canRetryPhoto(reason: PhotoFailure) {
   return retryablePhotoFailures.some(value => value === reason)
 }
 
+const photoFailureLabels: Record<PhotoFailure, string> = {
+  forbidden: '접근 제한', not_found: '원본 없음', gone: '게시 종료', missing: '주소 없음',
+  invalid: '주소 오류', mime: '사진 형식 아님', size: '용량 초과', decode: '사진 읽기 실패',
+  network: '연결 실패', timeout: '시간 초과', rate_limit: '요청 한도', upstream: '제공 서버 오류',
+  resource: '분석 자원 부족', unavailable: '사진 제공 불가', download: '다운로드 실패', inference: '분석 실패',
+}
+
+export function photoFailureLabel(reason: PhotoFailure) { return photoFailureLabels[reason] ?? '원인 미확인' }
+
+export class PhotoRequestError extends Error {
+  readonly reason: PhotoFailure
+  constructor(message: string, reason: PhotoFailure) { super(message); this.reason = reason }
+}
+
+export function improvedRegion(original: AiVisualMatchResult, region: AiVisualMatchResult) {
+  if (original.id !== region.id || region.basis !== 'photo' || region.imageSimilarity <= original.imageSimilarity) return false
+  return (original.searchEvidence ?? []).every(previous => {
+    const next = region.searchEvidence?.find(clue => clue.id === previous.id)
+    return next && (next.similarity ?? 0) >= (previous.similarity ?? 0) && (next.contrast ?? 0) >= (previous.contrast ?? 0)
+  })
+}
+
 /** Compare only photos from public found-item records. */
 export async function matchPublicItemImages(input: {
   query: string
+  photoView?: 'original' | 'region'
   imageFeatures: readonly string[]
   candidates: readonly { id: string; imageUrl?: string; text?: string }[]
 }, signal?: AbortSignal): Promise<AiVisualMatchResponse> {
@@ -171,24 +199,28 @@ export async function matchPublicItemImages(input: {
     text: candidate.text ?? '',
   }))
   let response: Response
+  const requestSignal = searchSignal(signal, PUBLIC_BATCH_TIMEOUT)
   try {
     response = await fetch('/api/ai/vision/match-public-local', {
       method: 'POST',
       credentials: 'omit',
-      signal: searchSignal(signal, PUBLIC_BATCH_TIMEOUT),
+      signal: requestSignal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: input.query,
         imageFeatures: input.imageFeatures,
         candidates,
         reportPhotoFailures: true,
+        ...(input.photoView ? { photoView: input.photoView } : {}),
       }),
     })
-  } catch {
-    throw new Error('서버에 연결하지 못했어요. 백엔드가 실행 중인지 확인해 주세요.')
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new PhotoRequestError('공개 사진 비교 서버에 연결하지 못했어요.', requestSignal.aborted ? 'timeout' : 'network')
   }
   const body: unknown = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(apiErrorMessage(body, 'AI가 공개 사진·설명을 비교하지 못했어요.'))
+  if (!response.ok) throw new PhotoRequestError(apiErrorMessage(body, 'AI가 공개 사진·설명을 비교하지 못했어요.'),
+    response.status === 429 ? 'rate_limit' : response.status === 408 || response.status === 504 ? 'timeout' : response.status >= 500 ? 'upstream' : 'unavailable')
   if (!body || typeof body !== 'object' || !('results' in body) || !Array.isArray(body.results)) {
     throw new Error('AI 사진·설명 비교 결과를 확인할 수 없어요.')
   }
@@ -214,7 +246,9 @@ export async function matchPublicItemImages(input: {
   const failures = 'failures' in body && body.failures && typeof body.failures === 'object'
     ? Object.fromEntries(Object.entries(body.failures).filter(([id, value]) => ids.has(id) && allowed.has(value)))
     : undefined
-  return { results, source, usedFeatures, failures }
+  const refineIds = 'refineIds' in body && Array.isArray(body.refineIds)
+    ? [...new Set(body.refineIds.filter((id): id is string => typeof id === 'string' && ids.has(id)))].slice(0, 2) : []
+  return { results, source, usedFeatures, failures, ...(refineIds.length ? { refineIds } : {}) }
 }
 
 export async function rankLostContextCandidates(input: {

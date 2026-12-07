@@ -1,10 +1,12 @@
 """Local, deterministic intent used by public search and gallery prompt generation."""
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+import json
+from pathlib import Path
 import re
 import unicodedata
 
-from . import local_vision, name_terms
+from . import local_vision, name_terms, search_period
 from .public_knowledge import SubjectFact, label_spans, match_label
 
 
@@ -81,9 +83,52 @@ def matches(text: str, alias: str) -> bool:
     return any(SUFFIX.sub("", token) == word or token == word for token in WORD.findall(normal(text)))
 
 
+# Local catalog stores organizational labels and their public IDs, never user inputs.
+@lru_cache(maxsize=1)
+def _fashion_labels() -> dict:
+    path = Path(__file__).with_name("public_fashion_labels.json")
+    return json.loads(path.read_text(encoding="utf8"))["labels"]
+
+
+FASHION_ITEMS = frozenset(("wallet", "handbag", "backpack", "briefcase", "clutch bag", "shoe", "sneaker",
+                           "dress shoe", "shirt", "pants", "clothing", "coat", "jacket", "hat", "scarf",
+                           "sunglasses", "wristwatch", "necklace", "earring", "bracelet", "ring"))
+
+
+@lru_cache(maxsize=256)
+def catalog_brand(query: str) -> tuple[str, str] | None:
+    # A bare name, owner statement or arbitrary query substring cannot authorize a brand lookup.
+    words = normal(query).split()
+    explicit = len(words) == 3 and words[0] in {"브랜드", "브랜드:"}
+    if explicit:
+        words = words[1:]
+    if len(words) != 2 or local_vision._object_label(words[1]) not in FASHION_ITEMS:
+        return None
+    ko = words[0]
+    entry = _fashion_labels().get(ko)
+    if not entry or (not explicit and local_vision.is_public_object_name(ko)):
+        return None
+    return ko, entry[1]
+
+
+def public_catalog_terms(query: str) -> tuple[str, ...]:
+    brand = catalog_brand(query)
+    if not brand:
+        return ()
+    ko, en = brand
+    # For name-like Korean spellings only the independently sourced company label
+    # is eligible. The Korean spelling stays local unless explicitly identified as a brand.
+    if name_terms.person_name(ko) and not normal(query).startswith(("브랜드 ", "브랜드: ")):
+        return (en,)
+    return (ko, en)
+
+
 @lru_cache(maxsize=512)
 def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
-    text = " ".join(normal(query).split())
+    text = re.sub(
+        r"(?<=[가-힣])(모양|그림|무늬|문양|로고|도안|자수|각인)(?=(?:의|이|가|을|를)?(?:\s|$))",
+        r" \1", " ".join(normal(query).split()),
+    )
     words = [(match.group(), match.start()) for match in WORD.finditer(text)]
     relation = next((match for match in RELATION.finditer(text)
                      if match.start() > 0 and any(position < match.start() for _, position in words)), None)
@@ -105,6 +150,12 @@ def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
     if fact and any(match_label(text, name) for name in fact.names):
         add("distinguishing", fact.canonical, fact.names, fact.visual_hint, dimension=fact.kind, origin="verified_public")
         consume(fact.names)
+    brand = catalog_brand(query)
+    if brand and not (fact and any(match_label(query, alias) for alias in fact.names)):
+        ko, en = brand
+        add("distinguishing", ko, (ko, en), en + " logo", dimension="brand", origin="local_catalog")
+        consume((ko,))
+        consumed.update(position for word, position in words if word == "브랜드")
     for canonical, (aliases, visual) in PUBLIC_ENTITIES.items():
         if any(compact(alias) in compact(text) for alias in aliases):
             # Only send a canonical, reviewed public token. Compound private forms stay local.
@@ -130,13 +181,14 @@ def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
     for printed in PRINTED_TEXT.finditer(text):
         add("attribute", printed[1], (printed[1],), dimension="printed_text")
         consumed.update(position for _, position in words if printed.start() <= position < printed.end())
+    date_spans = search_period.time_expression_spans(text)
     specific_clothing = any(token in _GARMENT_WORDS for token, _ in words)
     for token, position in words:
         stem = SUFFIX.sub("", token)
         guesses = (token, stem)
         if position in consumed or FILLER.fullmatch(token) or token.isnumeric() or (specific_clothing and token in {"옷", "의류"}):
             continue
-        if re.fullmatch(r"\d+(?:년|월|일|시|분)", token):
+        if any(start <= position < end for start, end in date_spans) or re.fullmatch(r"\d+(?:년|월|일|시|분)", token):
             add("time", token, (token,))
             continue
         if any(guess in SCENES for guess in guesses):
@@ -251,7 +303,7 @@ def text_evidence(query: str, row: dict, fact: SubjectFact | None = None) -> lis
         elif clue.role == "time":
             evidence.append({"id": clue.id, "role": clue.role, "state": "unknown", "basis": "text"})
             continue
-        exact = clue.origin in {"verified_public", "local_lexicon"} or clue.dimension in {"printed_text", "shape", "material", "pattern"}
+        exact = clue.origin in {"verified_public", "local_lexicon", "local_catalog"} or clue.dimension in {"printed_text", "shape", "material", "pattern"}
         matcher = match_label if exact else matches
         basis = next((key for key, value in fields if any(matcher(value, alias) for alias in clue.aliases)), "")
         # Only an explicit comparable registry color can contradict a color clue.
@@ -267,7 +319,9 @@ def text_evidence(query: str, row: dict, fact: SubjectFact | None = None) -> lis
 def public_context_score(evidence: list[dict]) -> float | None:
     """Compare the same registry clues across every page of one search."""
     weights = {"target": 4, "distinguishing": 4, "context": 3, "color": 2,
-               "attribute": 2, "state": 2, "scene": 2}
+               "attribute": 2, "state": 2, "scene": 2, "uncertain": 2}
+    if not any(clue["role"] == "target" for clue in evidence):
+        weights.pop("uncertain")
     signals = {"title": 1.0, "description": 0.9, "location": 1.0, "color": 1.0,
                "category": 0.5}
     if any(clue["role"] == "private_text" for clue in evidence):

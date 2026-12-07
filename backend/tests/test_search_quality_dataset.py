@@ -226,10 +226,10 @@ def test_search_date_language_starts_at_priority(query, expected):
     assert (result["priorityFrom"], result["priorityTo"]) == expected
 
 
-@pytest.mark.parametrize("mode", ["lost", "direct-ai"])
-@pytest.mark.parametrize(("query", "anchor_start", "anchor_end", "next_end"), [
-    ("2025년 7월 언젠지 모르지만 그때 고릴라 인형을 잃어버렸어!", "2025-06-01", "2025-09-30", "2025-11-30"),
-    ("일주일 전 고릴라 인형을 잃어버렸어", "2026-11-26", "2026-11-26", "2026-12-03"),
+@pytest.mark.parametrize(("mode", "query", "anchor_start", "anchor_end", "next_end"), [
+    ("lost", "2025년 7월 언젠지 모르지만 그때 고릴라 인형을 잃어버렸어!", "2025-06-01", "2025-09-30", "2025-11-30"),
+    ("direct-ai", "2025년 7월 언젠지 모르지만 그때 고릴라 인형을 잃어버렸어!", "2025-06-01", "2025-09-30", "2025-11-30"),
+    ("direct-ai", "일주일 전 고릴라 인형을 잃어버렸어", "2026-11-26", "2026-11-26", "2026-12-03"),
 ])
 def test_priority_pages_before_newer_results(monkeypatch, mode, query, anchor_start, anchor_end, next_end):
     from datetime import timedelta

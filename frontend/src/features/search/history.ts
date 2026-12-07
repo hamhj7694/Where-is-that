@@ -55,45 +55,56 @@ export interface LostResultsSnapshot {
 
 const LOST_RESULTS_KEY = 'geugeo-eodi:lost-results:'
 
+const LOST_RESULTS_STORES = ['localStorage', 'sessionStorage'] as const
+
 export function saveLostResultsSnapshot(key: string, snapshot: LostResultsSnapshot): void {
   if (typeof window === 'undefined') return
+  const storageKey = LOST_RESULTS_KEY + key
   const payload = JSON.stringify(snapshot)
-  try {
-    window.localStorage.setItem(LOST_RESULTS_KEY + key, payload)
-  } catch {
-    // 저장 공간이 부족하면 카드에 필요한 최근 후보만 남긴다.
+  for (const store of LOST_RESULTS_STORES) {
     try {
-      window.localStorage.setItem(LOST_RESULTS_KEY + key, JSON.stringify({
-        ...snapshot,
-        raw: snapshot.raw.slice(0, 120),
-        photoRaw: snapshot.photoRaw?.slice(0, 120),
-        contextRaw: snapshot.contextRaw?.slice(0, 120),
-        newRaw: snapshot.newRaw.slice(0, 40),
-      }))
-    } catch { /* 저장 불가면 스냅샷 없이 조건만 남긴다. */ }
+      window[store].setItem(storageKey, payload)
+      return
+    } catch { /* Try the other store before discarding part of the public result. */ }
   }
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify({
+      ...snapshot,
+      raw: snapshot.raw.slice(0, 120),
+      photoRaw: snapshot.photoRaw?.slice(0, 120),
+      contextRaw: snapshot.contextRaw?.slice(0, 120),
+      newRaw: snapshot.newRaw.slice(0, 40),
+    }))
+  } catch { /* Browsers without space in either store keep the query in history. */ }
 }
 
 export function readLostResultsSnapshot(key: string): LostResultsSnapshot | null {
   if (typeof window === 'undefined') return null
-  try {
-    const raw = window.localStorage.getItem(LOST_RESULTS_KEY + key)
-    if (!raw) return null
-    const value = JSON.parse(raw) as LostResultsSnapshot
-    return value.version === 1 && typeof value.keyword === 'string' && Array.isArray(value.raw) ? value : null
-  } catch {
-    return null
+  let latest: LostResultsSnapshot | null = null
+  for (const store of LOST_RESULTS_STORES) {
+    try {
+      const raw = window[store].getItem(LOST_RESULTS_KEY + key)
+      if (!raw) continue
+      const value = JSON.parse(raw) as LostResultsSnapshot | null
+      if (value?.version === 1 && typeof value.keyword === 'string' && Array.isArray(value.raw)
+        && (!latest || value.savedAt > latest.savedAt)) latest = value
+    } catch { /* A malformed or unavailable copy does not invalidate the other store. */ }
   }
+  return latest
 }
 
 export function clearLostResultsSnapshot(key: string): void {
   if (typeof window === 'undefined') return
-  try {
-    const prefix = LOST_RESULTS_KEY + key + ':found:'
-    const regional = Object.keys(window.localStorage).filter(stored => stored.startsWith(prefix))
-    for (const stored of regional) window.localStorage.removeItem(stored)
-    window.localStorage.removeItem(LOST_RESULTS_KEY + key)
-  } catch { /* 무시 */ }
+  const storageKey = LOST_RESULTS_KEY + key
+  for (const store of LOST_RESULTS_STORES) {
+    try {
+      const storage = window[store]
+      for (const stored of Object.keys(storage)) {
+        if (stored.startsWith(storageKey + ':found:')) storage.removeItem(stored)
+      }
+      storage.removeItem(storageKey)
+    } catch { /* Storage may be unavailable in this browser. */ }
+  }
 }
 
 export interface GalleryRankSnapshot {

@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { Candidate } from './catalog-model'
-import { combinedLostScore, filterCandidateRecords, hasLostPhotoEvidence, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
+import type { FoundItem, SearchEvidence } from './lostfound-api'
+import { assessLostMixedPhoto, assessLostTextPhoto, lostRegistryVisualEvidence, referenceDescriptionScores, combinedLostScore, filterCandidateRecords, hasConflictingLostTarget, hasLostPhotoEvidence, prioritizeLostShapePhotos, isLostReferenceResultPath, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
 import { hasLostTextEvidence, lostTextEvidenceTerms } from './ai-match-model'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
+
+it.each([
+  ['/lost-found/results', '?record=same', true],
+  ['/lost-found/results/image', '?record=same&page=2', true],
+  ['/lost-found/item/police/F1', '?back=' + encodeURIComponent('/lost-found/results/context?record=same&page=2'), true],
+  ['/lost-found/item/police/F1', '?back=' + encodeURIComponent('/direct-search?record=same'), false],
+  ['/lost-found/item/police/F1', '?back=' + encodeURIComponent('https://example.test/lost-found/results?record=same'), false],
+  ['/lost-found/results', '?record=other', false],
+  ['/history', '?record=same', false],
+])('keeps reference photos only for their own result flow · %s %s', (pathname, search, expected) => {
+  expect(isLostReferenceResultPath(pathname, search, 'same')).toBe(expected)
+})
 
 function candidate(id: string, patch: Partial<Candidate> = {}): Candidate {
   return { id, title: id, image: '/sample.jpg', photoStatus: 'verified_photo', category: '지갑', color: '검정', description: '', foundAt: '2026-11-18', foundPlace: '서울 · 샘플 장소', custodyName: null, officialUrl: null, matchReasons: [], location: { status: 'missing', address: null }, ...patch }
@@ -24,6 +37,80 @@ it('공개 설명이 없는 사진은 더 강한 비교 근거로 독립 표시�
   expect(hasLostPhotoEvidence(40, false)).toBe(false)
   expect(hasLostPhotoEvidence(65, false)).toBe(true)
   expect(hasLostPhotoEvidence(0, true)).toBe(false)
+})
+
+it('does not promote a generic object match past explicit conflicting photo details', () => {
+  const target: SearchEvidence = { id: 'item', role: 'target', state: 'supported', basis: 'title' }
+  const color: SearchEvidence = { id: 'color', role: 'color', state: 'contradicted', basis: 'color' }
+  expect(assessLostTextPhoto({ imageSimilarity: 40 }, [target, color], true)).toBe('excluded')
+  expect(assessLostTextPhoto({ imageSimilarity: 83 }, [target, color], true)).toBe('excluded')
+  expect(assessLostTextPhoto({ imageSimilarity: 83, searchEvidence: [
+    { ...color, state: 'unknown', basis: 'photo', similarity: 78 },
+  ] }, [target, color], true)).toBe('match')
+  expect(assessLostTextPhoto({ imageSimilarity: 78 }, [target, { ...color, state: 'unknown' }], true)).toBe('review')
+  expect(assessLostTextPhoto({ imageSimilarity: 40 }, [target], true)).toBe('match')
+})
+
+it('keeps unknown and corroborated registry objects eligible while identifying a conflicting object', () => {
+  const conflict: SearchEvidence = { id: 'target', role: 'target', state: 'contradicted', basis: 'text' }
+  const target: SearchEvidence = { ...conflict, id: 'other-target', state: 'supported', basis: 'category' }
+  const color: SearchEvidence = { ...target, id: 'color', role: 'color', basis: 'color' }
+  expect(hasConflictingLostTarget([conflict, color])).toBe(true)
+  expect(hasConflictingLostTarget([conflict, target, color])).toBe(false)
+  expect(hasConflictingLostTarget([{ ...conflict, state: 'unknown' }, color])).toBe(false)
+})
+
+it('checks up to two category-only shape candidates early without dropping other photos', () => {
+  const records = new Map(['x', 'y', 'z'].map(id => [id, {
+    searchEvidence: [
+      { id: 'target', role: 'target', state: 'supported', basis: 'category' },
+      { id: 'detail', role: 'distinguishing', state: 'unknown', basis: 'text' },
+    ],
+  } as FoundItem]))
+  const candidates = ['a', 'b', 'c', 'd', 'x', 'y', 'z'].map(id => ({ id }))
+  expect(prioritizeLostShapePhotos(candidates, records).map(({ id }) => id)).toEqual(['a', 'b', 'x', 'y', 'c', 'd', 'z'])
+})
+
+it('keeps a photo with independent registration and shape evidence available for review', () => {
+  const target: SearchEvidence = { id: 'target', role: 'target', state: 'supported', basis: 'category' }
+  const shape: SearchEvidence = { id: 'shape', role: 'distinguishing', state: 'unknown', basis: 'text' }
+  const signal: SearchEvidence = { ...shape, basis: 'photo', similarity: 52, contrast: 0.08 }
+  const compare = (photo: SearchEvidence, registration = target) =>
+    assessLostTextPhoto({ imageSimilarity: 35, searchEvidence: [photo] }, [registration, shape], true)
+
+  expect(compare(signal)).toBe('review')
+  expect(compare({ ...signal, contrast: 0.01 })).toBe('excluded')
+  expect(compare(signal, { ...target, state: 'unknown' })).toBe('excluded')
+  expect(compare(signal, { ...target, state: 'contradicted' })).toBe('excluded')
+})
+
+it('reads clear blue shades and folding variants while keeping unspecified details unknown', () => {
+  const evidence = lostRegistryVisualEvidence('남색 접이식 우산', {
+    clues: [{ id: 'folding', role: 'attribute', visual: 'folding shape' }],
+  })
+  const exact = evidence(registeredPhotoCase('exact', '남색 3단우산', '블루(파랑)'))
+  expect(exact.map(clue => clue.state)).toEqual(['supported', 'supported'])
+  expect(assessLostTextPhoto({ imageSimilarity: 54 }, exact, true)).toBe('match')
+  const wrong = evidence(registeredPhotoCase('wrong', '장우산(노란 동그라미 무늬)', '옐로우(노랑)'))
+  expect(wrong.map(clue => clue.state)).toEqual(['contradicted', 'contradicted'])
+  const lightBlue = evidence(registeredPhotoCase('light', '단우산(하늘색)', '블루(파랑)'))
+  expect(lightBlue.map(clue => clue.state)).toEqual(['contradicted', 'supported'])
+  const unspecificBlue = evidence(registeredPhotoCase('blue', '우산', '블루(파랑)'))
+  expect(unspecificBlue.map(clue => clue.state)).toEqual(['unknown', 'unknown'])
+  expect(assessLostTextPhoto({ imageSimilarity: 78 }, unspecificBlue, true)).toBe('review')
+  expect(lostRegistryVisualEvidence('블루투스 이어폰')(registeredPhotoCase('audio', '이어폰', '검정'))).toEqual([])
+})
+
+it('keeps explicit mixed-search clues ahead of a higher but conflicting photo score', () => {
+  const findEvidence = lostRegistryVisualEvidence('남색 접이식 우산')
+  const correct = findEvidence(registeredPhotoCase('folded', '남색 접이식 우산', '남색'))
+  const wrong = findEvidence(registeredPhotoCase('open', '빨간 장우산', '빨강'))
+  const unknown = findEvidence(registeredPhotoCase('unknown', '우산', ''))
+  expect(assessLostMixedPhoto({ imageSimilarity: 37.22, textSimilarity: 58.82 }, correct)).toBe('match')
+  expect(assessLostMixedPhoto({ imageSimilarity: 70.65, textSimilarity: 21.21 }, wrong)).toBe('excluded')
+  expect(assessLostMixedPhoto({ imageSimilarity: 37.22, textSimilarity: 58.82 }, unknown)).toBeUndefined()
+  expect(assessLostMixedPhoto({ imageSimilarity: 37.22 }, correct)).toBeUndefined()
+  expect(assessLostMixedPhoto({ imageSimilarity: 22, textSimilarity: 70 }, correct)).toBeUndefined()
 })
 
 describe('자연어 지역 필터', () => {
@@ -189,4 +276,55 @@ describe('두 검색 원천과 세 결과 채널 상태', () => {
     filterCandidateRecords([candidate('side', { photoView: 'side' })], params)
     expect(params.toString()).toBe(before)
   })
+})
+
+function registeredPhotoCase(id: string, name: string, color = '', category = '기타물품 > 기타'): FoundItem {
+  return { source: 'police', atcId: id, fdSn: '1', id: 'police:' + id + ':1', name, color, category,
+    subject: '', notes: '', imageUrl: null, foundDate: '', foundTime: '', foundPlace: '', storagePlace: '',
+    orgName: '', tel: '', status: '', address: '', mapUrl: null, lat: null, lng: null }
+}
+
+it('uses stronger photo evidence to match a related description even when the category classifier abstains', () => {
+  const anchor = registeredPhotoCase('pic', '접이식 우산', '남색')
+  const close = registeredPhotoCase('close', '남색 접이식 우산')
+  const differentColor = registeredPhotoCase('other-color', '빨간 우산')
+  const differentObject = registeredPhotoCase('unrelated', '남색 가방')
+  const rows = [anchor, close, differentColor, differentObject]
+  const inferred = referenceDescriptionScores(rows, [{ id: anchor.id, basis: 'photo', imageSimilarity: 92, reason: '' }], '')
+  expect(inferred.get(close.id)).toBeGreaterThan(inferred.get(differentColor.id)!)
+  const mixed = referenceDescriptionScores(rows, [{ id: anchor.id, basis: 'photo', imageSimilarity: 92, reason: '' }], '', false)
+  expect(mixed.get(close.id)).toBe(mixed.get(differentColor.id))
+  expect(inferred.has(differentObject.id)).toBe(false)
+  expect(referenceDescriptionScores(rows, [{ id: anchor.id, basis: 'photo', imageSimilarity: 60, reason: '' }], '').size).toBe(0)
+  expect(referenceDescriptionScores(rows, [
+    { id: anchor.id, basis: 'photo', imageSimilarity: 92, reason: '' },
+    { id: differentObject.id, basis: 'photo', imageSimilarity: 90, reason: '' },
+  ], '').size).toBe(0)
+})
+
+it('uses a confident category while keeping the broader unlabeled descriptions out', () => {
+  const wallet = registeredPhotoCase('wallet', '남성용 반지갑', '', '지갑 > 남성용 지갑')
+  const unknown = registeredPhotoCase('unknown', '물건 1개')
+  const inferred = referenceDescriptionScores([wallet, unknown], [], '지갑')
+  expect([...inferred.keys()]).toEqual([wallet.id])
+})
+
+it('uses a shared object only when separate reference neighbors agree and one has additional visual support', () => {
+  const a = { ...registeredPhotoCase('a', '빨간 카메라'), imageUrl: '/a.jpg' }
+  const b = { ...registeredPhotoCase('b', '은색 카메라'), imageUrl: '/b.jpg' }
+  const noPhoto = registeredPhotoCase('c', '검정 카메라')
+  const unrelated = registeredPhotoCase('d', '빨간 지갑')
+  const neighbors = [
+    { id: a.id, basis: 'photo' as const, imageSimilarity: 49, reason: '' },
+    { id: b.id, basis: 'photo' as const, imageSimilarity: 46, reason: '', referenceSupport: 'frame' as const },
+  ]
+  const rows = [a, b, noPhoto, unrelated]
+  const inferred = referenceDescriptionScores(rows, neighbors, '')
+  expect(inferred.get(noPhoto.id)).toBe(inferred.get(a.id))
+  expect(inferred.has(noPhoto.id)).toBe(true)
+  expect(inferred.has(unrelated.id)).toBe(false)
+  expect(referenceDescriptionScores(rows, neighbors, '', false).size).toBe(0)
+  expect(referenceDescriptionScores(rows, neighbors.map(row => ({ ...row, referenceSupport: undefined })), '').size).toBe(0)
+  expect(referenceDescriptionScores([a, { ...b, imageUrl: a.imageUrl }], neighbors, '').size).toBe(0)
+  expect(referenceDescriptionScores([a, { ...b, name: '다른 지갑' }], neighbors, '').size).toBe(0)
 })

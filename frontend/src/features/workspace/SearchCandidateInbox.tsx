@@ -9,6 +9,7 @@ interface Props<T> {
   latestItems: readonly T[]
   unreadCount: number
   rankChanged?: boolean
+  onApply: () => void
   itemKey: (item: T) => string
   renderItem: (item: T) => ReactNode
   gridClassName?: string
@@ -17,15 +18,17 @@ interface Props<T> {
 /** New results stay out of document flow; the dialog offers both arrivals and current rank. */
 const PAGE_SIZE = 24
 
-export function SearchCandidateInbox<T>({ title, addedItems, latestItems, unreadCount, rankChanged, itemKey, renderItem,
+export function SearchCandidateInbox<T>({ title, addedItems, latestItems, unreadCount, rankChanged, onApply, itemKey, renderItem,
   gridClassName = 'gallery-result-grid' }: Props<T>) {
   const id = useId()
   const [open, setOpen] = useState(false)
+  const [applied, setApplied] = useState(false)
   const [tab, setTab] = useState<Tab>('new')
   const [page, setPage] = useState(1)
   const visibleItems = tab === 'new' ? addedItems : latestItems
   const pages = Math.max(1, Math.ceil(visibleItems.length / PAGE_SIZE))
   const currentPage = Math.min(page, pages)
+  const hasChanges = addedItems.length > 0 || !!rankChanged
   const ranks = open && tab === 'new' ? new Map(latestItems.map((item, index) => [itemKey(item), index + 1])) : null
   const label = unreadCount > 0 ? `새 후보 ${unreadCount.toLocaleString('ko-KR')}건`
     : addedItems.length > 0 ? '추가 후보 확인' : '최신 순위 보기'
@@ -33,12 +36,12 @@ export function SearchCandidateInbox<T>({ title, addedItems, latestItems, unread
   function selectTab(value: Tab) { setTab(value); setPage(1) }
 
   return <>
-    {addedItems.length > 0 || rankChanged
+    {hasChanges || open || applied
       ? <button type="button" className="search-candidate-inbox__trigger" aria-haspopup="dialog"
-        aria-expanded={open} onClick={() => { selectTab(addedItems.length ? 'new' : 'latest'); setOpen(true) }}>{label}</button>
+        aria-expanded={open} onClick={event => { event.currentTarget.focus({ preventScroll: true }); selectTab(addedItems.length ? 'new' : 'latest'); setOpen(true) }}>{label}</button>
       : <span className="search-candidate-inbox__slot" aria-hidden="true" />}
     <Modal open={open} title={title} focusKey={id} className="search-candidate-inbox" onClose={() => setOpen(false)}>
-      <p className="search-candidate-inbox__intro">새 후보와 최신 순위를 여기서 확인할 수 있어요. 결과 화면의 카드 순서는 유지됩니다.</p>
+      <p className="search-candidate-inbox__intro">결과를 반영하면 이 목록의 새 후보와 최신 순위가 검색 화면에 표시돼요.</p>
       <div className="search-candidate-inbox__tabs" role="group" aria-label={title}>
         <button type="button" aria-pressed={tab === 'new'} aria-controls={id + '-panel'}
           onClick={() => selectTab('new')}>새 후보 {addedItems.length.toLocaleString('ko-KR')}</button>
@@ -57,11 +60,15 @@ export function SearchCandidateInbox<T>({ title, addedItems, latestItems, unread
           </div>
           : <p className="search-candidate-inbox__empty">새 후보가 아직 없어요.</p>}
       </div>
-      {pages > 1 && <div className="search-candidate-inbox__pages" aria-label="후보함 페이지" role="group">
+      <div className="search-candidate-inbox__footer">
+        {pages > 1 && <div className="search-candidate-inbox__pages" aria-label="후보함 페이지" role="group">
         <button className="button button--secondary" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>이전</button>
         <span role="status">{currentPage} / {pages}</span>
         <button className="button button--secondary" type="button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>다음</button>
-      </div>}
+        </div>}
+        <button type="button" className="button button--primary search-candidate-inbox__apply" disabled={!hasChanges}
+          onClick={() => { onApply(); setApplied(true); setOpen(false) }}>검색 결과 반영하기</button>
+      </div>
     </Modal>
   </>
 }

@@ -14,7 +14,8 @@ import { criteriaFromPlan, criteriaLabels, criteriaToHints, EMPTY_SEARCH_CRITERI
 import { PUBLIC_AUTO_ROUNDS, publicDatePriority, publicSearchPosition } from '../search/public-search-work'
 import { SearchMotion, SearchWaitStopped, type SearchProgressMetric } from '../motion/SearchMotion'
 import { useSearchRankProtection } from '../motion/useSearchNavigation'
-import { captureResultAnchor, type ResultAnchor } from '../motion/loading-exit'
+import { captureResultAnchor, firstRenderedResult, scrollToFirstResult, type ResultAnchor } from '../motion/loading-exit'
+import { useReducedMotion } from '../motion/useReducedMotion'
 import { compareDirectCandidates, mergeDirectCandidates, watchDirectBrowseJob } from '../search/direct-browse-job'
 import { useDirectBasicSearch } from './useDirectBasicSearch'
 import { EmptyState, FoundCard, PageHeading, Pagination, RetryButton } from './components'
@@ -32,7 +33,7 @@ import '../../styles/direct-search.css'
 
 const API_ROWS = 40
 const JOB_STORAGE_KEY = 'geugeo-eodi:direct-browse-job'
-const SEARCH_POLICY = 5
+const SEARCH_POLICY = 6
 const VIEW_STORAGE_KEY = 'geugeo-eodi:direct-result-view'
 // 상세 페이지 갔다가 돌아오면 마지막으로 본 검색 결과를 그대로 되살린다.
 const LAST_SEARCH_KEY = 'geugeo-eodi:direct-last-search'
@@ -226,7 +227,9 @@ export default function DirectSearchPage() {
   const [stopped, setStopped] = useState(restored?.stopped ?? false)
   const [basicAttempt, setBasicAttempt] = useState(restored?.basicAttempt ?? 0)
   const [localBasicRetry, setLocalBasicRetry] = useState(false)
+  const controls = useRef<HTMLDivElement>(null)
   const results = useRef<HTMLDivElement>(null)
+  const reducedMotion = useReducedMotion()
   const resultAnchor = useRef<ResultAnchor | undefined>(undefined)
   const frameAnchor = useRef<ResultAnchor | undefined>(undefined)
   const protectedView = useRef(Boolean(restored?.viewOrder))
@@ -649,7 +652,7 @@ export default function DirectSearchPage() {
   }, [live.raw, page, viewOrder])
   const readCardIds = useResultCardReadIds()
   const liveCandidates = useMemo(() => live.raw.map(item => toCandidate(item)), [live.raw])
-  const addedLiveCandidates = liveCandidates.filter(item => candidateUpdates.isAdded(item.id))
+  const addedLiveCandidates = liveCandidates.filter(item => candidateUpdates.isPending(item.id))
   const rankChanged = !!keyword && live.raw.length > 0 && viewOrder.length > 0
     && (live.raw.length !== viewOrder.length || live.raw.some((item, index) => item.id !== viewOrder[index]))
   const unreadLiveCandidateCount = addedLiveCandidates.filter(item => !readCardIds.has('found:' + item.id)).length
@@ -742,6 +745,17 @@ export default function DirectSearchPage() {
     const retained = { ...live, loading: false, nextRoundPending: false }
     updateView(retained)
     saveSearchView(retained, true)
+  }
+
+  function viewFirstResult() {
+    const surface = results.current
+    if (!surface) return
+    const card = firstRenderedResult(surface, { includeReview: false, includePassive: true })
+    if (!card) return
+    const clearance = (controls.current?.getBoundingClientRect().height ?? 0) + 16
+    surface.style.setProperty('--search-scroll-top', clearance + 'px')
+    card.focus({ preventScroll: true })
+    scrollToFirstResult(surface, card, reducedMotion)
   }
 
   function goToPage(next: number) {
@@ -857,10 +871,15 @@ export default function DirectSearchPage() {
     restoreAiRef.current = null
     restoreSearchRef.current = null
     continuationRef.current = null
+    manualContinuation.current = false
+    photoRetry.current = false
+    answeredRef.current = []
+    setAnsweredQuestions([])
     clearVisibleSearch()
     setInput('')
     setKeyword('')
     setParams(new URLSearchParams(), { replace: true })
+    setReloadToken(token => token + 1)
   }
 
   function renderResultCard(item: ReturnType<typeof toCandidate>, added: boolean) {
@@ -874,7 +893,7 @@ export default function DirectSearchPage() {
 
   return <main id="main-content" className="content-workspace direct-search">
     <PageHeading title="직접 찾기" />
-    <div className="direct-search__controls">
+    <div className="direct-search__controls" ref={controls}>
       <form className="direct-search__form" role="search" onSubmit={event => submitSearch(event, selectedMode)}>
         <fieldset className="direct-search__modes">
           <legend className="visually-hidden">검색 방식</legend>
@@ -906,7 +925,7 @@ export default function DirectSearchPage() {
           ? 'Enter를 누르면 공개 사진과 설명에서 단서를 찾아요.'
           : 'Enter를 누르면 검색어가 포함된 공개 정보를 찾아요.'}</p>
       </form>
-      <div className="direct-search__filters"><LostResultFilters compact colorOptions={colorOptions} showDirection={false} customDropdowns /></div>
+      <div className="direct-search__filters"><LostResultFilters compact colorOptions={colorOptions} showDirection={false} customDropdowns onReset={showAll} /></div>
     </div>
     {isAiSearch && publicFact && !stopped && restoreSearchRef.current !== resultSignature && <AutomaticPublicKnowledge key={knowledgeScope} prepared={publicFact}
       query={keyword} ready={!!live.raw.length || (!live.loading && !preparing)} filters={{ ...filters }} candidates={live.raw}
@@ -919,7 +938,8 @@ export default function DirectSearchPage() {
         && (restoredSearchSignature !== resultSignature || basicAttempt !== restored?.basicAttempt && basicAttempt !== 0)
         ? JSON.stringify(['direct', scope, resultSignature, basicAttempt]) : undefined}
       continuing={continuationRef.current === resultSignature || basicOnlyRetry || !!resumeSnapshot.current && hasCandidates}
-      partial={live.raw.length > 0} progress={searchProgress} results={results} anchor={resultAnchor} onStop={stopWaiting} />
+      partial={live.raw.length > 0} progress={searchProgress} results={results} anchor={resultAnchor} onStop={stopWaiting}
+      onViewFirst={items.length || (isAiSearch && basic.items.length) ? viewFirstResult : undefined} />
     <div ref={results} className="direct-search__results" onFocus={event => {
       if (event.target instanceof Element && event.target.closest('a.found-card')) protect()
     }} onPointerDown={event => {
@@ -933,7 +953,7 @@ export default function DirectSearchPage() {
           {pages > 1 && <Pagination page={page} pages={pages} onChange={goToPage} inputId="direct-page-jump-top" position="top" />}
           <div className="direct-search__summary">
             <p className="direct-search__count" role="status">{keyword ? mode === 'ai' ? 'AI 검색 결과 ' : '일반 검색 결과 ' : live.scanLimitReached ? '확인한 목록 ' : '전체 목록 '}{live.total.toLocaleString('ko-KR')}건
-              {pages > 1 && ` · ${page}페이지`}{live.loading && ' · 검색 중'}</p>
+              {pages > 1 && ` · ${page}페이지`}</p>
             <details className="direct-search__details" key={resultSignature}>
               <summary>검색 정보</summary>
               <p className="direct-search__scope">{copy.publicScope} · {live.scanned.toLocaleString('ko-KR')}건 조회
@@ -951,6 +971,13 @@ export default function DirectSearchPage() {
             <SearchCandidateInbox key={knowledgeScope} title={mode === 'ai' ? 'AI 검색 새 후보' : '일반 검색 새 후보'}
               addedItems={addedLiveCandidates} latestItems={liveCandidates} unreadCount={unreadLiveCandidateCount}
               rankChanged={rankChanged} itemKey={item => item.id}
+              onApply={() => {
+                const order = live.raw.map(item => item.id)
+                currentOrder.current = order
+                setViewOrder(order)
+                candidateUpdates.applyLatest(liveCandidates.map(item => item.id))
+                saveSearchView(live, stopped)
+              }}
               gridClassName="gallery-result-grid direct-search__grid"
               renderItem={item => renderResultCard(item, candidateUpdates.isAdded(item.id))} />
           </div>

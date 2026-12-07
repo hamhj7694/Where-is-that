@@ -45,6 +45,7 @@ interface Props extends ValuableProps {
   onCommitGallerySearch: (id: string | null, draft: SearchDraft) => void
   onCommitLostSearch: (id: string | null, draft: SearchDraft, autoRankConsent?: boolean) => void
   lostReference: LostReferenceRun | null
+  lostResultPhotos: (Pick<SearchDraft, 'photos' | 'photoViews'> & { recordId: string }) | null
   onUsePublicClues: (query: string) => void
   onOpenGallery: () => void
   onAddGallery: GalleryImportHandler
@@ -118,6 +119,7 @@ export default function WorkspaceRouter(props: Props) {
   const lost = { draft: record?.draft ?? props.drafts.lost, onEdit, fromHistory: !!record }
   const lostActions: LostSearchActions = {
     referenceRun: props.lostReference?.recordId === record?.id ? props.lostReference : null,
+    referencePhotos: props.lostResultPhotos?.recordId === record?.id ? props.lostResultPhotos : null,
     autoRankContext: !!record && props.autoRankRecordId === record.id,
     onConsumeAutoRankConsent: () => { if (record) props.onConsumeAiRankConsent(record.id) },
     assistant: record?.mode === 'lost' ? resolveLostAssistant(props.records, record).assistant : undefined,

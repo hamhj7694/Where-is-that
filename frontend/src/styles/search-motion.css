@@ -86,6 +86,9 @@ html[data-mot-anchor] { overflow-anchor: none; }
 .mot-progress__counts > span { white-space: nowrap; }
 .mot-scene__actions { position: absolute; z-index: 2; inset: 16px 16px auto auto; }
 .mot-scene__actions .button { min-height: 44px; }
+.mot-scene--direct .mot-scene__caption, .mot-scene--direct .mot-scene__progress { inset-inline-end: 228px; }
+.mot-scene--direct .mot-scene__actions { display: flex; gap: 8px; }
+.mot-scene--direct .mot-scene__actions .button { white-space: nowrap; }
 .mot-search-stopped { padding-block: 16px; }
 .mot-search-stopped .button { margin-top: 8px; }
 
@@ -99,6 +102,10 @@ html[data-mot-anchor] { overflow-anchor: none; }
   .mot-scene--compact { height: 158px; }
   .mot-scene--compact .mot-scene__caption { inset-inline: 16px 130px; }
   .mot-scene--compact .mot-scene__progress { inset-block-start: 70px; }
+  .mot-scene--direct { height: 176px; }
+  .mot-scene--direct .mot-scene__caption, .mot-scene--direct .mot-scene__progress { inset-inline-end: 16px; }
+  .mot-scene--direct .mot-scene__progress { inset-block-start: 56px; }
+  .mot-scene--direct .mot-scene__actions { inset: auto 16px 12px auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mot-scene, .mot-scene__landscape { transition: none; }

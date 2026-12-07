@@ -38,8 +38,9 @@ export default function DirectBasicResults({ items, latestItems, loading, failed
     const item = byId.get(id)
     return item ? [item] : []
   })
-  const addedItems = latestItems.filter(item => candidateUpdates.isAdded(foundCandidateId(item)))
-  const rankChanged = candidateUpdates.baselineReady && latestItems.some((item, index) => foundCandidateId(item) !== displayIds[index])
+  const addedItems = latestItems.filter(item => candidateUpdates.isPending(foundCandidateId(item)))
+  const rankChanged = candidateUpdates.baselineReady && (displayIds.length !== latestItems.length
+    || latestItems.some((item, index) => foundCandidateId(item) !== displayIds[index]))
   const readIds = useResultCardReadIds()
   const unreadAddedCount = addedItems.filter(item => !readIds.has('found:' + foundCandidateId(item))).length
   const pages = Math.ceil(displayedItems.length / BASIC_RESULTS_PAGE_SIZE)
@@ -61,14 +62,14 @@ export default function DirectBasicResults({ items, latestItems, loading, failed
         {fallback && `‘${fallback}’ · `}
         {items.length > 0 || (!loading && !failed && !stopped) ? resultCount : null}
         {failed ? (items.length ? ' · 일부 결과만 확인했어요.' : '불러오지 못했어요.')
-          : partial ? ' · 일부 출처 조회 실패' : loading && !stopped ? (items.length ? ' · 계속 찾는 중' : '검색 중…') : null}
+          : partial ? ' · 일부 출처 조회 실패' : null}
       </span>
       <span className="direct-basic-results__retry-slot">{failed && !stopped
         ? <RetryButton label="일반 검색 다시 시도" onClick={retry} />
         : <span aria-hidden="true" />}</span>
     <div className="direct-basic-results__actions">
       <SearchCandidateInbox key={viewKey} title="일반 검색 새 후보" addedItems={addedItems} latestItems={latestItems} unreadCount={unreadAddedCount}
-        rankChanged={rankChanged} itemKey={foundCandidateId}
+        rankChanged={rankChanged} onApply={() => candidateUpdates.applyLatest(latestItems.map(foundCandidateId))} itemKey={foundCandidateId}
         gridClassName="gallery-result-grid direct-search__grid direct-basic-results__grid"
         renderItem={item => renderCard(toCandidate(item), candidateUpdates.isAdded(foundCandidateId(item)))} />
       {displayedItems.length > MOBILE_PREVIEW_COUNT ? <button type="button"

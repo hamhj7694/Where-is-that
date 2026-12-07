@@ -15,6 +15,7 @@ import { galleryRankSignature, uniqueGalleryItems, type GalleryAssistantState } 
 import { copy } from './features/search/copy'
 import { appendGallery, collectGallery, getReferencePhotos, getReferencePhotoViews, isImageFile, MAX_LOST_REFERENCE_PHOTOS, publicSearchDraft, snapshotSearchDraft, validateSearch, type GallerySource, type ReferencePhotoView, type SearchDraft, type SearchMode } from './features/search/model'
 import { canUseLostReferenceSearch, LOST_REFERENCE_UNAVAILABLE, LostReferenceRun } from './features/search/lost-reference-run'
+import { isLostReferenceResultPath } from './features/search/lost-result-model'
 import { loadGallery, saveGallery } from './features/search/gallery-store'
 import { prepareGallerySelection } from './features/search/gallery-deduplication'
 import type { GalleryImportOptions, GalleryImportResult } from './features/search/useGalleryImport'
@@ -41,6 +42,7 @@ const LAST_SEARCH_PATH_KEY = 'geugeo-eodi:last-search-path'
 const LAST_DIRECT_SEARCH_PATH_KEY = 'geugeo-eodi:last-direct-search-path'
 type Overlay = 'menu' | 'account-menu' | 'logout' | 'disconnect' | null
 type AccountSnapshot = { userId: number }
+type LostResultPhotos = { recordId: string; scope: BrowserScope; photos: File[]; photoViews: ReferencePhotoView[] }
 
 function readLastSearchPath(): '/gallery' | '/lost-found' {
   try { return window.localStorage.getItem(LAST_SEARCH_PATH_KEY) === '/lost-found' ? '/lost-found' : '/gallery' } catch { return '/gallery' }
@@ -111,11 +113,12 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
   const [lastSearchPath, setLastSearchPath] = useState<'/gallery' | '/lost-found'>(readLastSearchPath)
   const [lastDirectSearchPath, setLastDirectSearchPath] = useState(() => readLastDirectSearchPath(scope))
   const isHome = pathname === '/'
-  const isInputPage = pathname === '/gallery' || pathname === '/lost-found'
+  const isInputPage = pathname.replace(/\/+$/, '') === modePaths[mode]
   // 상세 페이지가 직접 찾기에서 열렸으면 헤더도 직접 찾기 흐름으로 표시한다.
   const fromDirectSearch = new URLSearchParams(search).get('back')?.startsWith('/direct-search') ?? false
   const [drafts, setDrafts] = useState<Record<SearchMode, SearchDraft>>({ gallery: { query: '', photo: null }, lost: { query: '', photo: null } })
   const lostReference = useRef<LostReferenceRun | null>(null)
+  const [lostResultPhotos, setLostResultPhotos] = useState<LostResultPhotos | null>(null)
   const currentBoundary = useRef({ scope, locationKey })
   const [errors, setErrors] = useState<Record<SearchMode, string>>({ gallery: '', lost: '' })
   const [storedGallery, setStoredGallery] = useState<GallerySource | null | undefined>(undefined)
@@ -171,6 +174,8 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     }
     if (changedScope) setDrafts(previous => getReferencePhotos(previous.lost).length
       ? { ...previous, lost: publicSearchDraft(previous.lost) } : previous)
+    setLostResultPhotos(previous => previous && previous.scope === scope
+      && isLostReferenceResultPath(pathname, search, previous.recordId) ? previous : null)
   }, [locationKey, pathname, scope, search])
   useEffect(() => () => lostReference.current?.release(), [])
 
@@ -320,7 +325,16 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
   function deleteRecord(id: string) {
     clearGalleryRankSnapshot(id)
     clearLostResultsSnapshot('record:' + id)
+    setLostResultPhotos(previous => previous?.recordId === id ? null : previous)
     browserHistory.setRecords(previous => removeSearchRecord(previous, id))
+  }
+
+  function prepareLostReference(recordId: string, nextDraft: SearchDraft, photos: File[]) {
+    lostReference.current?.release()
+    lostReference.current = photos.length && scope ? new LostReferenceRun(recordId, scope, locationKey, photos) : null
+    setLostResultPhotos(photos.length && scope
+      ? { recordId, scope, photos: [...photos], photoViews: getReferencePhotoViews(nextDraft) }
+      : null)
   }
 
   function changeDraft(patch: Partial<SearchDraft>) {
@@ -372,8 +386,7 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     }
     const savedDraft = mode === 'lost' ? publicSearchDraft({ ...nextDraft, referenceSearch: !!referenceFiles.length }) : snapshotSearchDraft(mode, nextDraft)
     const record = createSearchRecord(mode, savedDraft, gallery)
-    lostReference.current?.release()
-    lostReference.current = referenceFiles.length && scope ? new LostReferenceRun(record.id, scope, locationKey, referenceFiles) : null
+    prepareLostReference(record.id, nextDraft, referenceFiles)
     searchSubmitted.current = true
     browserHistory.setRecords(previous => [record, ...previous])
     setAutoRankRecordId(mode === 'lost' && (authorizeContextRank || referenceFiles.length) ? record.id : null)
@@ -425,15 +438,13 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     let recordId = id
     if (id) {
       clearLostResultsSnapshot('record:' + id)
-      lostReference.current?.release()
-      lostReference.current = referenceFiles.length && scope ? new LostReferenceRun(id, scope, locationKey, referenceFiles) : null
+      prepareLostReference(id, nextDraft, referenceFiles)
       updateRecord(id, previous => overwriteLostSearch(previous, id, savedDraft))
     }
     else {
       const next = createSearchRecord('lost', savedDraft, null)
       recordId = next.id
-      lostReference.current?.release()
-      lostReference.current = referenceFiles.length && scope ? new LostReferenceRun(next.id, scope, locationKey, referenceFiles) : null
+      prepareLostReference(next.id, nextDraft, referenceFiles)
       browserHistory.setRecords(previous => [next, ...previous]); navigate(recordPath(next))
     }
     setDrafts(previous => ({ ...previous, lost: savedDraft }))
@@ -570,6 +581,7 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
       : <WorkspaceRouter gallery={gallery} galleryReady={galleryLoaded} historyReady={historyReady} authReady={ready} accountLoading={accountLoading} accountLoadError={accountLoadError} onRetryAccountLoad={retryAccountLoad} drafts={{ gallery: drafts.gallery, lost: publicSearchDraft(drafts.lost) }} records={records} autoRankRecordId={autoRankRecordId} galleryRankSeed={galleryRankSeed} galleryScope={scope} onSaveGalleryResult={saveGalleryResult} onConsumeAiRankConsent={recordId => setAutoRankRecordId(current => current === recordId ? null : current)} onDeleteRecord={deleteRecord} onEditRecord={record => { setDrafts(previous => ({ ...previous, [record.mode]: snapshotSearchDraft(record.mode, record.draft) })); navigate(modePaths[record.mode]) }} session={session} items={items} onOpenGallery={openGallery} onAddGallery={addGallery} onDisconnect={disconnectGallery}
         onAssistantChange={(id, patch) => updateRecord(id, previous => updateSearchAssistant(previous, id, patch))} onRefineRecord={(parent, assistant) => parent.mode === 'lost' ? refineLostSearch(parent, assistant) : refineGallerySearch(parent, assistant)}
         onCommitGallerySearch={commitGallerySearch} onCommitLostSearch={commitLostSearch} lostReference={lostReference.current?.scope === scope ? lostReference.current : null}
+        lostResultPhotos={lostResultPhotos?.scope === scope ? lostResultPhotos : null}
         onUsePublicClues={query => { setDrafts(previous => ({ ...previous, lost: { query, photo: null } })); setErrors(previous => ({ ...previous, lost: '' })); navigate('/lost-found') }}
         onLogout={openLogout} onSave={saveValuable}
         onDelete={removeValuable} onView={markValuableViewed} onTransfer={transferPhoto} />}

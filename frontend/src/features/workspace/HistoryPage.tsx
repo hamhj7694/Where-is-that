@@ -98,11 +98,9 @@ export default function HistoryPage({ records, onDeleteRecord, session }: { reco
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [pendingBookmark, setPendingBookmark] = useState<BookmarkView | null>(null)
   const [message, setMessage] = useState('')
-  const [deleteConfirmation, setDeleteConfirmation] = useState('')
-  const deleteConfirmationInput = useRef<HTMLInputElement>(null)
+  const cancelDeleteButton = useRef<HTMLButtonElement>(null)
   const warningId = useId()
   const bookmarkWarningId = useId()
-  const confirmationId = useId()
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>())
   const startLinks = useRef(new Map<string, HTMLAnchorElement>())
   const bookmarkButtons = useRef(new Map<string, HTMLButtonElement>())
@@ -111,14 +109,13 @@ export default function HistoryPage({ records, onDeleteRecord, session }: { reco
   const bookmarks = useBookmarks(scope)
 
   function confirmDelete() {
-    if (!pending || deleteConfirmation !== '삭제') return
+    if (!pending) return
     const sameSection = records.filter(record => record.mode === pending.mode)
     const index = sameSection.findIndex(record => record.id === pending.id)
     const next = sameSection[index + 1] ?? sameSection[index - 1]
     const mode = pending.mode
     onDeleteRecord(pending.id)
     setPendingId(null)
-    setDeleteConfirmation('')
     setMessage('기록을 삭제했어요.')
     requestAnimationFrame(() => {
       const nextButton = next ? deleteButtons.current.get(next.id) : null
@@ -141,12 +138,12 @@ export default function HistoryPage({ records, onDeleteRecord, session }: { reco
     requestAnimationFrame(() => bookmarkButtons.current.get(entry.id)?.focus())
   }
   const sections = [
-    { mode: 'gallery', title: '갤러리에서 찾은 사진', to: '/gallery', cta: '갤러리에서 찾으러 가기', empty: '아직 갤러리에서 찾은 기록이 없어요' },
     { mode: 'lost', title: '찾은 분실물', to: '/lost-found', cta: '다른 분실물 찾으러 가기', empty: '아직 분실물을 찾은 기록이 없어요' },
+    { mode: 'gallery', title: '갤러리에서 찾은 사진', to: '/gallery', cta: '갤러리에서 찾으러 가기', empty: '아직 갤러리에서 찾은 기록이 없어요' },
   ] as const
   const bookmarkSections = [
-    { kind: 'gallery' as const, id: 'history-bookmark-gallery', title: '갤러리에서 북마크한 사진', empty: '아직 북마크한 사진이 없어요' },
     { kind: 'lost' as const, id: 'history-bookmark-lost', title: '북마크한 분실물', empty: '아직 북마크한 분실물이 없어요' },
+    { kind: 'gallery' as const, id: 'history-bookmark-gallery', title: '갤러리에서 북마크한 사진', empty: '아직 북마크한 사진이 없어요' },
   ] as const
   return <main id="main-content" className="content-workspace history-workspace">
     <PageHeading title="찾은 기록" description="검색 내용과 결과를 다시 볼 수 있어요." />
@@ -158,18 +155,17 @@ export default function HistoryPage({ records, onDeleteRecord, session }: { reco
       const items = records.filter(record => record.mode === section.mode)
       return <HistorySection key={section.mode} id={'history-' + section.mode} title={section.title} icon={section.mode === 'gallery' ? Images : Search} items={items} empty={section.empty}
         action={<Link ref={node => { if (node) startLinks.current.set(section.mode, node); else startLinks.current.delete(section.mode) }} to={section.to} className="button button--secondary history-start">{section.cta}<ArrowUpRight aria-hidden="true" /></Link>}
-        renderItem={record => <HistoryRow key={record.id} record={record} onDelete={() => { setMessage(''); setDeleteConfirmation(''); setPendingId(record.id) }} deleteRef={node => { if (node) deleteButtons.current.set(record.id, node); else deleteButtons.current.delete(record.id) }} />} />
+        renderItem={record => <HistoryRow key={record.id} record={record} onDelete={() => { setMessage(''); setPendingId(record.id) }} deleteRef={node => { if (node) deleteButtons.current.set(record.id, node); else deleteButtons.current.delete(record.id) }} />} />
     })}{bookmarkSections.map(section => {
       const items = bookmarks.filter(bookmark => bookmark.kind === section.kind)
       return <HistorySection key={section.id} id={section.id} title={section.title} icon={Bookmark} items={items}
         empty={<>{section.empty}<br />검색 결과의 상세 페이지에서 북마크하면 여기에 표시돼요.</>}
         renderItem={entry => <BookmarkRow key={entry.id} entry={entry} onRemove={() => { setMessage(''); setPendingBookmark(entry) }} onUndo={() => undoBookmarkRemoval(entry)} removeRef={node => { if (node) bookmarkButtons.current.set(entry.id, node); else bookmarkButtons.current.delete(entry.id) }} />} />
     })}</div>
-    <Modal open={!!pending} title="기록을 삭제할까요?" descriptionId={warningId} focusKey={pendingId ?? 'history-delete'} initialFocus={deleteConfirmationInput} onClose={() => { setPendingId(null); setDeleteConfirmation('') }}>
+    <Modal open={!!pending} title="기록을 삭제할까요?" descriptionId={warningId} focusKey={pendingId ?? 'history-delete'} initialFocus={cancelDeleteButton} onClose={() => setPendingId(null)}>
       {pending && <><p className="history-delete-query">{pending.draft.query || '참고 사진으로 찾기'}</p><p className="field__help">{new Date(pending.createdAt).toLocaleString('ko-KR')}</p></>}
       <p id={warningId}>삭제한 기록은 복구할 수 없어요.<br />사진 원본은 그대로 유지돼요.</p>
-      <label className="field history-delete-confirmation" htmlFor={confirmationId}><span>삭제하려면 ‘삭제’를 입력해 주세요.</span><input id={confirmationId} ref={deleteConfirmationInput} autoComplete="off" value={deleteConfirmation} onChange={event => setDeleteConfirmation(event.target.value)} /></label>
-      <div className="button-row history-delete-actions"><button type="button" className="button button--secondary" onClick={() => { setPendingId(null); setDeleteConfirmation('') }}>취소</button><button type="button" className="button button--primary" disabled={deleteConfirmation !== '삭제'} onClick={confirmDelete}>삭제</button></div>
+      <div className="button-row history-delete-actions"><button ref={cancelDeleteButton} type="button" className="button button--secondary" onClick={() => setPendingId(null)}>취소</button><button type="button" className="button button--primary" onClick={confirmDelete}>삭제</button></div>
     </Modal>
     <Modal open={!!pendingBookmark} title="북마크를 해제할까요?" descriptionId={bookmarkWarningId} focusKey={pendingBookmark?.id ?? 'bookmark-remove'} onClose={() => setPendingBookmark(null)}>
       {pendingBookmark && <><p className="history-delete-query">{pendingBookmark.title}</p><p className="field__help">{pendingBookmark.subtitle}</p></>}

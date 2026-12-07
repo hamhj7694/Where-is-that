@@ -9,6 +9,7 @@ export interface SearchEvidence {
   state: 'supported' | 'contradicted' | 'unknown' | 'pending' | 'failed' | 'not_applicable'
   basis: string
   similarity?: number
+  contrast?: number
 }
 
 export interface FoundItem {
@@ -169,7 +170,7 @@ export interface PublicSearchCoverage {
   basis: 'default' | 'explicit' | 'inferred'
   priorityFrom?: string
   priorityTo?: string
-  phase?: 'priority' | 'followup'
+  phase?: 'priority' | 'followup' | 'loss-to-present'
   followupPending?: boolean
   clipped: boolean
   dateBufferDays?: number
@@ -187,6 +188,7 @@ interface SearchPayload {
   items: FoundItem[]
   photoItems?: FoundItem[]
   contextItems?: FoundItem[]
+  referenceTextItems?: FoundItem[]
   errors: { source: string; code: string; message: string }[]
   apiKeywords?: string[]
   matched?: number
@@ -277,6 +279,7 @@ export interface LostPhotoSearchOptions {
   photoSearch: boolean
   photoCategory: string
   referenceCategory?: string
+  includeReferenceText?: boolean
   periodSearch?: boolean
   periodCursor?: PublicPeriodCursor
   fromDate?: string

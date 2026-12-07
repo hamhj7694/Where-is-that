@@ -12,6 +12,8 @@ export interface SearchCandidateUpdates {
   addedIds: string[]
   baselineReady: boolean
   isAdded: (id: string) => boolean
+  isPending: (id: string) => boolean
+  applyLatest: (ids: Iterable<string>) => void
 }
 
 const storagePrefix = 'dasichatda:search-candidate-updates:v1:'
@@ -39,7 +41,7 @@ function readSnapshot(key: string): Snapshot {
 
 /** Keep the first displayed batch stable and remember later arrivals through detail-page visits. */
 export function useAddedSearchCandidates(scope: string, candidateIds: Iterable<string>, ready: boolean,
-  initialBaselineIds?: Iterable<string>): SearchCandidateUpdates {
+  initialBaselineIds?: Iterable<string>, capture = true): SearchCandidateUpdates {
   const key = storageKey(scope)
   const incoming = [...candidateIds]
   const incomingKey = JSON.stringify(incoming)
@@ -51,7 +53,7 @@ export function useAddedSearchCandidates(scope: string, candidateIds: Iterable<s
 
   useLayoutEffect(() => {
     const current = snapshotRef.current?.key === key ? snapshotRef.current : readSnapshot(key)
-    if (!ready) {
+    if (!ready || (!current.baselineReady && !capture)) {
       snapshotRef.current = current
       if (snapshot.key !== key) setSnapshot(current)
       return
@@ -59,7 +61,7 @@ export function useAddedSearchCandidates(scope: string, candidateIds: Iterable<s
 
     const baselineIds = current.baselineReady ? current.baselineIds : (seededBaseline ?? incoming)
     const baseline = new Set(baselineIds)
-    const added = new Set(current.addedIds.filter(id => !baseline.has(id)))
+    const added = new Set(current.addedIds)
     for (const id of incoming) if (!baseline.has(id)) added.add(id)
     const next = { key, baselineIds, addedIds: [...added], baselineReady: true }
     snapshotRef.current = next
@@ -67,9 +69,16 @@ export function useAddedSearchCandidates(scope: string, candidateIds: Iterable<s
       try { sessionStorage.setItem(key, JSON.stringify(next)) } catch { /* Session storage is optional. */ }
       setSnapshot(next)
     } else if (snapshot.key !== key) setSnapshot(next)
-  }, [incomingKey, key, ready, seededBaselineKey, snapshot.key])
+  }, [capture, incomingKey, key, ready, seededBaselineKey, snapshot.key])
 
   const added = new Set(active.addedIds)
+  const baseline = new Set(active.baselineIds)
+  function applyLatest(ids: Iterable<string>) {
+    const next = { ...active, baselineIds: [...new Set(ids)], baselineReady: true }
+    snapshotRef.current = next
+    try { sessionStorage.setItem(key, JSON.stringify(next)) } catch { /* Session storage is optional. */ }
+    setSnapshot(next)
+  }
   return { baselineIds: active.baselineIds, addedIds: active.addedIds, baselineReady: active.baselineReady,
-    isAdded: id => added.has(id) }
+    isAdded: id => added.has(id), isPending: id => added.has(id) && !baseline.has(id), applyLatest }
 }

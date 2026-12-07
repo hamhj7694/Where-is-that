@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>그거어디? — AI 파이프라인 확인실</title>
+<title>다시찾다. — 검색 파이프라인 확인실</title>
 <style>
   :root{
     --bg:#0e1420; --panel:#151e2d; --panel2:#1b2638; --line:#2a3a52;
@@ -25,6 +25,10 @@
   p.lead{color:var(--sub);margin:0 0 18px}
   .table-scroll{overflow:auto;margin-bottom:12px}
   .page{display:none}.page.on{display:block}
+  .comparison-note{margin:0 0 1rem}
+  #current-search li{margin-bottom:.5em}
+  #current-search button{cursor:pointer}
+  #contract-status{display:block;min-height:1.5em;margin-top:.5em}
   .grid{display:grid;gap:12px}.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:repeat(2,1fr)}
   @media(max-width:1100px){.g3,.g2{grid-template-columns:1fr}}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px}
@@ -191,9 +195,10 @@
 <div class="layout">
 <nav>
   <h1>AI 파이프라인 확인실</h1>
-  <div class="small">그거어디? · 로컬 개발용</div>
-  <div class="group">시작</div>
-  <button data-go="home" class="on">0. 전체 기술 스택</button>
+  <div class="small">다시찾다. · 개발용 문서</div>
+  <button data-go="current-search" class="on">현재 분실물 검색</button>
+  <div class="group">이전 설계와 검수 기록</div>
+  <button data-go="home">0. 전체 기술 스택</button>
   <button data-go="flow-map">0-1. 노드 흐름 지도</button>
   <button data-go="tests">테스트</button>
 
@@ -230,8 +235,52 @@
 </nav>
 
 <main>
+<p id="historical-note" class="comparison-note" hidden>이전 설계·검수 기록입니다. 현재 검색 경로는 <a href="#current-search">현재 분실물 검색</a>에서 확인하세요.</p>
+<section class="page on" id="current-search">
+  <h2>현재 분실물 검색</h2>
+  <p class="lead">2026-12-04 확인 · 실제 검색 화면과 개발용 점검 문서는 주소가 다릅니다.</p>
+  <section class="banner" aria-labelledby="acceptance-goal">
+    <h3 id="acceptance-goal">진행 중인 목표</h3>
+    <p><a href="http://127.0.0.1:5211/lost-found">5211 분실물 찾기</a>에서 글만, 사진만, 글과 사진을 함께 넣어 각각 추천·설명·사진 결과를 검증합니다. 5211은 실제 공개 API를 사용하며, 고정된 목록으로 반복하는 검수는 5212에서 진행합니다. 관련 후보가 있는 자료로 첫 관련 카드, 최종 순위, 종료 시점과 사진 실패 사유를 기록합니다. 근거가 부족한 경우의 빈 상태도 확인합니다.</p>
+    <p>구버전 비교와 원본 사진 우선 분석을 유지합니다. Sentence-BERT를 이용한 재정렬은 세 입력 경로의 검수를 마친 뒤 검토합니다.</p>
+  </section>
+  <div class="grid g2">
+    <section class="card"><h3>구버전 · 그거어디?</h3>
+      <p>웹 5192 → 백엔드 8091 · 커밋 <code>ef0e40b</code></p>
+      <p><a href="http://127.0.0.1:5192/lost-found">구버전에서 검색</a> · <a href="http://127.0.0.1:8091/pipeline#lost-visual">구버전 사진 비교 설계 보기</a></p>
+    </section>
+    <section class="card"><h3>최신판 · 다시찾다.</h3>
+      <p>웹 5179 → 백엔드 8000 · 참고 사진은 기기 내에서 비교합니다.</p>
+      <p><a href="http://127.0.0.1:5179/lost-found">최신판에서 검색</a> · <a href="/openapi.json">이 서버의 API 명세 보기</a></p>
+    </section>
+  </div>
+  <h3>무엇을 입력했을 때 어떤 비교가 실행되는가</h3>
+  <ul>
+    <li><b>글만 입력</b> · 등록명, 분류, 설명에서 단서를 찾습니다. 공개 사진은 글에 담긴 특징과 원본 전체를 OpenCLIP으로 먼저 비교합니다. 물품을 특정할 수 있고 원본 판정이 애매한 일부 후보만 YOLOE로 물체 영역을 다시 확인합니다. 원본 점수는 먼저 표시할 수 있습니다.</li>
+    <li><b>사진만 입력</b> · 기기에서 참고 사진으로 품목 단서를 추정해 공개 후보를 수집하고 공개 사진과 비교합니다. 5179는 기기 내 5181, 브라우저 분석판 5185는 TinyCLIP 경로를 씁니다. 이미지에서 얻은 단서만으로는 설명 채널이 비어 있을 수 있습니다.</li>
+    <li><b>글과 사진 입력</b> · 명시한 조건, 등록 설명과 사진 비교 근거를 함께 사용합니다. 참고 사진 및 공개 사진의 접근 여부, 결과에 실제 사용된 근거를 각각 확인해야 합니다.</li>
+  </ul>
+  <h3>세 채널에서 후보 수가 다른 이유</h3>
+  <p>추천은 여러 근거를 모으고, 설명은 등록 내용, 사진은 시각적 근거로 순위를 매깁니다. 목록에서 수집한 기록 수, 사진이 있는 기록 수, 비교 완료 수, 일치 기준을 통과한 카드 수는 각각 다릅니다. 첫 화면은 일부 카드를 고정해 보여주므로 새 후보와 더 보기에서도 최종 순위를 확인하세요.</p>
+  <p>사진이 없는 기록과 비교 실패를 구분합니다. 원본 사진 비교를 끝낸 후보는 선택적 추가 분석이 실패해도 원본 점수를 유지합니다.</p>
+  <p>참고 사진을 넣은 검색에서는 첫 줄에 자리가 있으면 유사도 점수가 있는 다른 사진도 ‘일치 미확인’으로 표시합니다. 더 많은 사진은 ‘비교한 다른 사진 · 유사도순’에서 펼쳐 봅니다. 동점은 기존 등록 단서 순서를 따릅니다.</p>
+  <h3>5211 공개 사진 카드 검수</h3>
+  <p>글 검색에서 수집한 사진 169장 중 153장을 비교했고, 사진 카드 네 장이 표시됐습니다. 남은 16장은 읽기 실패 14장, 원본 없음 1장, 이미지 형식 오류 1장이었습니다. 중단한 기록은 수집한 사진부터 이어서 비교할 수 있습니다.</p>
+  <p>공개 핸드백 사진과 글을 함께 넣자 같은 관리번호가 세 영역의 첫 카드로 나왔습니다. 사진만 넣은 첫 조회 200건에는 그 기록이 없었습니다. 두 실검색은 첫 목록 요청으로 범위를 제한했습니다. 아래 검수 기록에 비교 범위와 첫 카드 시간을 남겼습니다.</p>
+  <h3>참고 사진이 있는 검색의 사진 순위</h3>
+  <p>사진 영역은 참고 사진과 공개 사진을 직접 비교한 점수 순으로 표시합니다. 등록 색상과 입력한 색상이 달라도 사진이 충분히 비슷하면 카드를 볼 수 있습니다. 사진 카드를 직접 탐색하면 그 위치를 유지하고, 이후 들어온 후보는 더 보기에서 최신 순위로 확인할 수 있습니다.</p>
+  <p>샤오미 휴대폰은 실제 첫 목록 응답에서 사진만 넣었을 때 9.3초, 사진과 브랜드를 넣었을 때 14.1초에 사진 1위로 보였습니다. 고정 공개 후보에서는 파랑·청록·남색·검정과 카메라 배치 표현에서도 해당 사진이 1위였습니다. 자세한 수집 범위와 비교 실패 수는 아래 검수 기록에서 확인할 수 있습니다.</p>
+  <h3>분실물 검색의 첫 카드와 최종 순위</h3>
+  <p>같은 12건으로 확인한 첫 사진 카드 표시 시간은 구버전 0.84~0.86초, 최신판 수정 전 2.47~2.48초, 수정 후 0.88~0.89초였다. 첫 카드는 등록 설명으로 먼저 보여 주며 사진 비교가 끝나면 그 결과를 표시한다.</p>
+  <p>저장된 공개 기간 목록에서 ‘구찌 가방’을 다시 검색해 추천과 설명에 구찌 클러치백가방과 구찌가방이 나오는 것을 확인했다. 사진 198장 중 176장을 비교했고 나머지 22장은 읽지 못했다. 현재 운영 목록을 대상으로 한 호출 결과와 사진만으로 브랜드를 판별하는 정확도는 별도 검수가 필요하다.</p>
+  <h3>동일 자료 재검수</h3>
+  <p>공개 실물 사진 22장과 미리 정한 질의를 사용했습니다. 정답이 있는 9개 질의 중 첫 번째 사진이 정답인 경우는 3개에서 4개로 바뀌었고, 상위 5장 안에는 두 방식 모두 9개가 들었습니다. 다음 기록에는 웹에서 같은 입력을 검색한 결과와 당시 사용 가능한 모델도 함께 표시합니다.</p>
+  <p><a href="/pipeline/current-search-evaluation.json">비교 조건·채널별 표시 시간·미확인 사항 열기</a></p>
+  <button type="button" class="mini" id="check-contract">현재 서버의 원본·영역 비교 지원 확인</button>
+  <output id="contract-status" aria-live="polite"></output>
+</section>
 <!-- HOME -->
-<section class="page on" id="home">
+<section class="page" id="home">
   <h2>0. 검색 엔진과 연결 상태</h2>
   <p class="lead">2026-11-26 · 로컬 작업 트리, 실행 중인 서버 상태, 모델 추론을 대조했습니다.</p>
   <section class="banner search-overview" aria-labelledby="search-overview-title">
@@ -565,7 +614,7 @@
 </div>
 
 <script>
-const pages = ['home','flow-map','tests','gallery-prepare','gallery-compare','gallery-result','lost-prepare','lost-visual','lost-context','direct-prepare','direct-browse','direct-result','common-web','common-base','audit','algo-map','algo-detail'];
+const pages = ['current-search','home','flow-map','tests','gallery-prepare','gallery-compare','gallery-result','lost-prepare','lost-visual','lost-context','direct-prepare','direct-browse','direct-result','common-web','common-base','audit','algo-map','algo-detail'];
 const algoById = new Map();
 const boundForms = new WeakSet();
 let currentAlgo = '';
@@ -611,10 +660,11 @@ function algorithmLane(){
 
 function hashParts(){
   const [id, algo] = location.hash.slice(1).split(':');
-  return { id: id || 'home', algo: algo || '' };
+  return { id: id || 'current-search', algo: algo || '' };
 }
 function go(id, algo){
-  if(!pages.includes(id)) id='home';
+  if(!pages.includes(id)) id='current-search';
+  document.getElementById('historical-note').hidden=id==='current-search';
   if(id==='algo-detail') currentAlgo = algo || currentAlgo || 'algo-query-interpret';
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id===id));
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',
@@ -635,6 +685,24 @@ function go(id, algo){
 }
 document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go,b.dataset.algo||'')));
 window.addEventListener('hashchange',()=>{const h=hashParts();go(h.id,h.algo);});
+document.getElementById('check-contract').addEventListener('click', async event=>{
+  const button=event.currentTarget;
+  const status=document.getElementById('contract-status');
+  button.disabled=true;
+  status.textContent='서버 명세 확인 중…';
+  try{
+    const response=await fetch('/openapi.json',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    if(!response.ok) throw new Error();
+    const schema=await response.json();
+    const path=schema.paths?.['/api/ai/vision/match-public-local']?.post;
+    const versions=schema.components?.schemas?.PublicVisualInput?.properties?.photoView?.enum||[];
+    status.textContent=path && ['original','region'].every(v=>versions.includes(v))
+      ? '원본·영역 비교 API가 등록되어 있습니다. 실제 추론 결과는 검수 기록에서 확인하세요.'
+      : '이 서버 명세에서 원본·영역 비교 요청을 확인할 수 없습니다.';
+  }catch{
+    status.textContent='서버 명세를 읽을 수 없습니다. 백엔드 연결을 확인하세요.';
+  }finally{button.disabled=false;}
+});
 
 function el(tag, cls, text){
   const node=document.createElement(tag);
@@ -1037,7 +1105,7 @@ const PRIO_CLASS = {'필수':'must','추천':'rec','선택':'opt'};
 function ensureTodoHosts(){
   document.querySelectorAll('.page').forEach(page=>{
     const exists=Array.from(page.children).some(child=>child.classList?.contains('todo'));
-    if(!exists) page.appendChild(el('section','todo'));
+    if(!exists && page.id!=='current-search') page.appendChild(el('section','todo'));
   });
 }
 function todoHost(pageId){

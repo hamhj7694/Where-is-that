@@ -25,7 +25,7 @@ function ReferencePhoto({ file, index, view, onEdit }: { file: File; index: numb
 }
 
 export default function GalleryQuerySummary({ draft, mode = 'gallery', editButtonRef, onEdit, onSearch, secondaryAction, feedback }: Props) {
-  const source = usePhotoPreview(draft.photo)
+  const source = usePhotoPreview(mode === 'gallery' ? draft.photo : null)
   const [query, setQuery] = useState(draft.query)
   const [expanded, setExpanded] = useState(false)
   const [canExpand, setCanExpand] = useState(false)
@@ -110,7 +110,15 @@ export default function GalleryQuerySummary({ draft, mode = 'gallery', editButto
       </div> : mode === 'lost' || secondaryAction ? <div className={mode === 'lost' ? 'lost-query-summary__actions' : 'gallery-query-summary__tools'}>{secondaryAction}{editButton}</div> : editButton}
       {error && <p id={textId + '-error'} className="form-error gallery-query-summary__error" role="alert">{error}</p>}
     </form>
-    {mode === 'lost' && photos.length > 0 && <div className="lost-query-summary__photos">{photos.map((file, index) => <ReferencePhoto key={localPhotoId(file) + '-' + index} file={file} index={index} view={views[index]} onEdit={editPhoto} />)}</div>}
+    {mode === 'lost' && (hasPhoto || draft.referenceSearch) && <div className="lost-query-summary__references">
+      {hasPhoto ? <>
+        <p className="field__help">참고 사진 {photos.length}장</p>
+        <div className="lost-query-summary__photos">{photos.map((file, index) => <ReferencePhoto key={localPhotoId(file) + '-' + index} file={file} index={index} view={views[index]} onEdit={editPhoto} />)}</div>
+      </> : <div className="lost-query-summary__reattach">
+        <p className="field__help">이 기록에는 검색 조건과 후보가 남아 있어요.</p>
+        <button type="button" className="text-button" onClick={editPhoto}>사진 다시 선택</button>
+      </div>}
+    </div>}
     {!changed && feedback && <div className="lost-query-summary__feedback">{feedback}</div>}
   </div>{mode === 'gallery' && draft.aiPlan && <AiSearchPlanView plan={draft.aiPlan} originalQuery={draft.aiPlan.originalQuery || draft.query} />}
   {mode === 'gallery' && draft.photo && <PhotoViewer photo={photoFromFile(draft.photo, localPhotoId(draft.photo))} open={viewerOpen} onClose={() => setViewerOpen(false)} className="gallery-reference-viewer"

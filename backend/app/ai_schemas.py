@@ -266,6 +266,7 @@ class AiVisualMatchRequest(BaseModel):
     preferSemantic: bool = False
     intentEvidence: bool = False
     reportPhotoFailures: bool = False
+    originalPhotoOnly: bool = False
 
     @model_validator(mode="after")
     def validate_visual_match_input(self) -> AiVisualMatchRequest:

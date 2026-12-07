@@ -13,17 +13,21 @@ export default function ObjectIllustration({ category = '' }: { category?: strin
     <ellipse className="object-illustration__shadow" cx="0" cy="40" rx="80" ry="20" />
     <g transform="rotate(-10)" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       {kind === 'wallet' && <>
-        <rect className="object-illustration__form" x="-67" y="-44" width="134" height="88" rx="12" />
-        <path d="M-56-32H56m-112 64H56" strokeDasharray="2.5 4" />
-        <rect x="26" y="11" width="25" height="13" rx="3" fill="currentColor" stroke="none" />
+        <path className="object-illustration__form" d="M-58-29v-7a14 14 0 0 1 14-14h79a14 14 0 0 1 14 14v7Z" />
+        <rect className="object-illustration__form" x="-58" y="-34" width="116" height="81" rx="12" />
+        <path d="M-58-34H49M-47-22v53a6 6 0 0 0 6 6h79" />
+        <path d="M58-9H30a13 13 0 0 0 0 26h28" />
+        <circle cx="32" cy="4" r="3.8" fill="currentColor" stroke="none" />
       </>}
       {kind === 'umbrella' && <>
-        <path className="object-illustration__form" d="M-73-17q26-12 134-3l13 10-8 27Q-25 25-73 13Z" />
-        <path d="M-46-22v40m25-42v44m46-43v43m28-42v38M74 0q22-15 23 8 1 17-24 4M-78-8l5-1m-5 12 5 1" />
+        <path className="object-illustration__outline" d="M0-62v107a13 13 0 0 0 26 0v-4" strokeWidth="7" />
+        <path className="object-illustration__form" d="M-72 0C-66-34-36-53 0-53S66-34 72 0Q48-13 24 0Q0-13-24 0Q-48-13-72 0Z" />
+        <path d="M0-52C-15-40-23-25-24-1M0-52C15-40 23-25 24-1" />
       </>}
       {kind === 'bag' && <>
+        <path className="object-illustration__outline" d="M-27-31v-10a27 19 0 0 1 54 0v10" strokeWidth="6" />
         <rect className="object-illustration__form" x="-55" y="-34" width="110" height="77" rx="13" />
-        <path d="M-27-34v-9c0-20 54-20 54 0v9M-54-14H54m-56 0v13m-8 0h18" />
+        <path d="M-54-14H54m-56 0v13m-8 0h18" />
       </>}
       {kind === 'phone' && <>
         <rect className="object-illustration__form" x="-30" y="-61" width="60" height="122" rx="12" />

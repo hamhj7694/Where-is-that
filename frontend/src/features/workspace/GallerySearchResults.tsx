@@ -286,7 +286,8 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
     const text = textForChannel(which, !!draft.photo, hasQuery)
     const axis = which === 'combined' ? 'score' : which === 'image' ? 'imageSimilarity' : 'contextRelevance'
     return <SearchCandidateInbox key={which + ':' + rankKey} title={text.title + ' 새 후보'} addedItems={added} latestItems={latest} unreadCount={unread}
-      rankChanged={latest.some((photo, index) => photo.id !== displayed[index])} itemKey={photo => photo.id}
+      rankChanged={latest.length !== displayed.length || latest.some((photo, index) => photo.id !== displayed[index])}
+      onApply={() => gallerySearchSession.applyLatest(which)} itemKey={photo => photo.id}
       renderItem={photo => <GalleryResultCard key={photo.id} photo={photo} to={photoLink(photo, which)}
         exactMatch={exactMatches.has(photo.id)} score={import.meta.env.DEV ? ranking?.[photo.id]?.[axis] : undefined}
         added={isAdded(photo.id)} />} />

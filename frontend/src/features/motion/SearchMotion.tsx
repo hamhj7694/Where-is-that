@@ -64,7 +64,7 @@ function useSearchArtwork({ theme, phase, pending, reduced }: SearchArtwork) {
   return host
 }
 
-function SearchStage({ pending, exiting, partial, continuing = false, kind, results, anchor, progress, onStop, onExit }: {
+function SearchStage({ pending, exiting, partial, continuing = false, kind, results, anchor, progress, onStop, onViewFirst, onExit }: {
   pending: boolean
   exiting: boolean
   partial: boolean
@@ -74,6 +74,7 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
   anchor?: RefObject<ResultAnchor | undefined>
   progress?: readonly SearchProgressMetric[]
   onStop: () => void
+  onViewFirst?: () => void
   onExit: () => void
 }) {
   const reduced = useReducedMotion()
@@ -84,31 +85,31 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
   const [phase, setPhase] = useState<Phase>('S01')
   const theme: Theme = document.documentElement.dataset.theme === 'black' ? 'black' : 'white'
   const artwork = useSearchArtwork({
-    theme, phase: !initialSearch || reduced ? 'S03' : discovered ? 'S04' : phase, pending: !exiting, reduced,
+    theme, phase: compact || reduced ? 'S03' : discovered ? 'S04' : phase, pending: !exiting, reduced,
   })
 
   useEffect(() => {
     const surface = results.current
-    if (!pending || !partial || discovered || !surface) return
+    if (kind === 'direct' || !pending || !partial || discovered || !surface) return
     // A channel can have candidates before it renders a page of actionable cards.
     const sync = () => {
-      if (!firstRenderedResult(surface, false)) return
+      if (!firstRenderedResult(surface, { includeReview: false })) return
       setDiscovered(true)
     }
     sync()
     const observer = new MutationObserver(sync)
     observer.observe(surface, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [pending, partial, discovered, results])
+  }, [kind, pending, partial, discovered, results])
 
   useEffect(() => {
-    if (exiting || discovered || !initialSearch || reduced) return
+    if (exiting || discovered || compact || reduced) return
     // Visual pacing only. None of these beats describe backend work or delay data.
     const trace = window.setTimeout(() => setPhase('S02'), 950)
     const explore = window.setTimeout(() => setPhase('S03'), 2850)
     const focus = window.setTimeout(() => setPhase('S04'), 5100)
     return () => { clearTimeout(trace); clearTimeout(explore); clearTimeout(focus) }
-  }, [exiting, discovered, initialSearch, reduced])
+  }, [exiting, discovered, compact, reduced])
 
   useLayoutEffect(() => {
     if (!exiting || !stage.current) return
@@ -124,7 +125,7 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
   const subtitle = discovered ? '검색은 계속 진행돼요.'
     : theme === 'black' ? '기억나는 단서에서 시작해요.' : '작은 단서를 하나씩 이어봐요.'
   return <div className="mot-loading-frame" ref={stage} data-search-motion={exiting ? 'exiting' : 'pending'}>
-    <section className={'mot-scene' + (compact ? ' mot-scene--compact' : '')} data-search-stage={exiting ? 'terminal' : compact ? 'explore' : discovered ? 'discovery' : 'initial'} aria-label="검색 상태" aria-hidden={exiting} inert={exiting}>
+    <section className={'mot-scene' + (compact ? ' mot-scene--compact' : '') + (kind === 'direct' ? ' mot-scene--direct' : '')} data-search-stage={exiting ? 'terminal' : compact ? 'explore' : discovered ? 'discovery' : 'initial'} aria-label="검색 상태" aria-hidden={exiting} inert={exiting}>
       <div className="mot-scene__landscape" ref={artwork} aria-hidden="true" />
       <div className="mot-scene__veil" aria-hidden="true" />
       <div className="mot-scene__caption">
@@ -137,6 +138,7 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
         <SearchProgressDetails metrics={progress} />
       </div>}
       <div className="mot-scene__actions">
+        {kind === 'direct' && <button type="button" className="button button--primary" disabled={!pending || !onViewFirst} onClick={onViewFirst}>먼저 보기</button>}
         <button type="button" className="button button--secondary" disabled={exiting} onClick={pending ? onStop : undefined}>대기 중단</button>
       </div>
     </section>

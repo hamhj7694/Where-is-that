@@ -159,12 +159,12 @@ class PeriodCursor(BaseModel):
     namePage: int | None = Field(default=None, ge=0, le=LOSTFOUND_SEARCH_MAX_PAGES)
     namePages: dict[Annotated[str, Field(pattern=r"^(police|portal):[0-2]$")],
                     Annotated[int, Field(ge=0, le=LOSTFOUND_SEARCH_MAX_PAGES)]] | None = Field(default=None, max_length=6)
-    pageSignatures: dict[Annotated[str, Field(pattern=r"^(broad|priority|reference):(police|portal):[0-9]{1,2}$")],
+    pageSignatures: dict[Annotated[str, Field(pattern=r"^(broad|priority|reference|subcategory):(police|portal):[0-9]{1,2}$")],
                          Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] | None = Field(default=None, max_length=64)
-    pageSizes: dict[Annotated[str, Field(pattern=r"^(broad|priority|reference):(police|portal):[0-9]{1,2}$")],
+    pageSizes: dict[Annotated[str, Field(pattern=r"^(broad|priority|reference|subcategory):(police|portal):[0-9]{1,2}$")],
                     Annotated[int, Field(ge=1, le=100)]] | None = Field(default=None, max_length=64)
     pages: dict[
-        Annotated[str, Field(pattern=r"^(broad|priority|reference):(police|portal):[0-9]{1,2}$")],
+        Annotated[str, Field(pattern=r"^(broad|priority|reference|subcategory):(police|portal):[0-9]{1,2}$")],
         Annotated[int, Field(ge=-9999, le=10000)],
     ] = Field(default_factory=dict, max_length=64)
 
@@ -187,6 +187,7 @@ class LostFoundSearchRequest(BaseModel):
     photoSearch: bool = False
     photoCategory: str = Field(default="", max_length=100)
     referenceCategory: str = Field(default="", max_length=20)
+    includeReferenceText: bool = False
     periodSearch: bool = False
     periodCursor: PeriodCursor | None = None
     fromDate: str = Field(default="", max_length=10)
@@ -320,6 +321,7 @@ class LostFoundSearchResponse(BaseModel):
     items: list[FoundItem] = Field(default_factory=list)
     photoItems: list[FoundItem] = Field(default_factory=list)
     contextItems: list[FoundItem] = Field(default_factory=list)
+    referenceTextItems: list[FoundItem] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
     apiKeywords: list[str] = Field(default_factory=list)
     matched: int = 0

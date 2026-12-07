@@ -266,6 +266,7 @@ def _visual_embed(state: VisualState) -> dict:
         if request.localOnly and request.photoOnly:
             computed = local_vision.score_text_image_similarity(
                 features, photos, state["target_hints"], hints, object_query=request.query,
+                **({"original_only": True} if getattr(request, "originalPhotoOnly", False) else {}),
                 **({"evidence_out": evidence} if getattr(request, "intentEvidence", False) else {}),
             )
         else:

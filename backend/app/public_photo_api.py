@@ -137,9 +137,12 @@ def read_public_thumbnail(url: str, *, side: int = 448, quality: int = 86) -> tu
         return None, "missing"
     if not public_url:
         return None, "invalid"
+    cacheable = (side, quality) == (config.VISUAL_MATCH_THUMBNAIL_SIDE, config.VISUAL_MATCH_THUMBNAIL_QUALITY)
+    if cacheable and (cached := recent_public_thumbnail(public_url)):
+        return cached, None
     try:
         data = thumbnail_data(_download_public_bytes(public_url), side=side, quality=quality)
-        if data and (side, quality) == (config.VISUAL_MATCH_THUMBNAIL_SIDE, config.VISUAL_MATCH_THUMBNAIL_QUALITY):
+        if data and cacheable:
             with _thumbnail_lock:
                 _recent_thumbnails[public_url] = (monotonic() + 300, data)
                 _recent_thumbnails.move_to_end(public_url)

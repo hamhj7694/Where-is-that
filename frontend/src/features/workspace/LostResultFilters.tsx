@@ -173,6 +173,7 @@ interface Props {
   customDropdowns?: boolean
   toolbarActions?: ReactNode
   lookupFoundRegion?: boolean
+  onReset?: () => void
 }
 
 export default function LostResultFilters({
@@ -183,6 +184,7 @@ export default function LostResultFilters({
   customDropdowns = false,
   toolbarActions,
   lookupFoundRegion = false,
+  onReset,
 }: Props) {
   const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState(false)
@@ -240,11 +242,15 @@ export default function LostResultFilters({
   function reset() {
     setValues(empty())
     setError('')
-    const next = new URLSearchParams(params)
-    for (const key of keys) next.delete(key)
-    if (lookupFoundRegion) next.delete('foundRegion')
-    next.delete('page')
-    setParams(next)
+    if (onReset) {
+      onReset()
+    } else {
+      const next = new URLSearchParams(params)
+      for (const key of keys) next.delete(key)
+      if (lookupFoundRegion) next.delete('foundRegion')
+      next.delete('page')
+      setParams(next)
+    }
     if (alwaysOpen) {
       setTimeout(() => (customDropdowns ? firstCustomSelect.current : firstSelect.current)?.focus(), 0)
       return
@@ -296,7 +302,7 @@ export default function LostResultFilters({
     ? [...categoryOptions, { value: values.category, label: values.category }]
     : categoryOptions
   const dateField = (key: 'from' | 'to', className = 'filter-field') => <div className={className} key={key}>
-    <label htmlFor={prefix + key}>{labelOf(key, compact)}</label>
+    <label htmlFor={prefix + key}>{lookupFoundRegion ? LOST_RESULT_FILTER_NAMES[key] : labelOf(key, compact)}</label>
     {compact ? <div className="filter-date-input">
       <input
         id={prefix + key}
@@ -335,6 +341,12 @@ export default function LostResultFilters({
     />}
   </div>
 
+  const activeChips = active.map(key => {
+    const label = lookupFoundRegion && key === 'region' ? '습득 지역' : labelOf(key, compact)
+    return <button type="button" className="filter-chip" key={key} onClick={() => remove(key)}
+      aria-label={label + ' ' + activeValueLabel(key) + ' 해제'}>{activeValueLabel(key)}<X aria-hidden="true" /></button>
+  })
+
   return <>
     {alwaysOpen && <p className="search-section-title">검색 조건</p>}
     {(!alwaysOpen || active.length > 0 || toolbarActions) && <div className={'filter-bar' + (isOpen ? ' filter-bar--with-panel' : '')}>
@@ -346,8 +358,9 @@ export default function LostResultFilters({
         <button type="button" className="button button--secondary" onClick={reset}>초기화</button>
         <button type="submit" form={formId} className={'button ' + (isOpen ? 'button--primary' : 'button--secondary')}>조건 적용</button>
       </div>}
-      {active.map(key => <button type="button" className="filter-chip" key={key} onClick={() => remove(key)} aria-label={labelOf(key, compact) + ' ' + activeValueLabel(key) + ' 해제'}>{activeValueLabel(key)}<X aria-hidden="true" /></button>)}
+      {!lookupFoundRegion && activeChips}
       {toolbarActions}
+      {lookupFoundRegion && activeChips.length > 0 && <div className="filter-bar__applied" role="group" aria-label="적용된 검색 조건">{activeChips}</div>}
     </div>}
     <section id={panelId} className="filter-accordion" data-open={isOpen} aria-label="검색 조건" inert={!isOpen}>
       <div className="filter-accordion__inner">
@@ -368,7 +381,7 @@ export default function LostResultFilters({
             {customDropdowns
               ? <FilterSelect id={prefix + 'region'} label={labelOf('region')} value={values.region} options={regionFilterOptions} onChange={value => changeValue('region', value)} className="filter-field--wide" />
               : <div className="filter-field filter-field--wide">
-                  <label htmlFor={prefix + 'region'}>{lookupFoundRegion ? '습득지역' : labelOf('region')}</label>
+                  <label htmlFor={prefix + 'region'}>{lookupFoundRegion ? '습득 지역' : labelOf('region')}</label>
                   <select {...selectProps('region')}><option value="">{allLabels.region}</option>
                     {values.region && !REGIONS.some(region => region === values.region) && <option value={values.region}>{values.region}</option>}
                     {REGIONS.map(region => <option key={region} value={region}>{region}</option>)}
@@ -389,15 +402,20 @@ export default function LostResultFilters({
             </div>}
             {compact
               ? <div className="filter-date-range">{(['from', 'to'] as const).map(key => dateField(key))}</div>
-              : (['from', 'to'] as const).map(key => dateField(key, 'filter-field filter-field--date'))}
+              : lookupFoundRegion ? <fieldset className="filter-date-period">
+                  <legend>습득 기간</legend>
+                  <div className="filter-date-range">{(['from', 'to'] as const).map(key => dateField(key))}</div>
+                </fieldset>
+                : (['from', 'to'] as const).map(key => dateField(key, 'filter-field filter-field--date'))}
           </div>
           {(!compact || error) && <div className="filter-accordion__footer">
             <div className="filter-accordion__help">
-              {!compact && <>
-                <p>방향은 샘플 사진 정보에 적용돼요.</p>
-                <p>{lookupFoundRegion ? '지역은 습득지역 기준이에요. 보관기관 주소는 상세에서 볼 수 있어요.'
-                  : '분류는 경찰청 공개 분류, 지역은 보관기관 위치, 날짜는 습득일 기준이에요.'}</p>
-              </>}
+              {!compact && (lookupFoundRegion
+                ? <p>습득 지역을 선택해 공개 목록을 다시 조회할 수 있어요.</p>
+                : <>
+                  <p>방향은 샘플 사진 정보에 적용돼요.</p>
+                  <p>분류는 경찰청 공개 분류, 지역은 보관기관 위치, 날짜는 습득일 기준이에요.</p>
+                </>)}
               {error && <p role="alert" className="form-error">{error}</p>}
             </div>
             {!compact && <div className="filter-accordion__actions">

@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -84,6 +85,23 @@ class PublicVisualInput(BaseModel):
     imageFeatures: list[str] = Field(default_factory=list, max_length=8)
     candidates: list[PublicVisualCandidate] = Field(min_length=1, max_length=12)
     reportPhotoFailures: bool = False
+    photoView: Literal["existing", "original", "region"] = "existing"
+
+
+def region_candidate_ids(query: str, results: list) -> list[str]:
+    """Spend detector time on uncertain objects that already have some visual evidence."""
+    if not local_vision.direct_subject_labels(query) or not local_vision.yoloe_available():
+        return []
+    candidates = []
+    for row in results:
+        if row.basis != "photo" or row.imageSimilarity >= 65:
+            continue
+        clues = row.searchEvidence or []
+        confidence = max([row.imageSimilarity, *(c.get("similarity", 0) for c in clues)])
+        if confidence >= 40:
+            candidates.append((confidence, row.imageSimilarity, row.id))
+    candidates.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    return [item[2] for item in candidates[:(len(results) + 5) // 6]]
 
 
 @router.post("/vision/match-public-local")
@@ -91,11 +109,16 @@ def match_public_locally(request: PublicVisualInput) -> dict:
     if not local_vision.clip_available():
         raise HTTPException(503, detail={"message": "공개 사진 비교를 사용할 수 없어요. 글로 확인한 후보는 볼 수 있어요."})
     try:
-        return match_visual_features(AiVisualMatchRequest(
+        response = match_visual_features(AiVisualMatchRequest(
             query=request.query, imageFeatures=request.imageFeatures,
             candidates=request.candidates, localOnly=True, photoOnly=True, intentEvidence=True,
             reportPhotoFailures=request.reportPhotoFailures,
-        )).model_dump()
+            originalPhotoOnly=request.photoView == "original",
+        ))
+        payload = response.model_dump()
+        if request.photoView == "original":
+            payload["refineIds"] = region_candidate_ids(request.query, response.results)
+        return payload
     except AiPipelineError as error:
         raise _http_error(error) from error
 

@@ -263,6 +263,7 @@ a.found-card:hover h3, button.found-card:hover h3 { text-decoration: underline; 
 .no-photo--icon-only { background: var(--ink); color: var(--on-accent); }
 .no-photo--icon-only .object-illustration g { stroke: var(--accent); stroke-width: 2.5; }
 .no-photo--icon-only .object-illustration__form { fill: currentColor; stroke: currentColor; }
+.no-photo--icon-only .object-illustration__outline { stroke: currentColor; }
 .no-photo--icon-only .object-illustration [fill='currentColor'] { fill: var(--accent); }
 .no-photo--icon-only .object-illustration__shadow { display: none; }
 .detail-photo > .no-photo .object-illustration { width: min(68%, 250px); }

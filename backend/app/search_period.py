@@ -43,6 +43,10 @@ _DATE_PATTERNS = (_ABSOLUTE_DAY, _ABSOLUTE_MONTH, _RELATIVE_WEEK, _RELATIVE_MONT
 _AMOUNTS = {"한": 1, "두": 2, "세": 3, "네": 4, "일": 1, "이": 2, "삼": 3}
 
 
+def time_expression_spans(query: str) -> tuple[tuple[int, int], ...]:
+    return tuple(match.span() for pattern in _DATE_PATTERNS for match in pattern.finditer(query))
+
+
 def without_time_expression(query: str) -> str:
     for pattern in _DATE_PATTERNS:
         query = pattern.sub(" ", query)

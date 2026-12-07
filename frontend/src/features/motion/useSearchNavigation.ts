@@ -71,7 +71,7 @@ export function useFirstResultScroll(
     let frame = 0
     const find = () => {
       if (attempted.has(key) || frame) return
-      const card = firstRenderedResult(root, false)
+      const card = firstRenderedResult(root, { includeReview: false })
       if (!card) return
       frame = requestAnimationFrame(() => {
         frame = 0

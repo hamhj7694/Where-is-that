@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 _DATA_URL = re.compile(r"^data:image/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$")
 _MODEL_LOCK = threading.RLock()
+_CLIP_LOAD_LOCK = threading.Lock()
 _GALLERY_VECTOR_LOCK = threading.Lock()
 _GALLERY_VECTORS: OrderedDict[bytes, tuple[float, ...]] = OrderedDict()
 _GALLERY_VECTOR_LIMIT = 2048
@@ -276,33 +277,38 @@ def scope_candidates(
     return scoped or dict(items)
 
 
-@lru_cache(maxsize=1)
 def _clip_bundle() -> Any:
-    with _MODEL_LOCK:
-        import open_clip
+    # lru_cache can run concurrent misses more than once. Lock before checking it.
+    with _CLIP_LOAD_LOCK:
+        return _load_clip_bundle()
 
-        weights = config.LOCAL_CLIP_PRETRAINED
-        if os.environ.get("DASICHATDA_DEVICE_PROCESS") == "1" and not Path(weights).is_file():
-            from huggingface_hub import try_to_load_from_cache
 
-            metadata = open_clip.get_pretrained_cfg(config.LOCAL_CLIP_MODEL, weights)
-            # open_clip uses a repo ID of the form publisher/model[/filename].
-            parts = (metadata.get("hf_hub") or "").strip("/").split("/")
-            cached = None
-            if len(parts) in {2, 3} and all(parts):
-                repository = "/".join(parts[:2])
-                filenames = [parts[2]] if len(parts) == 3 else ["open_clip_model.safetensors", "open_clip_pytorch_model.bin"]
-                cached = next((path for name in filenames
-                               if isinstance(path := try_to_load_from_cache(repository, name), str)), None)
-            if not cached:
-                raise OSError("Local CLIP weights are not available")
-            weights = cached
-        model, _, preprocess = open_clip.create_model_and_transforms(
-            config.LOCAL_CLIP_MODEL, pretrained=weights
-        )
-        tokenizer = open_clip.get_tokenizer(config.LOCAL_CLIP_MODEL)
-        model.eval()
-        return model, preprocess, tokenizer
+@lru_cache(maxsize=1)
+def _load_clip_bundle() -> Any:
+    import open_clip
+
+    weights = config.LOCAL_CLIP_PRETRAINED
+    if os.environ.get("DASICHATDA_DEVICE_PROCESS") == "1" and not Path(weights).is_file():
+        from huggingface_hub import try_to_load_from_cache
+
+        metadata = open_clip.get_pretrained_cfg(config.LOCAL_CLIP_MODEL, weights)
+        # open_clip uses a repo ID of the form publisher/model[/filename].
+        parts = (metadata.get("hf_hub") or "").strip("/").split("/")
+        cached = None
+        if len(parts) in {2, 3} and all(parts):
+            repository = "/".join(parts[:2])
+            filenames = [parts[2]] if len(parts) == 3 else ["open_clip_model.safetensors", "open_clip_pytorch_model.bin"]
+            cached = next((path for name in filenames
+                           if isinstance(path := try_to_load_from_cache(repository, name), str)), None)
+        if not cached:
+            raise OSError("Local CLIP weights are not available")
+        weights = cached
+    model, _, preprocess = open_clip.create_model_and_transforms(
+        config.LOCAL_CLIP_MODEL, pretrained=weights
+    )
+    tokenizer = open_clip.get_tokenizer(config.LOCAL_CLIP_MODEL)
+    model.eval()
+    return model, preprocess, tokenizer
 
 
 @lru_cache(maxsize=1)
@@ -614,6 +620,7 @@ def score_text_image_similarity(
     *, object_query: str = "",
     evidence_out: dict[str, list[dict]] | None = None,
     knowledge: "SubjectFact | None" = None,
+    original_only: bool = False,
 ) -> dict[str, int]:
     """텍스트 시각 특징을 영어 프롬프트로 바꿔 공개 사진(크롭)과 비교한다."""
     clean_texts = tuple(text.strip()[:120] for text in texts if isinstance(text, str) and text.strip())
@@ -643,12 +650,21 @@ def score_text_image_similarity(
                 base = subject if clue.role not in {"target", "scene"} else ""
                 phrase = f"{base} with {clue.visual}" if base else clue.visual
                 detail = embed_text("a close-up of " + clue.visual) if clue.role == "distinguishing" and base else None
-                clue_vectors.append((clue, embed_text("a photo of " + phrase), detail))
-        has_scene = any(clue.role == "scene" for clue, _, _ in clue_vectors)
+                shape_vectors = None
+                if subject and clue.role == "distinguishing" and clue.dimension == "shape":
+                    motif = clue.visual.removesuffix(" shape")
+                    shape_vectors = (
+                        embed_text(f"a photo of a {subject} shaped like {motif}"),
+                        embed_text(f"a close-up photo of {motif}"),
+                        embed_text(f"a photo of a {subject}"),
+                    )
+                clue_vectors.append((clue, embed_text("a photo of " + phrase), detail, shape_vectors))
+        has_scene = any(clue.role == "scene" for clue, *_ in clue_vectors)
         scores: dict[str, int] = {}
         for candidate_id, image in candidates.items():
             try:
-                vector = embed_image(crop_target(image, object_labels or labels, flags.get(image, False))[0])
+                selected = image if original_only else crop_target(image, object_labels or labels, flags.get(image, False))[0]
+                vector = embed_image(selected)
                 scene_vector = embed_image(image) if has_scene else vector
             except _UnreadableImage:
                 continue
@@ -664,15 +680,21 @@ def score_text_image_similarity(
             scores[candidate_id] = score
             if evidence_out is not None:
                 evidence_out[candidate_id] = []
-                for clue, clue_vector, detail in clue_vectors:
+                for clue, clue_vector, detail, shape_vectors in clue_vectors:
                     compared = scene_vector if clue.role == "scene" else vector
                     relevance = _score(compared, [clue_vector])
                     if detail:
                         relevance = min(relevance, _score(compared, [detail]))
+                    contrast = {}
+                    if shape_vectors:
+                        shaped, motif, plain = shape_vectors
+                        shape_similarity = min(_cosine(compared, shaped), _cosine(compared, motif))
+                        contrast["contrast"] = round(shape_similarity - _cosine(compared, plain), 3)
+                        relevance = max(relevance, min(_score(compared, [shaped]), _score(compared, [motif])))
                     # An embedding comparison is a weak signal even when the score is high.
                     evidence_out[candidate_id].append({
                         "id": clue.id, "role": clue.role, "basis": "photo", "state": "unknown",
-                        "similarity": relevance,
+                        "similarity": relevance, **contrast,
                     })
         return scores
     except (ValueError, OSError, RuntimeError, ImportError) as error:

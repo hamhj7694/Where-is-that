@@ -1,0 +1,1052 @@
+{
+  "date": "2026-12-04",
+  "web": {
+    "old": "5192 → 8091 (ef0e40b)",
+    "new": "5179 → 8000 (검수 시점의 작업 트리)"
+  },
+  "model_experiment": {
+    "scope": "기존 정답표와 이용 가능한 실물 사진 22장. 같은 모델의 공개 사진 비교 정책 전후 1회 측정. 합산 처리 시간에 캐시 영향이 있을 수 있음.",
+    "before": {
+      "positive_queries": 9,
+      "negative_queries": 1,
+      "hit_at_1": 3,
+      "hit_at_5": 9,
+      "crop_attempts": 220,
+      "changed_crops": 5,
+      "model_work_ms": 24972
+    },
+    "after": {
+      "positive_queries": 9,
+      "negative_queries": 1,
+      "hit_at_1": 4,
+      "hit_at_5": 9,
+      "crop_attempts": 19,
+      "changed_crops": 1,
+      "model_work_ms": 12442
+    }
+  },
+  "browser_experiment": {
+    "scope": "5192·5179의 실제 React 화면에서 곰 인형을 검색. 각 버전의 격리 백엔드에 같은 고정 공개 목록과 사진 제공. 외부 AI 차단. 구버전의 검색 계획 요청은 503이었음. 시간은 이 자료에서 마지막 화면 변화까지이며 운영 검색 종료 시간으로 일반화할 수 없음.",
+    "reference": "공개 곰 인형 참고 사진 한 장. 정답표에 있는 곰 인형 두 장 중 먼저 나온 카드로 측정.",
+    "runs": [
+      {
+        "version": "old",
+        "input": "text",
+        "first_related_card_ms": {
+          "추천 후보": 360,
+          "설명이 잘 맞는 후보": 360,
+          "사진이 닮은 후보": 360
+        },
+        "last_observed_update_ms": 360,
+        "first_related_rank_in_visible_preview": {
+          "추천 후보": 1,
+          "설명이 잘 맞는 후보": 1,
+          "사진이 닮은 후보": 2
+        },
+        "client_settled": true
+      },
+      {
+        "version": "new",
+        "input": "text",
+        "first_related_card_ms": {
+          "추천 후보": 312,
+          "설명이 잘 맞는 후보": 312,
+          "사진이 닮은 후보": 455
+        },
+        "last_observed_update_ms": 1280,
+        "first_related_rank_in_visible_preview": {
+          "추천 후보": 1,
+          "설명이 잘 맞는 후보": 1,
+          "사진이 닮은 후보": 1
+        },
+        "client_settled": true
+      },
+      {
+        "version": "old",
+        "input": "mixed",
+        "first_related_card_ms": {
+          "추천 후보": 320,
+          "설명이 잘 맞는 후보": 320,
+          "사진이 닮은 후보": 320
+        },
+        "last_observed_update_ms": 320,
+        "first_related_rank_in_visible_preview": {
+          "추천 후보": 1,
+          "설명이 잘 맞는 후보": 1,
+          "사진이 닮은 후보": 2
+        },
+        "client_settled": true
+      },
+      {
+        "version": "new",
+        "input": "mixed",
+        "first_related_card_ms": {
+          "추천 후보": 276,
+          "설명이 잘 맞는 후보": 276,
+          "사진이 닮은 후보": 1374
+        },
+        "last_observed_update_ms": 2813,
+        "first_related_rank_in_visible_preview": {
+          "추천 후보": 1,
+          "설명이 잘 맞는 후보": 1,
+          "사진이 닮은 후보": 1
+        },
+        "client_settled": true
+      },
+      {
+        "version": "old",
+        "input": "photo",
+        "first_related_card_ms": {},
+        "last_observed_update_ms": 211,
+        "first_related_rank_in_visible_preview": {
+          "추천 후보": null,
+          "설명이 잘 맞는 후보": null,
+          "사진이 닮은 후보": null
+        },
+        "client_settled": true
+      },
+      {
+        "version": "new",
+        "input": "photo",
+        "first_related_card_ms": {
+          "추천 후보": 775,
+          "사진이 닮은 후보": 775
+        },
+        "last_observed_update_ms": 2121,
+        "first_related_rank_in_visible_preview": {
+          "추천 후보": 1,
+          "설명이 잘 맞는 후보": null,
+          "사진이 닮은 후보": 1
+        },
+        "client_settled": true
+      }
+    ]
+  },
+  "unknown": [
+    "기존 실검색에서 비교하지 못한 119장의 개별 원인",
+    "경찰청 운영 데이터에서 검색어별 최종 정확도와 지연"
+  ],
+  "live_5211_photo_cards": {
+    "text": {
+      "origin": "5211, 실제 검색 기록의 수집 범위에서 재개",
+      "public_rows_scanned": 400,
+      "listed_photos": 169,
+      "compared": 153,
+      "failures": {
+        "decode": 14,
+        "not_found": 1,
+        "mime": 1
+      },
+      "rendered_thumbnails": 4,
+      "known_id_visible_rank": 2,
+      "known_id_evidence": "등록 단서 일치, 사진 특징 추가 확인 필요"
+    },
+    "mixed": {
+      "scope": "공개 핸드백 원본을 첨부. 첫 목록 요청 1회만 허용하고 후속 페이지 호출은 검수 브라우저에서 차단. 반환한 첫 목록과 사진은 실제 서버 응답.",
+      "known_record": "F2026113000000989:1",
+      "known_record_in_collection": true,
+      "distinct_public_records": 129,
+      "first_card_ms": {
+        "combined": 4204,
+        "context": 4204,
+        "image": 11172
+      },
+      "first_known_card_ms": {
+        "combined": 4204,
+        "context": 4204,
+        "image": 11172
+      },
+      "photo_queue_processed_ms": 70750,
+      "photo_coverage": "사진 77장 · 비교 완료 69장 · 미완료 0장 · 확인 실패 8장 · 사진 없음 52건",
+      "visible_card_counts": {
+        "combined": 4,
+        "context": 4,
+        "image": 2
+      },
+      "known_preview_rank": {
+        "combined": 1,
+        "context": 1,
+        "image": 1
+      }
+    },
+    "photo": {
+      "scope": "공개 핸드백 원본을 첨부. 첫 목록 요청 1회만 허용하고 후속 페이지 호출은 검수 브라우저에서 차단. 반환한 첫 목록과 사진은 실제 서버 응답.",
+      "known_record": "F2026113000000989:1",
+      "known_record_in_collection": false,
+      "distinct_public_records": 200,
+      "first_card_ms": {
+        "combined": 2468,
+        "context": 2468,
+        "image": 19359
+      },
+      "first_known_card_ms": {},
+      "photo_queue_processed_ms": 69703,
+      "photo_coverage": "사진 43장 · 비교 완료 39장 · 미완료 0장 · 확인 실패 4장 · 사진 없음 59건",
+      "visible_card_counts": {
+        "combined": 4,
+        "context": 4,
+        "image": 4
+      },
+      "known_preview_rank": {
+        "combined": null,
+        "context": null,
+        "image": null
+      }
+    }
+  },
+  "controlled_5212": {
+    "source": "같은 고정 22건, 실제 브라우저 모델. 운영 API 미사용.",
+    "matrix": [
+      {
+        "input": "text",
+        "first_related_card_ms": {
+          "추천 후보": 423,
+          "설명이 잘 맞는 후보": 423,
+          "사진이 닮은 후보": 572
+        },
+        "last_observed_update_ms": 1440,
+        "preview": [
+          {
+            "name": "추천 후보",
+            "cards": [
+              "인형 19",
+              "인형 20",
+              "인형 21",
+              "인형 22"
+            ]
+          },
+          {
+            "name": "설명이 잘 맞는 후보",
+            "cards": [
+              "인형 19",
+              "인형 20",
+              "인형 21",
+              "인형 22"
+            ]
+          },
+          {
+            "name": "사진이 닮은 후보",
+            "cards": [
+              "인형 19",
+              "인형 21",
+              "인형 22",
+              "인형 20"
+            ]
+          }
+        ],
+        "coverage": "사진 22장 · 비교 완료 22장 · 미완료 0장 · 확인 실패 0장"
+      },
+      {
+        "input": "mixed",
+        "first_related_card_ms": {
+          "추천 후보": 292,
+          "설명이 잘 맞는 후보": 292,
+          "사진이 닮은 후보": 4917
+        },
+        "last_observed_update_ms": 8412,
+        "preview": [
+          {
+            "name": "추천 후보",
+            "cards": [
+              "인형 19",
+              "인형 20",
+              "인형 21",
+              "인형 22"
+            ]
+          },
+          {
+            "name": "설명이 잘 맞는 후보",
+            "cards": [
+              "인형 19",
+              "인형 20",
+              "인형 21",
+              "인형 22"
+            ]
+          },
+          {
+            "name": "사진이 닮은 후보",
+            "cards": [
+              "인형 21",
+              "인형 19",
+              "인형 22",
+              "인형 20"
+            ]
+          }
+        ],
+        "coverage": "사진 22장 · 비교 완료 22장 · 미완료 0장 · 확인 실패 0장"
+      },
+      {
+        "input": "photo",
+        "first_related_card_ms": {
+          "추천 후보": 4788,
+          "설명이 잘 맞는 후보": 4788,
+          "사진이 닮은 후보": 4788
+        },
+        "last_observed_update_ms": 8205,
+        "preview": [
+          {
+            "name": "추천 후보",
+            "cards": [
+              "인형 19",
+              "인형 22",
+              "인형 21",
+              "인형 20"
+            ]
+          },
+          {
+            "name": "설명이 잘 맞는 후보",
+            "cards": [
+              "인형 19",
+              "인형 22",
+              "인형 21",
+              "인형 20"
+            ]
+          },
+          {
+            "name": "사진이 닮은 후보",
+            "cards": [
+              "인형 19",
+              "인형 21",
+              "인형 22",
+              "인형 20"
+            ]
+          }
+        ],
+        "coverage": "사진 22장 · 비교 완료 22장 · 미완료 0장 · 확인 실패 0장"
+      }
+    ],
+    "pause_reload_resume": {
+      "same_record": true,
+      "additional_list_searches": 0,
+      "compared": 22,
+      "cards": [
+        "인형 19",
+        "인형 21",
+        "인형 22",
+        "인형 20"
+      ]
+    }
+  },
+  "reference_phone_5211": {
+    "input": "사용자가 제공한 참고 사진, 브라우저 TinyCLIP. 원본과 OCR 텍스트는 검수 자료에 포함하지 않음.",
+    "record": "police:F2026120300004855:1",
+    "live_scope": "5211의 각 입력에 대해 실제 로컬 백엔드의 목록 응답 1회. 자동 후속 목록 요청은 검수 중 차단. 시간 단위는 ms, 해당 기록이 미리보기에 처음 표시된 시점과 해당 응답의 사진 작업 종료 시점을 측정. 외부 기관 호출 횟수나 전체 검색 종료 시간은 측정하지 않음.",
+    "live": [
+      {
+        "query": "",
+        "total_records": 200,
+        "coverage": "사진 43장 · 비교 완료 39장 · 미완료 0장 · 확인 실패 4장 · 사진 없음 30건",
+        "first": {
+          "image": 9313
+        },
+        "visible_ranks": {
+          "combined": null,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 28344
+      },
+      {
+        "query": "샤오미 휴대폰",
+        "total_records": 356,
+        "coverage": "사진 159장 · 비교 완료 137장 · 미완료 0장 · 확인 실패 22장 · 사진 없음 197건",
+        "first": {
+          "combined": 7344,
+          "context": 7344,
+          "image": 14094
+        },
+        "visible_ranks": {
+          "combined": 2,
+          "context": 2,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 96328
+      }
+    ],
+    "replay_scope": "기존 실제 공개 목록에서 사진 있는 기록 10건을 선택하고 정답을 마지막에 둔 고정 검수. 목록 제공자 추가 호출 없이 실제 브라우저 모델로 사진 비교. 운영 수집률과 다른 촬영 각도, 렌즈 개수 판별 능력은 미검증.",
+    "color_preview_before": {
+      "query": "청록색 휴대폰",
+      "preview_rank": null,
+      "latest_rank": 1
+    },
+    "replay": [
+      {
+        "query": "청록색 휴대폰",
+        "total_records": 10,
+        "coverage": "사진 10장 · 비교 완료 6장 · 미완료 0장 · 확인 실패 4장",
+        "first": {
+          "image": 15953
+        },
+        "visible_ranks": {
+          "combined": null,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 15953
+      },
+      {
+        "query": "검은색 휴대폰",
+        "total_records": 10,
+        "coverage": "사진 10장 · 비교 완료 6장 · 미완료 0장 · 확인 실패 4장",
+        "first": {
+          "image": 14203
+        },
+        "visible_ranks": {
+          "combined": null,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 14203
+      },
+      {
+        "query": "남색 휴대폰",
+        "total_records": 10,
+        "coverage": "사진 10장 · 비교 완료 6장 · 미완료 0장 · 확인 실패 4장",
+        "first": {
+          "image": 11016
+        },
+        "visible_ranks": {
+          "combined": null,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 11016
+      },
+      {
+        "query": "파란색 휴대폰",
+        "total_records": 10,
+        "coverage": "사진 10장 · 비교 완료 6장 · 미완료 0장 · 확인 실패 4장",
+        "first": {
+          "image": 9656
+        },
+        "visible_ranks": {
+          "combined": null,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 9656
+      },
+      {
+        "query": "카메라 네 개가 십자 모양으로 배열된 휴대폰",
+        "total_records": 10,
+        "coverage": "사진 10장 · 비교 완료 6장 · 미완료 0장 · 확인 실패 4장",
+        "first": {
+          "combined": 10531,
+          "image": 10531
+        },
+        "visible_ranks": {
+          "combined": 1,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 10531
+      },
+      {
+        "query": "샤오미 휴대폰",
+        "total_records": 10,
+        "coverage": "사진 10장 · 비교 완료 6장 · 미완료 0장 · 확인 실패 4장",
+        "first": {
+          "combined": 11266,
+          "image": 11266
+        },
+        "visible_ranks": {
+          "combined": 1,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 11266
+      },
+      {
+        "query": "",
+        "total_records": 10,
+        "coverage": "사진 10장 · 비교 완료 6장 · 미완료 0장 · 확인 실패 4장",
+        "first": {
+          "combined": 10828,
+          "image": 10828
+        },
+        "visible_ranks": {
+          "combined": 1,
+          "context": null,
+          "image": 1
+        },
+        "photo_queue_finished_ms": 10828
+      }
+    ],
+    "reading_stability": [
+      {
+        "mode": "photo",
+        "first_card_preserved": true,
+        "known_rank_on_opening_full_list": 1
+      },
+      {
+        "mode": "mixed",
+        "first_card_preserved": true,
+        "known_rank_on_opening_full_list": 1
+      }
+    ]
+  },
+  "f2_result_delivery_5211": {
+    "date": "2026-12-04",
+    "controlled_screen_order": [
+      "5192",
+      "5211-before",
+      "5211-after"
+    ],
+    "controlled_ui": [
+      {
+        "query": "구찌 가방",
+        "first_photo_card_ms": [
+          844,
+          2469,
+          875
+        ],
+        "last_observed_card_change_ms": [
+          3844,
+          2469,
+          3891
+        ]
+      },
+      {
+        "query": "남색 접이식 우산",
+        "first_photo_card_ms": [
+          860,
+          2484,
+          891
+        ],
+        "last_observed_card_change_ms": [
+          3844,
+          2484,
+          3875
+        ]
+      }
+    ],
+    "first_cached_response": {
+      "chiikawa": {
+        "query": "치이카와 카드",
+        "lists": [
+          [
+            200,
+            442
+          ],
+          [
+            503,
+            0
+          ]
+        ],
+        "first_ms": {
+          "combined": 453,
+          "context": 453,
+          "image": 453
+        },
+        "first_scored_photo_ms": 4875,
+        "elapsed_ms": 30766,
+        "api_keywords": null,
+        "name_clue_ids": null,
+        "failure_reasons": null,
+        "final": [
+          {
+            "channel": "combined",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "신한카드 치이카와",
+                "pending": false
+              },
+              {
+                "title": "치이카와 카드지갑",
+                "pending": false
+              },
+              {
+                "title": "치이카와 포토카드 홀더",
+                "pending": false
+              },
+              {
+                "title": "치이카와 카드",
+                "pending": false
+              }
+            ]
+          },
+          {
+            "channel": "context",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "치이카와 포토카드 홀더",
+                "pending": false
+              },
+              {
+                "title": "치이카와 카드",
+                "pending": false
+              },
+              {
+                "title": "치이카와 카드",
+                "pending": false
+              },
+              {
+                "title": "치이카와 카드",
+                "pending": false
+              }
+            ]
+          },
+          {
+            "channel": "image",
+            "coverage": "사진 108장 · 비교 완료 97장 · 미완료 0장 · 확인 실패 11장 · 사진 없음 334건",
+            "cards": [
+              {
+                "title": "신한카드 치이카와",
+                "pending": false
+              },
+              {
+                "title": "치이카와 카드지갑",
+                "pending": false
+              },
+              {
+                "title": "카드",
+                "pending": false
+              }
+            ]
+          }
+        ],
+        "timed_out": false
+      },
+      "wallet": {
+        "query": "심사임당 지갑",
+        "lists": [
+          [
+            200,
+            367
+          ],
+          [
+            503,
+            0
+          ]
+        ],
+        "first_ms": {
+          "combined": 562,
+          "context": 562,
+          "image": 562
+        },
+        "first_scored_photo_ms": 3765,
+        "elapsed_ms": 44765,
+        "api_keywords": null,
+        "name_clue_ids": null,
+        "failure_reasons": null,
+        "final": [
+          {
+            "channel": "combined",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "남성 반지갑",
+                "pending": false
+              },
+              {
+                "title": "카드지갑",
+                "pending": false
+              },
+              {
+                "title": "캘빈클라인 카드지갑",
+                "pending": false
+              },
+              {
+                "title": "카드지갑(브랜드 MARIS)",
+                "pending": false
+              }
+            ]
+          },
+          {
+            "channel": "context",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "MUQAJAN 남성용지갑",
+                "pending": false
+              },
+              {
+                "title": "입생로랑 지갑 및 가방",
+                "pending": false
+              },
+              {
+                "title": "검은색 지갑",
+                "pending": false
+              },
+              {
+                "title": "샤넬 카드지갑",
+                "pending": false
+              }
+            ]
+          },
+          {
+            "channel": "image",
+            "coverage": "사진 162장 · 비교 완료 143장 · 미완료 0장 · 확인 실패 19장 · 사진 없음 205건",
+            "cards": [
+              {
+                "title": "남성 반지갑",
+                "pending": false
+              },
+              {
+                "title": "카드지갑",
+                "pending": false
+              },
+              {
+                "title": "캘빈클라인 카드지갑",
+                "pending": false
+              },
+              {
+                "title": "카드지갑(브랜드 MARIS)",
+                "pending": false
+              }
+            ]
+          }
+        ],
+        "timed_out": false
+      }
+    },
+    "archived_official_period_records": 25613,
+    "archive_first_round": {
+      "english_alias_only": {
+        "query": "구찌 가방",
+        "lists": [
+          [
+            200,
+            377
+          ],
+          [
+            503,
+            0
+          ]
+        ],
+        "first_ms": {
+          "combined": 640,
+          "context": 640,
+          "image": 640
+        },
+        "first_scored_photo_ms": 79312,
+        "elapsed_ms": 79547,
+        "api_keywords": [
+          "Gucci",
+          "가방"
+        ],
+        "name_clue_ids": 1,
+        "failure_reasons": null,
+        "final": [
+          {
+            "channel": "combined",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "kangol 가방(신분증)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "가방",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "여성용가방",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "여성가방",
+                "pending": false,
+                "unconfirmed": false
+              }
+            ]
+          },
+          {
+            "channel": "context",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "kangol 가방(신분증)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "가방",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "여성용가방",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "여성가방",
+                "pending": false,
+                "unconfirmed": false
+              }
+            ]
+          },
+          {
+            "channel": "image",
+            "coverage": "사진 178장 · 비교 완료 160장 · 미완료 0장 · 확인 실패 18장 · 사진 없음 199건",
+            "cards": [
+              {
+                "title": "도시락가방(조각케익)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "가방을 보관중입니다",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "크로스백",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "수영가방(여성수영복)",
+                "pending": false,
+                "unconfirmed": false
+              }
+            ]
+          }
+        ],
+        "timed_out": false
+      },
+      "final": {
+        "query": "구찌 가방",
+        "lists": [
+          [
+            200,
+            410
+          ],
+          [
+            503,
+            0
+          ]
+        ],
+        "first_ms": {
+          "combined": 704,
+          "context": 704,
+          "image": 704
+        },
+        "first_scored_photo_ms": 938,
+        "elapsed_ms": 22641,
+        "api_keywords": [
+          "구찌",
+          "Gucci",
+          "가방"
+        ],
+        "name_clue_ids": 34,
+        "failure_reasons": {
+          "decode": 19,
+          "mime": 3
+        },
+        "final": [
+          {
+            "channel": "combined",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "구찌 클러치백가방(고동색)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "구찌가방",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "kangol 가방(신분증)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "가방",
+                "pending": false,
+                "unconfirmed": false
+              }
+            ]
+          },
+          {
+            "channel": "context",
+            "coverage": null,
+            "cards": [
+              {
+                "title": "구찌 클러치백가방(고동색)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "구찌가방",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "kangol 가방(신분증)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "가방",
+                "pending": false,
+                "unconfirmed": false
+              }
+            ]
+          },
+          {
+            "channel": "image",
+            "coverage": "사진 198장 · 비교 완료 176장 · 미완료 0장 · 확인 실패 22장 · 사진 없음 212건",
+            "cards": [
+              {
+                "title": "구찌 클러치백가방(고동색)",
+                "pending": false,
+                "unconfirmed": false
+              },
+              {
+                "title": "도시락가방(조각케익)",
+                "pending": false,
+                "unconfirmed": true
+              },
+              {
+                "title": "가방을 보관중입니다",
+                "pending": false,
+                "unconfirmed": true
+              },
+              {
+                "title": "크로스백",
+                "pending": false,
+                "unconfirmed": true
+              }
+            ]
+          }
+        ],
+        "timed_out": false
+      }
+    },
+    "image_modes": [
+      {
+        "mode": "text",
+        "first_relevant_ms": {
+          "추천 후보": 395,
+          "설명이 잘 맞는 후보": 395,
+          "사진이 닮은 후보": 395
+        },
+        "final": {
+          "sections": [
+            {
+              "name": "추천 후보",
+              "cards": [
+                "인형 19",
+                "인형 20",
+                "인형 21",
+                "인형 22"
+              ]
+            },
+            {
+              "name": "설명이 잘 맞는 후보",
+              "cards": [
+                "인형 19",
+                "인형 20",
+                "인형 21",
+                "인형 22"
+              ]
+            },
+            {
+              "name": "사진이 닮은 후보",
+              "cards": [
+                "인형 19",
+                "인형 21",
+                "인형 22",
+                "인형 20"
+              ]
+            }
+          ],
+          "running": false,
+          "coverage": "사진 22장 · 비교 완료 22장 · 미완료 0장 · 확인 실패 0장"
+        }
+      },
+      {
+        "mode": "mixed",
+        "first_relevant_ms": {
+          "추천 후보": 276,
+          "설명이 잘 맞는 후보": 276,
+          "사진이 닮은 후보": 4544
+        },
+        "final": {
+          "sections": [
+            {
+              "name": "추천 후보",
+              "cards": [
+                "인형 20",
+                "인형 22",
+                "인형 21",
+                "인형 19"
+              ]
+            },
+            {
+              "name": "설명이 잘 맞는 후보",
+              "cards": [
+                "인형 19",
+                "인형 20",
+                "인형 21",
+                "인형 22"
+              ]
+            },
+            {
+              "name": "사진이 닮은 후보",
+              "cards": [
+                "인형 21",
+                "인형 19",
+                "인형 22",
+                "인형 20"
+              ]
+            }
+          ],
+          "running": false,
+          "coverage": "사진 22장 · 비교 완료 22장 · 미완료 0장 · 확인 실패 0장"
+        }
+      },
+      {
+        "mode": "photo",
+        "first_relevant_ms": {
+          "추천 후보": 4412,
+          "설명이 잘 맞는 후보": 4412,
+          "사진이 닮은 후보": 4412
+        },
+        "final": {
+          "sections": [
+            {
+              "name": "추천 후보",
+              "cards": [
+                "인형 19",
+                "인형 22",
+                "인형 21",
+                "인형 20"
+              ]
+            },
+            {
+              "name": "설명이 잘 맞는 후보",
+              "cards": [
+                "인형 19",
+                "인형 22",
+                "인형 21",
+                "인형 20"
+              ]
+            },
+            {
+              "name": "사진이 닮은 후보",
+              "cards": [
+                "인형 19",
+                "인형 21",
+                "인형 22",
+                "인형 20"
+              ]
+            }
+          ],
+          "running": false,
+          "coverage": "사진 22장 · 비교 완료 22장 · 미완료 0장 · 확인 실패 0장"
+        }
+      }
+    ]
+  }
+}

@@ -899,6 +899,7 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
             "photoSearch": payload.photoSearch,
             "photoCategory": payload.photoCategory.strip(),
             **({"referenceCategory": payload.referenceCategory} if payload.referenceCategory else {}),
+            **({"includeReferenceText": True} if payload.includeReferenceText else {}),
             **({"foundRegion": payload.foundRegion} if payload.foundRegion else {}),
             "period": search_period.resolve_period(
                 {"from": payload.fromDate, "to": payload.toDate}, payload.hints,
@@ -909,7 +910,12 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
         sort_keys=True,
         ensure_ascii=False,
     )
-    return "search:v14:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    # Preserve unaffected searches and shared public-page caches.
+    clues = search_intent.clues_for(payload.originalQuery or payload.keyword) if payload.periodSearch else ()
+    changed = any(c.origin == "local_catalog" for c in clues) or (
+        any(c.role == "uncertain" for c in clues) and any(c.role == "target" for c in clues))
+    version = "v20" if changed else "v19"
+    return f"search:{version}:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _lostfound_list_key(payload: LostFoundListRequest) -> str:
@@ -1576,6 +1582,7 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
                 payload.periodCursor.model_dump() if payload.periodCursor else None,
                 original_query=payload.originalQuery, photo_category=payload.photoCategory,
                 reference_category=payload.referenceCategory,
+                **({"include_reference_text": True} if payload.includeReferenceText and payload.photoSearch else {}),
                 filters={"from": payload.fromDate, "to": payload.toDate,
                          **({"region": payload.foundRegion} if payload.foundRegion else {})},
             )
