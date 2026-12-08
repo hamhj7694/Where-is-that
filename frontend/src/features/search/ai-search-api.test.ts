@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { matchPublicItemImages, prepareAiSearch, rankLostContextCandidates, type AiContextRankCandidate, type AiSearchPlan } from './ai-search-api'
+import { matchPublicItemImages, prepareAiSearch, rankLostContextCandidates, refineLocalTarget, type AiContextRankCandidate, type AiSearchPlan } from './ai-search-api'
 
 const plan: AiSearchPlan = {
   originalQuery: '검은 지갑',
@@ -36,6 +36,22 @@ const contextCandidate: AiContextRankCandidate = {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('AI 검색 API', () => {
+  it.each([
+    ['selected', '2', '2'],
+    ['selected', '1', undefined],
+    ['selected', '9', undefined],
+    ['abstained', '2', undefined],
+  ])('추가 해석 결과 %s / %s를 현재 검색의 품목 단서와 대조한다', async (status, targetId, expected) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ status, targetId }))
+    vi.stubGlobal('fetch', fetch)
+    const intent = { clues: [{ id: '1', role: 'color' }, { id: '2', role: 'target' }] }
+    const query = '모자 옆에 놓고 온 우산'
+    await expect(refineLocalTarget(query, intent, new AbortController().signal)).resolves.toBe(expected)
+    const [path, request] = fetch.mock.calls[0] as [string, RequestInit]
+    expect(path).toBe('/api/ai/search/refine-target-local')
+    expect(JSON.parse(String(request.body))).toEqual({ query })
+  })
+
   it('사진이나 외부 동의 없이 텍스트 계획을 요청한다', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(plan), { status: 200 }))
     vi.stubGlobal('fetch', fetch)

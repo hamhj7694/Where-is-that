@@ -197,6 +197,11 @@ def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
     words = [(match.group(), match.start()) for match in WORD.finditer(text)]
     relation = next((match for match in RELATION.finditer(text)
                      if match.start() > 0 and any(position < match.start() for _, position in words)), None)
+    # An explicitly depicted object modifies its carrier. Only resolve the relation
+    # locally when both adjacent nouns are recognized; longer phrases can stay ambiguous.
+    depicted = {match.start(1): match for match in re.finditer(
+        r"(?<!\w)([가-힣]+?)[이가]\s+(그려진|새겨진|수놓인)\s+([가-힣]+)", text,
+    ) if local_vision.is_public_object_name(match[1]) and local_vision._object_label(match[3])}
     findings: list[Clue] = []
 
     def add(kind: str, term: str, aliases: tuple[str, ...], visual: str = "", scope: str = "local",
@@ -206,6 +211,7 @@ def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
             findings.append(Clue(str(len(findings)), kind, term, aliases, visual, scope, dimension, origin))
 
     consumed: set[int] = set()
+    consumed.update(match.start(2) for match in depicted.values())
 
     def consume(matched: tuple[str, ...]) -> None:
         for alias in matched:
@@ -250,6 +256,8 @@ def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
     specific_clothing = any(token in _GARMENT_WORDS for token, _ in words)
     for token, position in words:
         stem = SUFFIX.sub("", token)
+        if token.endswith("만") and local_vision.is_public_object_name(token[:-1]):
+            stem = token[:-1]
         guesses = (token, stem)
         if position in consumed or FILLER.fullmatch(token) or token.isnumeric() or (specific_clothing and token in {"옷", "의류"}):
             continue
@@ -279,8 +287,11 @@ def clues_for(query: str, fact: SubjectFact | None = None) -> tuple[Clue, ...]:
             add("color", token, aliases, color)
             continue
         feature = next((local_vision._VISUAL_FEATURE_MAP[guess] for guess in guesses if guess in local_vision._VISUAL_FEATURE_MAP), "")
-        label = next((local_vision._object_label(guess) for guess in guesses if guess), None)
-        if relation and position < relation.start() and label:
+        label = local_vision._object_label(token) or local_vision._object_label(stem)
+        if position in depicted and label:
+            noun = depicted[position][1]
+            add("distinguishing", noun, (noun,), label + " illustration", dimension="print")
+        elif relation and position < relation.start() and label:
             noun = token if local_vision._object_label(token) else stem
             relation_kind = _RELATION_KIND.get(relation.group(), "print")
             detail = label + (" shape" if relation_kind == "shape" else " logo" if relation_kind == "logo" else " illustration")
@@ -330,7 +341,8 @@ def intent_payload(query: str, filters: dict, fact: SubjectFact | None = None) -
     return {
         "version": 2,
         "primaryItems": [clue.text for clue in targets],
-        "relation": "marked_item" if targets and RELATION.search(query) else "multiple_objects" if len(targets) > 1 else None,
+        "relation": "marked_item" if targets and (RELATION.search(query) or any(c.dimension == "print" for c in clues))
+                    else "multiple_objects" if len(targets) > 1 else None,
         "lookupAdvice": lookup_reason,
         "unresolved": [{"text": clue.text, "hypotheses": ["label_or_alias", "visual_description"]}
                        for clue in unresolved[:3]],

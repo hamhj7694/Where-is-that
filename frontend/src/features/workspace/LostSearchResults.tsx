@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { refineLocalTarget } from '../search/ai-search-api'
 import { ArrowRight, Bot, MessageSquare, Sparkles } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import Modal from '../../components/Modal'
@@ -333,6 +334,9 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const candidateViewScope = JSON.stringify([accountScope, recordId, requestKey, foundLookup, candidateViewGeneration])
   const [stopped, setStopped] = useState(() => textPhotoSearch && restoredSnapshot?.textPhotoPaused === true)
   const knowledgeScope = JSON.stringify([recordId, requestKey, reloadToken])
+  const [targetDecision, setTargetDecision] = useState<{ scope: string; id: string }>()
+  const selectedTargetId = targetDecision?.scope === candidateViewScope ? targetDecision.id
+    : reloadToken === 0 ? restoredSnapshot?.selectedTargetId : undefined
   const [inferredReference, setInferredReference] = useState<{ scope: string; profile: ReferenceProfile; done: boolean }>()
   const activeProfile = inferredReference?.scope === knowledgeScope ? inferredReference.profile : undefined
   const profile = useMemo(() => {
@@ -352,16 +356,22 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const stableCandidates = useRef(new Map<LostResultChannel, Map<string, Candidate>>())
   const [newItems, setNewItems] = useState<FoundItem[]>(() => restoredSnapshot?.newRaw ?? [])
   const itemQuery = draft.aiPlan?.intent?.itemQuery || draft.query
+  const supportedTarget = useCallback((row: FoundItem) => selectedTargetId !== undefined && !!row.searchEvidence?.some(
+    clue => clue.id === selectedTargetId && clue.role === 'target' && clue.state === 'supported',
+  ), [selectedTargetId])
+  const additionalTargetRows = useMemo(() => selectedTargetId === undefined ? []
+    : [...live.photoRaw, ...(live.referenceTextRaw ?? [])].filter(supportedTarget),
+  [selectedTargetId, live.photoRaw, live.referenceTextRaw, supportedTarget])
   const evidenceTerms = useMemo(() => lostTextEvidenceTerms(itemQuery), [itemQuery])
   const visibleNewItems = useMemo(
     () => newPhotosInResults(live.raw, newItems.filter(item => hasPublicClue(item, evidenceTerms))),
     [live.raw, newItems, evidenceTerms],
   )
   const publicText = useMemo(() => uniqueGalleryItems(mergeKnowledgeRows([...live.raw, ...live.contextRaw, ...live.photoRaw.filter(
-    item => knowledge?.annotations[item.id]?.contextScore !== undefined), ...visibleNewItems], knowledge))
+    item => knowledge?.annotations[item.id]?.contextScore !== undefined), ...additionalTargetRows, ...visibleNewItems], knowledge))
     .filter(item => !hasConflictingLostTarget(item.searchEvidence)
       && (knowledge?.annotations[item.id]?.contextScore !== undefined || hasPublicClue(item, evidenceTerms))),
-  [live.raw, live.contextRaw, live.photoRaw, evidenceTerms, knowledge, visibleNewItems])
+  [live.raw, live.contextRaw, live.photoRaw, evidenceTerms, knowledge, visibleNewItems, additionalTargetRows])
   const textEvidenceIds = useMemo(() => new Set(publicText.map(item => toCandidate(item).id)), [publicText])
   const [baselineIds, setBaselineIds] = useState<string[]>(() => restoredSnapshot?.baselineIds ?? [])
   const [lastRefreshAt, setLastRefreshAt] = useState<number | undefined>(() => restoredSnapshot?.lastRefreshAt)
@@ -469,10 +479,20 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
         const message = error instanceof Error && error.message ? error.message : '검색 결과를 불러오지 못했어요.'
         setLive({ ...initialLive(false), error: message })
       })
+    const intent = draft.aiPlan?.intent
+    if (intent?.refineTargetLocally && originalQuery) {
+      void Promise.resolve().then(async () => {
+        controller.signal.throwIfAborted()
+        const id = await refineLocalTarget(originalQuery, intent, controller.signal)
+        if (id !== undefined && !controller.signal.aborted && searchRequest.current === current) {
+          setTargetDecision({ scope: candidateViewScope, id })
+        }
+      }).catch(() => { /* The original search continues independently. */ })
+    }
     return dispose
     // Draft and hints objects may be replaced by equivalent values when the URL,
     // assistant or account snapshot changes. Only the submitted search defines the session.
-  }, [recordId, requestKey, reloadToken, referenceRun, knowledgeScope])
+  }, [recordId, requestKey, reloadToken, referenceRun, knowledgeScope, candidateViewScope])
 
   // 화면 표시용 중복 제거와 AI 맞춤 조건 적용을 누적된 전체 응답에 한 번에 적용한다(페이지 경계에도 안전).
   const criteriaResult = useMemo(() => applyCriteria(publicText, criteria), [publicText, criteria])
@@ -512,11 +532,12 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
       hintsKey,
       requestKey,
       candidateViewGeneration,
+      selectedTargetId,
       params: params.toString(),
       raw: compactFoundItems(live.raw),
       photoRaw: compactFoundItems(live.photoRaw),
       // Keep matched public records, not the unfiltered text pool or photo-derived query data.
-      contextRaw: compactFoundItems(uniqueGalleryItems([...live.contextRaw, ...referenceTextMatches])),
+      contextRaw: compactFoundItems(uniqueGalleryItems([...live.contextRaw, ...referenceTextMatches, ...additionalTargetRows])),
       ...(referenceRegistryRows.length ? { referenceRegistryRows: compactFoundItems(referenceRegistryRows) } : {}),
       fetched: live.fetched,
       periodRows: live.periodRows,
@@ -538,7 +559,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     }
     saveLostResultsSnapshot(snapshotKey, snapshot)
   }, [snapshotKey, keyword, hintsKey, requestKey, params, live, baselineIds, contextRank, visualMatch, criteriaResult.scores,
-    newItems, lastRefreshAt, publicText, textPhotoSearch, stopped, candidateViewGeneration, referenceTextMatches, referenceRegistryRows])
+    newItems, lastRefreshAt, publicText, textPhotoSearch, stopped, candidateViewGeneration, referenceTextMatches, referenceRegistryRows,
+    selectedTargetId, additionalTargetRows])
 
   const fetchNextPage = useCallback((autoCompare: boolean) => {
     const current = searchRequest.current
@@ -603,9 +625,9 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const contextPageItems = contextSourceBase.slice((contextPage - 1) * 12, contextPage * 12)
   const contextPageLoaded = !!live.apiPage && (!channel || contextSourceBase.length >= contextPage * 12 || !hasMore)
   const rawByCandidateId = useMemo(() => new Map(uniqueGalleryItems(mergeKnowledgeRows(
-    [...live.raw, ...live.contextRaw, ...live.photoRaw, ...visibleNewItems, ...referenceTextMatches], knowledge,
+    [...live.raw, ...live.contextRaw, ...live.photoRaw, ...visibleNewItems, ...referenceTextMatches, ...additionalTargetRows], knowledge,
   )).map(item => [toCandidate(item).id, item])),
-  [live.raw, live.contextRaw, live.photoRaw, visibleNewItems, referenceTextMatches, knowledge])
+  [live.raw, live.contextRaw, live.photoRaw, visibleNewItems, referenceTextMatches, knowledge, additionalTargetRows])
   const contextPageCandidates = contextPageItems.flatMap(item => {
     const raw = rawByCandidateId.get(item.id)
     return raw ? [toAiContextRankCandidate(raw)] : []
@@ -790,6 +812,19 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const weakPhotoCandidates = sortByRankTier(unmatchedPhotoCandidates.filter(item => scoredPhotoIds.has(item.id)),
     comparedPhotoScores, NO_RANK_SCORES)
   const channelSources = { combined: combinedSource, context: baselineContext, image: imageSource }
+  const targetScores = new Map<string, number>()
+  if (selectedTargetId !== undefined) {
+    for (const [id, row] of rawByCandidateId) {
+      if (row.searchEvidence?.some(clue => clue.role === 'target' && clue.id === selectedTargetId)) {
+        targetScores.set(id, Number(supportedTarget(row)))
+      }
+    }
+    for (const which of ['context', 'combined'] as const) {
+      const tiers = which === 'context' ? contextTiers : combinedTiers
+      channelSources[which] = reorderDescriptionSlots(channelSources[which], targetScores,
+        item => JSON.stringify([tiers.get(item.id) ?? 0, needsPhotoReview(item.id, which), publicDatePriority(item.foundAt, live.coverage)]))
+    }
+  }
   if (live.coverage?.priorityFrom) {
     const channelTiers = { combined: combinedTiers, context: contextTiers, image: imageTiers }
     for (const which of LOST_RESULT_CHANNELS) {
@@ -816,7 +851,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
 
   const rerankEnabled = draft.aiPlan?.intent?.descriptionReranker === true && !!originalQuery && (!channel || channel === 'context')
   const shortlist = rerankEnabled && !live.loading && searchRequest.current?.scope === knowledgeScope
-    && searchRequest.current.ready ? baselineContext.slice(0, 12).flatMap(item => {
+    && searchRequest.current.ready ? channelSources.context.slice(0, 12).flatMap(item => {
       const row = rawByCandidateId.get(item.id)
       if (!row) return []
       const text = [...new Set([row.name, row.category, row.color, row.notes, row.subject].filter(Boolean))].join(' ').slice(0, 2000)
@@ -824,8 +859,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     }) : []
   const descriptionScores = useDescriptionRerank(JSON.stringify([candidateViewScope, contextFilters]), originalQuery,
     rerankEnabled, stopped, shortlist)
-  const contextSource = reorderDescriptionSlots(baselineContext, descriptionScores,
-    item => JSON.stringify([contextTiers.get(item.id) ?? 0, publicDatePriority(item.foundAt, live.coverage)]))
+  const contextSource = reorderDescriptionSlots(channelSources.context, descriptionScores,
+    item => JSON.stringify([contextTiers.get(item.id) ?? 0, publicDatePriority(item.foundAt, live.coverage), targetScores.get(item.id)]))
   channelSources.context = contextSource
 
   const viewKey = candidateViewScope + ':view-v5:' + (channel ?? 'preview')
@@ -872,7 +907,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const candidateUpdatesReady = searchRequest.current?.scope === knowledgeScope
     && searchRequest.current.ready && (!live.loading || Object.values(channelSources).some(source => source.length > 0))
   const candidateUpdates: Record<LostResultChannel, SearchCandidateUpdates> = {
-    combined: useAddedSearchCandidates(viewKey + ':combined', combinedSource.map(item => item.id),
+    combined: useAddedSearchCandidates(viewKey + ':combined', channelSources.combined.map(item => item.id),
       candidateUpdatesReady && combinedSource.length > 0, undefined, isReading('combined')),
     context: useAddedSearchCandidates(viewKey + ':context', contextSource.map(item => item.id),
       candidateUpdatesReady && contextSource.length > 0, undefined, isReading('context')),

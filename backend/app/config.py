@@ -49,6 +49,7 @@ def _bool_env(name: str, default: bool) -> bool:
 
 
 ALLOWED_ORIGINS = _allowed_origins()
+LOCAL_TARGET_GRAPH = _bool_env("GEUGEO_LOCAL_TARGET_GRAPH", False)
 SESSION_COOKIE_NAME = "geugeo_eodi_session"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 14
 COOKIE_SECURE = os.environ.get("GEUGEO_COOKIE_SECURE", "").strip().lower() in {"1", "true", "yes"}

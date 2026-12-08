@@ -29,6 +29,7 @@ export interface AiSearchPlan {
   criteria?: AiSearchCriteria
   intent?: {
     itemQuery?: string
+    refineTargetLocally?: boolean
     descriptionReranker?: boolean
     requiresPublicPhoto?: boolean
     publicLookupRecommended?: boolean
@@ -56,6 +57,18 @@ export interface AiContextRankCandidate {
   placeAddress: string
   placeRoadAddress: string
   placeCategory: string
+}
+
+/** Only an existing clue from this search may affect the candidate list. */
+export async function refineLocalTarget(query: string, intent: AiSearchPlan['intent'], signal: AbortSignal) {
+  const response = await fetch('/api/ai/search/refine-target-local', {
+    method: 'POST', credentials: 'omit', signal: searchSignal(signal, 35_000),
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }),
+  })
+  if (!response.ok) return undefined
+  const result = await response.json()
+  return result?.status === 'selected'
+    ? intent?.clues?.find(clue => clue.role === 'target' && clue.id === result.targetId)?.id : undefined
 }
 
 export type AiLocationRelation = 'direct_match' | 'possible_nearby' | 'regional_context' | 'uncertain' | 'not_applicable'

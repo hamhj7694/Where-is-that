@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import description_reranker, local_vision, name_terms, police_api, public_knowledge_api, search_intent, search_period, web_reference
+from . import config, local_target_graph
 from .ai_pipeline import (
     AiPipelineError,
     match_visual_features,
@@ -64,6 +65,8 @@ def prepare_public_text(request: PublicTextInput) -> AiSearchPlan:
         intent["itemQuery"] = focused
     if description_reranker.configured_directory():
         intent["descriptionReranker"] = True
+    if config.LOCAL_TARGET_GRAPH and local_target_graph.choices_for(query):
+        intent["refineTargetLocally"] = True
     intent["publicLookupRecommended"] = public_knowledge_api.should_lookup_public_name(focused)
     if intent["uncertainTarget"] and "그림" in query:
         question = ["어떤 물건에 그려져 있는지 기억나면 함께 적어 주세요."]
@@ -77,6 +80,16 @@ def prepare_public_text(request: PublicTextInput) -> AiSearchPlan:
         filters=request.filters, criteria=AiSearchCriteria(prefer=terms),
         intent=intent, clarificationQuestions=question,
     )
+
+
+class TargetQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/search/refine-target-local")
+def refine_public_target(request: TargetQuery) -> dict:
+    return local_target_graph.refine(request.query.strip())
 
 
 class PublicVisualCandidate(AiVisualMatchCandidate):

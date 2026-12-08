@@ -29,6 +29,7 @@ export interface LostResultsSnapshot {
   hintsKey: string
   requestKey?: string
   candidateViewGeneration?: number
+  selectedTargetId?: string
   params: string
   raw: FoundItem[]
   photoRaw?: FoundItem[]
