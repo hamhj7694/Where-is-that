@@ -1,3 +1,4 @@
+import { loadPublicThumbnails, PUBLIC_THUMBNAIL_BATCH } from './public-thumbnails'
 import { PUBLIC_BATCH_TIMEOUT, searchSignal } from './public-search-work'
 import type { AiVisualMatchResponse, AiVisualMatchResult, PhotoFailure } from './ai-search-api'
 import { canUseLocalPhotoDevice, makeThumbnail, requestGalleryModel } from './gallery-local-rank'
@@ -10,7 +11,7 @@ export function canUseLostReferenceSearch() {
   return (browserReferenceEnabled && supportsBrowserPhotoModel()) || canUseLocalPhotoDevice()
 }
 
-export const LOST_REFERENCE_BATCH_SIZE = 8
+export const LOST_REFERENCE_BATCH_SIZE = PUBLIC_THUMBNAIL_BATCH
 
 export class LostReferenceUnreadable extends Error {
   constructor() { super('참고 사진을 읽지 못했어요. 다른 사진을 선택하거나 찾는 물건을 글로 알려 주세요.') }
@@ -163,14 +164,7 @@ export class LostReferenceRun {
       signal.throwIfAborted()
       if (!this.usableCount) throw new LostReferenceUnreadable()
       // This request contains only the URLs of public records. The device request is separate.
-      const publicReply = await fetch('/api/lostfound/photos/local-thumbnails', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit',
-        cache: 'no-store', redirect: 'error', signal, body: JSON.stringify({ urls: [...pending.keys()] }),
-      })
-      if (!publicReply.ok) throw new Error('공개 사진을 불러오지 못했어요.')
-      const { photos, failures: failedUrls } = await publicReply.json() as {
-        photos: Record<string, string>; failures?: Record<string, PhotoFailure>
-      }
+      const { photos, failures: failedUrls } = await loadPublicThumbnails([...pending.keys()], signal)
       for (const candidate of candidates) {
         if (failedUrls?.[candidate.imageUrl]) failures[candidate.id] = failedUrls[candidate.imageUrl]
       }

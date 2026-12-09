@@ -1,3 +1,4 @@
+import base64
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -42,6 +43,57 @@ def test_public_image_stationary_failures_are_terminal(monkeypatch):
     assert public_photo_api.read_public_thumbnail(allowed) == (None, "decode")
     photo, error = public_photo_api.read_public_thumbnail(allowed)
     assert photo.startswith("data:image/jpeg;base64,") and error is None
+
+
+@pytest.mark.parametrize("image_format", ["JPEG", "MPO"])
+def test_large_public_jpeg_decodes_first_image_with_correct_orientation(monkeypatch, image_format):
+    monkeypatch.setattr(public_photo_api, "_MAX_PIXELS", 160_000)
+    source = BytesIO()
+    exif = Image.Exif()
+    exif[274] = 6
+    extra = {"save_all": True, "append_images": [Image.new("RGB", (464, 348), "blue")]} if image_format == "MPO" else {}
+    Image.new("RGB", (464, 348), "orange").save(source, format=image_format, exif=exif, **extra)
+    url = "https://www.lost112.go.kr/test/rotated.jpg"
+    monkeypatch.setattr(public_photo_api, "_download_public_bytes", lambda _: source.getvalue())
+    photo, failure = public_photo_api.read_public_thumbnail(url, side=80)
+    assert failure is None
+    with Image.open(BytesIO(base64.b64decode(photo.split(",", 1)[1]))) as thumbnail:
+        assert thumbnail.size == (60, 80)
+        assert not thumbnail.getexif()
+        red, _, blue = thumbnail.getpixel((30, 40))
+        assert red > blue
+
+
+@pytest.mark.parametrize(("image_format", "dimensions"), [("PNG", (464, 348)), ("JPEG", (800, 600))])
+def test_oversized_public_images_keep_decode_limits(monkeypatch, image_format, dimensions):
+    monkeypatch.setattr(public_photo_api, "_MAX_PIXELS", 160_000)
+    source = BytesIO()
+    Image.new("RGB", dimensions).save(source, format=image_format)
+    assert public_photo_api.thumbnail_data(source.getvalue(), side=80, quality=86) is None
+
+
+@pytest.mark.parametrize(("content_type", "payload_format", "expected_failure"), [
+    ("application/octet-stream", "BMP", None),
+    ("application/octet-stream", "JPEG", None),
+    ("application/octet-stream", "TIFF", "mime"),
+    ("application/octet-stream", "HTML", "mime"),
+    ("text/html", "JPEG", "mime"),
+])
+def test_public_photo_generic_content_type_requires_a_supported_image(monkeypatch, content_type, payload_format, expected_failure):
+    source = BytesIO()
+    if payload_format == "HTML":
+        source.write(b"<html>unavailable</html>")
+    else:
+        Image.new("RGB", (40, 25)).save(source, format=payload_format)
+
+    def response(request):
+        return httpx.Response(200, headers={"content-type": content_type}, content=source.getvalue())
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        monkeypatch.setattr(public_photo_api, "_client", client)
+        photo, failure = public_photo_api.read_public_thumbnail("https://www.lost112.go.kr/test/type", side=32)
+    assert failure == expected_failure
+    assert bool(photo) == (expected_failure is None)
 
 
 def test_direct_visual_retry_only_repeats_transient_candidates(monkeypatch):

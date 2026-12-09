@@ -40,9 +40,14 @@
 .lost-results__filters { border-top: 1px solid var(--line); padding: 6px var(--space-4); }
 .lost-results__filters .filter-bar { margin: 0; }
 .lost-results__filters .filter-chip--accordion { font-weight: 650; }
-.lost-results__filters .filter-bar__applied {
-  display: flex; flex-wrap: wrap; gap: var(--space-2); flex-basis: 100%; padding-bottom: var(--space-2);
+.filter-bar__applied {
+  display: flex; align-items: center; gap: var(--space-2); flex: 1 1 0; min-width: 0;
+  overflow-x: auto; scrollbar-width: thin; padding: 3px;
 }
+.filter-bar__applied .filter-chip, .filter-bar > .filter-chip--accordion {
+  flex: none; white-space: nowrap;
+}
+.filter-bar__applied .filter-chip { max-width: none; }
 .lost-results__filters .filter-bar__applied .filter-chip { background: var(--raised); border-color: var(--line); }
 .lost-results__filters .filter-bar__applied .filter-chip:hover { border-color: var(--control-line); }
 .lost-results__filters .filter-accordion[data-open='true'] { margin: 0; }
@@ -110,7 +115,26 @@
 .lost-result-placeholder__body > span:last-child { width: 36%; }
 .lost-result-placeholder__body > p { margin: 0; color: var(--text-secondary); line-height: 1.6; }
 @media (max-width: 900px) {
-  .lost-result-grid--waiting > :nth-child(n + 3) { display: none; }
+  body:has(.lost-results:not(.lost-results--channel)) { min-width: min(320px, 100%); }
+  .lost-results:not(.lost-results--channel) .lost-result-section > .lost-result-grid,
+  .lost-results:not(.lost-results--channel) .lost-result-section > .lost-photo-review > .lost-result-grid {
+    --preview-gap: clamp(6px, 1.6vw, 16px);
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: calc((100% + var(--preview-gap)) / var(--preview-columns, 4) - var(--preview-gap));
+    column-gap: var(--preview-gap);
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    & > * { scroll-snap-align: start; }
+  }
+  .lost-results:not(.lost-results--channel) .lost-result-grid .found-card:focus-visible { outline-offset: -2px; }
+  .lost-results--channel .lost-result-grid--waiting > :nth-child(n + 3) { display: none; }
+}
+@media (max-width: 480px) {
+  .lost-result-section { --preview-columns: 3; }
+}
+@media (max-width: 375px) {
+  .lost-result-section { --preview-columns: 2; }
 }
 .lost-result-grid .found-card__body h3 { font-size: 15px; font-weight: 500; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .lost-result-grid .found-card__body p, .lost-result-grid .found-card__body small { font-size: 12px; }

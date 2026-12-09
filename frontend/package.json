@@ -8,6 +8,7 @@
     "dev:web": "vite --host 127.0.0.1",
     "dev:local-gallery": "node local-gallery/bridge.mjs",
     "build": "tsc -b && vite build",
+    "build:release": "tsc -b && node scripts/stage-browser-photo-model.mjs --build-release",
     "build:pipeline": "vite build --config vite.pipeline.config.ts",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",

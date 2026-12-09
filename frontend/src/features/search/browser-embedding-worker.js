@@ -27,7 +27,8 @@ async function graph(path) {
   const source = assets[path]
   const cache = await self.caches?.open('dasichatda-data002-c-public-graphs-v1').catch(() => null)
   const cached = await cache?.match(url)
-  const response = cached ?? await fetch(url, { credentials: 'omit', redirect: 'error' })
+  // The model files live on the app origin, including access-controlled previews.
+  const response = cached ?? await fetch(url, { mode: 'same-origin', credentials: 'same-origin', redirect: 'error' })
   if (!response.ok) throw new Error('브라우저 모델 파일을 불러오지 못했어요.')
   const bytes = await response.arrayBuffer()
   const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), value => value.toString(16).padStart(2, '0')).join('')

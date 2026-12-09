@@ -1,17 +1,106 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 from .config import DB_PATH
 
 
+class _RemoteRow(tuple):
+    """Keep SQLite's named and positional access for rows returned by libSQL."""
+
+    def __new__(cls, values, columns):
+        row = super().__new__(cls, values)
+        row.columns = columns
+        return row
+
+    def keys(self):
+        return self.columns
+
+    def __getitem__(self, key):
+        return super().__getitem__(self.columns.index(key) if isinstance(key, str) else key)
+
+
+class _RemoteCursor:
+    def __init__(self, cursor):
+        self.cursor = cursor
+
+    @property
+    def lastrowid(self):
+        return self.cursor.lastrowid
+
+    def fetchone(self):
+        with _remote_operation():
+            values = self.cursor.fetchone()
+            if values is None:
+                return None
+            return _RemoteRow(values, tuple(column[0] for column in self.cursor.description))
+
+    def fetchall(self):
+        with _remote_operation():
+            columns = tuple(column[0] for column in self.cursor.description or ())
+            return [_RemoteRow(values, columns) for values in self.cursor.fetchall() or ()]
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+class _RemoteConnection:
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, params=()):
+        with _remote_operation():
+            return _RemoteCursor(self.connection.execute(sql, tuple(params)))
+
+    def executescript(self, script):
+        with _remote_operation():
+            self.connection.executescript(script)
+
+    def commit(self):
+        with _remote_operation():
+            self.connection.commit()
+
+    def close(self):
+        self.connection.close()
+
+    def __enter__(self):
+        self.connection.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        with _remote_operation():
+            return self.connection.__exit__(*exc)
+
+
+@contextmanager
+def _remote_operation():
+    # libsql reports remote statement and transaction failures as ValueError.
+    # Existing optional-cache callers already recover from SQLite DB errors.
+    try:
+        yield
+    except ValueError as error:
+        raise sqlite3.OperationalError("Remote SQLite operation failed.") from error
+
+
 def connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=10)
-    connection.row_factory = sqlite3.Row
+    url = os.environ.get("TURSO_DATABASE_URL")
+    token = os.environ.get("TURSO_AUTH_TOKEN")
+    if url or token or os.environ.get("VERCEL") == "1":
+        if not (url and url.startswith(("libsql://", "https://", "wss://")) and token):
+            raise RuntimeError("A remote SQLite database and its server token are required.")
+        import libsql
+
+        endpoint = "https://" + url.split("://", 1)[1]
+        with _remote_operation():
+            connection = _RemoteConnection(libsql.connect(endpoint, auth_token=token, timeout=10))
+    else:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(DB_PATH, timeout=10)
+        connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
@@ -44,6 +133,13 @@ def init_db() -> None:
                     expires_at INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+                CREATE TABLE IF NOT EXISTS bug_reports (
+                    id TEXT PRIMARY KEY,
+                    created_at INTEGER NOT NULL,
+                    description TEXT NOT NULL,
+                    events_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_bug_reports_created ON bug_reports(created_at);
                 CREATE TABLE IF NOT EXISTS oauth_states (
                     nonce_hash TEXT PRIMARY KEY,
                     return_to TEXT NOT NULL,

@@ -1,3 +1,4 @@
+import { publicRequestCredentials } from '../search/public-request'
 export interface PublicDiscoveryItem {
   id: string
   source: 'police' | 'portal'
@@ -24,7 +25,7 @@ export interface PublicDiscoveryFeed {
 export const DISCOVERY_REFRESH_MS = 15 * 60 * 1000
 
 export async function fetchPublicFeed(signal: AbortSignal): Promise<PublicDiscoveryFeed> {
-  const response = await fetch('/api/discovery/public', { credentials: 'omit', signal })
+  const response = await fetch('/api/discovery/public', { credentials: publicRequestCredentials, signal })
   if (!response.ok) throw new Error('최근 공개 목록을 불러오지 못했어요.')
   return response.json() as Promise<PublicDiscoveryFeed>
 }

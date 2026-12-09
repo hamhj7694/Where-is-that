@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.py": { "includeFiles": "backend/{app,prompts}/**" }
+  },
+  "routes": [
+    { "src": "/api(/.*)?$", "dest": "/api/index" },
+    { "handle": "filesystem" },
+    { "src": "/(assets|local-models|fonts|images|brand)(/.*)?$", "status": 404 },
+    { "src": "/.*", "methods": ["GET", "HEAD"], "dest": "/index.html" }
+  ]
+}

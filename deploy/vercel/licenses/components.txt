@@ -1,0 +1,15 @@
+Browser photo search
+
+TinyCLIP ViT-8M/16 Text-3M YFCC15M by Kan Wu et al.
+https://huggingface.co/wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M
+ONNX conversion: https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX
+The local release separates the FP32 image and text encoders for browser inference.
+See tinyclip.txt.
+
+Transformers.js 3.8.1 by Hugging Face contributors
+https://github.com/huggingface/transformers.js
+See transformers-js.txt.
+
+ONNX Runtime Web 1.22.0 by Microsoft and contributors
+https://github.com/microsoft/onnxruntime
+See onnxruntime-web.txt and onnxruntime-third-party.txt.

@@ -26,6 +26,7 @@ import { useRecentVisit } from '../discovery/RecentViews'
 import { OFFICIAL_SEARCH_URL } from './data'
 import DirectBasicResults from './DirectBasicResults'
 import LostResultFilters from './LostResultFilters'
+import { useDiagnosticState, useRecordEvent } from '../feedback/diagnostics'
 import PublicSearchScope from './PublicSearchScope'
 import '../../styles/gallery-search.css'
 import '../../styles/lost-results.css'
@@ -667,6 +668,9 @@ export default function DirectSearchPage() {
     : live.visualComparedTotal ?? live.visualScanned
   const basicOnlyRetry = localBasicRetry && !preparing && !live.loading
   const hasCandidates = live.raw.length > 0 || (isAiSearch && basic.items.length > 0)
+  const recordEvent = useRecordEvent()
+  useDiagnosticState(stopped ? 'stopped' : live.error ? 'error' : searching ? 'loading'
+    : live.partial || live.extensionError ? 'partial' : live.raw.length ? 'results' : null)
   useRecentVisit('result', !!keyword && !searching && !live.error)
   const extending = searching && (continuationRef.current === resultSignature || !!live.nextRoundPending)
   const primaryProgress: SearchProgressMetric = isAiSearch && visualProgress.total > 0
@@ -804,6 +808,7 @@ export default function DirectSearchPage() {
     const keywordChanged = next !== keyword
     const modeChanged = nextMode !== mode
     if (!keywordChanged && !modeChanged && searching) return
+    recordEvent(nextMode === 'basic' ? 'basic-search' : 'ai-search')
     const updated = new URLSearchParams(params)
     updated.delete('page')
     restoreAiRef.current = null

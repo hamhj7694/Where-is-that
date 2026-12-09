@@ -61,3 +61,25 @@ npm run build
 ## 디자인·출처
 
 현재 디자인·제품 경계는 `../vision_search_planning/11_프론트엔드_픽스_확정문서.md`와 `10_디자인_마스터_작업로그.md`, 그리고 `src/**` 코드를 기준으로 한다. 과거 디자인 방향 문서는 `docs/DESIGN_old.md`로 이관되어 참조하지 않는다. Design process adapted from **unslop by Damir Sokolovsky (@heydamir)** — [원본](https://github.com/heydamir/unslop), [CC BY4.0](https://creativecommons.org/licenses/by/4.0/). 스킬을 실제 설치하고 signs/tokens/visuals/refs 지침을 읽어 적용했다. Figma 파일은 변경하지 않았다.
+## 브라우저 사진 검색을 포함한 운영 빌드
+
+프런트엔드 폴더에서 `npm ci`로 의존성을 설치한다. 검증된 DATA-002 실험 자료가 있는 환경에서는 `node scripts/stage-browser-photo-model.mjs <실험자료경로>`로 모델과 브라우저 실행 파일을 준비한다. 배포 환경에 이미 확보한 모델 묶음이 있으면 `public/local-models/data002-c-v1/`에 같은 구조로 둘 수 있다.
+
+`npm run build:release`는 10개 파일의 크기와 SHA-256을 확인하고 갤러리와 분실물 참고 사진의 브라우저 추론을 켜서 `dist-release/`를 만든다. 이 디렉터리는 HTTPS로 제공하고 `/api/*`는 FastAPI 백엔드로 연결한다. SPA 경로는 `index.html`로 연결하되 `/local-models/*`는 실제 파일을 제공해야 한다. 사용자 사진 분석은 브라우저에서 실행된다.
+
+운영 백엔드는 경찰청·포털기관 API 설정과 영속 데이터 경로를 별도로 사용한다. 설명 리랭커는 `GEUGEO_DESCRIPTION_RERANKER_DIR`의 로컬 모델을 사용한다. 선택적 문장 해석을 켜려면 백엔드에서 접근할 수 있는 루프백 Ollama에 `qwen3.5:4b`를 준비하고 `GEUGEO_LOCAL_TARGET_GRAPH=1`로 시작한다.
+
+### Vercel 배포
+
+웹과 FastAPI를 같은 Vercel 프로젝트에 배포할 때는 저장소 루트에 `.vercel-stage` 폴더를 만들고 해당 폴더를 `vercel link`로 연결한다. 루트에서 `npm --prefix frontend run build:release`와 `python deploy/vercel/stage.py`를 실행한 뒤 `.vercel-stage/upload`에서 `vercel deploy --environment preview`로 미리보기를 만든다. 배포 패키지에는 공개 웹 자산, 검증한 브라우저 모델, 백엔드 코드와 프롬프트가 들어간다. 운영 키는 Vercel에서 서버 전용으로 설정한다. Turso의 `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`을 연결하면 원격 저장소를 사용한다. 데이터베이스 준비 전에도 `/api/health`는 웹 서버의 실행 여부를 확인할 수 있다. 운영 전에는 별도로 저장과 재조회, 검색 세션 이어보기와 모델 실행을 검증한다.
+
+운영 주소는 [다시찾다](https://dasichatda.vercel.app)다. 운영 빌드를 다시 만들어 스테이징한 뒤 같은 업로드 폴더에서 `vercel deploy --prod`로 공개한다. Preview와 Production에는 각각 전용 DB를 연결한다. 글로 공개 사진을 검색할 때 서버가 `public_clip_unavailable`을 반환하면 브라우저가 기존 TinyCLIP으로 검색어와 공개 사진을 비교한다. 배포 검수는 비로그인 브라우저에서 ‘사진이 닮은 후보’의 비교 완료 수가 증가하고 실제 카드가 보이는지 확인한다.
+
+#### 프런트엔드만 별도 프로젝트로 배포할 때
+
+검증된 모델 파일이 준비된 이 폴더를 프로젝트 루트로 사용한다. 모델 파일은 Git에 포함되지 않으므로 첫 배포는 로컬에서 빌드한다. `DASICHATDA_API_ORIGIN`에는 배포한 FastAPI 서버의 HTTPS 주소만 설정한다. Vercel의 Preview와 Production 환경 및 로컬 빌드 환경에 해당 주소를 설정한다. 서버 주소가 없는 미리보기는 웹 화면을 제공하고 API 요청에 503을 반환한다. 운영 배포에는 실제 서버 주소가 필요하다.
+
+1. `vercel link`로 프로젝트를 연결하고 `vercel pull --environment=preview`, `vercel build`, `vercel deploy --prebuilt` 순서로 미리보기를 만든다.
+2. 백엔드의 `GEUGEO_ALLOWED_ORIGINS`에 검수용 웹 주소를 등록하고, HTTPS 운영 환경에서 `GEUGEO_COOKIE_SECURE=true`를 사용한다. 경찰청 키 등 서버 비밀값은 백엔드에 설정한다.
+3. 미리보기에서 `/api/health`의 JSON 응답, 결과 상세 주소 새로고침, 글·사진·복합 검색, 로그인 쿠키를 확인한다. 운영 설정으로 배포할 때는 `vercel pull --environment=production`, `vercel build --prod`, `vercel deploy --prebuilt --prod` 순서로 진행하고 운영 주소에서도 확인한다.
+팀 전용 Vercel 미리보기 빌드는 `VITE_PROTECTED_VERCEL_PREVIEW=1` 환경에서 `npm run build:release`를 실행한다. 이 모드에서는 공개 검색 요청에 Vercel 팀 인증이 적용된다. 다시찾다 자체 로그인 쿠키는 미리보기의 계정 API 경로에만 발급한다. 공개 운영 빌드에서는 이 플래그를 설정하지 않는다.

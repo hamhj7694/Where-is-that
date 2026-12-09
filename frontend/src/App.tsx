@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { ChevronRight, FolderOpen, Images, LogOut, Menu } from 'lucide-react'
 import Modal from './components/Modal'
+import BugReportButton from './features/feedback/BugReportButton'
+import DiagnosticsProvider from './features/feedback/DiagnosticsProvider'
+import { useRecordEvent } from './features/feedback/diagnostics'
 import ThemeToggle, { type Theme } from './components/ThemeToggle'
 import { accountLoadMessage, ContentApiError, fetchValuables, putValuable, deleteValuable, viewValuable } from './features/account/api'
 import { deserializeValuable, serializeValuable } from './features/account/content'
@@ -93,7 +96,7 @@ export default function App() {
   return <>
     <RecentViewsProvider key={scope ?? 'auth'} scope={scope}>
       <ReadResultCardsProvider scope={scope}>
-        <WorkspaceApp scope={scope} theme={theme} onThemeChange={setTheme} homeKeyCopy={homeKeyCopy} homeMotion={homeMotion} />
+        <DiagnosticsProvider><WorkspaceApp scope={scope} theme={theme} onThemeChange={setTheme} homeKeyCopy={homeKeyCopy} homeMotion={homeMotion} /></DiagnosticsProvider>
       </ReadResultCardsProvider>
     </RecentViewsProvider>
     <RouteTransition theme={theme} paused={homePaused} homeVisual={homeVisual} />
@@ -108,6 +111,7 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
   homeMotion: HomeMotionControls
 }) {
   const { pathname, search, key: locationKey } = useLocation()
+  const recordEvent = useRecordEvent()
   const navigate = useNavigate()
   const mode: SearchMode = pathname.startsWith('/lost-found') ? 'lost' : 'gallery'
   const [lastSearchPath, setLastSearchPath] = useState<'/gallery' | '/lost-found'>(readLastSearchPath)
@@ -386,6 +390,8 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     }
     const savedDraft = mode === 'lost' ? publicSearchDraft({ ...nextDraft, referenceSearch: !!referenceFiles.length }) : snapshotSearchDraft(mode, nextDraft)
     const record = createSearchRecord(mode, savedDraft, gallery)
+    const hasPhoto = mode === 'lost' ? referenceFiles.length > 0 : !!nextDraft.photo
+    recordEvent(hasPhoto ? nextDraft.query.trim() ? 'mixed-search' : 'photo-search' : 'text-search')
     prepareLostReference(record.id, nextDraft, referenceFiles)
     searchSubmitted.current = true
     browserHistory.setRecords(previous => [record, ...previous])
@@ -587,7 +593,7 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
         onDelete={removeValuable} onView={markValuableViewed} onTransfer={transferPhoto} />}
     {contentError && <p className="content-sync-error" role="alert">{contentError}</p>}
     {browserHistory.storageError && <p className="content-sync-error" role="alert">이 브라우저에 검색 기록을 저장하지 못했어요.</p>}
-    <footer className="site-footer"><p>다시찾다. <span>내 사진 · 내 물건 찾기</span></p><div><Link to="/privacy">사진 처리 안내</Link></div></footer>
+    <footer className="site-footer"><p>다시찾다. <span>내 사진 · 내 물건 찾기</span></p><div><Link to="/privacy">사진 처리 안내</Link><BugReportButton /></div></footer>
     <Modal open={overlay !== null} focusKey={overlay ?? ''}
       title={overlay === 'logout' ? '로그아웃할까요?' : overlay === 'account-menu' ? '계정 메뉴' : overlay === 'disconnect' ? '갤러리 연결을 해제할까요?' : '메뉴'}
       closeDisabled={overlay === 'logout' && logoutBusy} onClose={() => setOverlay(null)}>

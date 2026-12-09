@@ -202,7 +202,8 @@ export default function LostResultFilters({
   const panelId = prefix + '-panel'
   const formId = prefix + '-form'
   const applied = readLostResultFilters(params)
-  const active = keys.filter(key => applied[key])
+  const hasDateRange = Boolean(applied.from && applied.to)
+  const active = keys.filter(key => applied[key] && !(hasDateRange && key === 'to'))
   const activeValueLabel = (key: LostResultFilterKey) => compact && (key === 'from' || key === 'to')
     ? applied[key].replaceAll('-', '/')
     : lostResultFilterLabel(key, applied[key])
@@ -232,10 +233,16 @@ export default function LostResultFilters({
     setOpen(false)
     setTimeout(() => trigger.current?.focus(), 0)
   }
-  function remove(key: LostResultFilterKey) {
+  function remove(...removed: LostResultFilterKey[]) {
     const next = new URLSearchParams(params)
-    next.delete(key)
-    if (lookupFoundRegion && key === 'region') next.delete('foundRegion')
+    for (const key of removed) next.delete(key)
+    if (lookupFoundRegion && removed.includes('region')) next.delete('foundRegion')
+    setValues(previous => {
+      const draft = { ...previous }
+      for (const key of removed) draft[key] = ''
+      return draft
+    })
+    setError('')
     next.delete('page'); setParams(next)
     setTimeout(() => trigger.current?.focus(), 0)
   }
@@ -342,6 +349,11 @@ export default function LostResultFilters({
   </div>
 
   const activeChips = active.map(key => {
+    if (key === 'from' && hasDateRange) {
+      const period = activeValueLabel('from') + ' - ' + activeValueLabel('to')
+      return <button type="button" className="filter-chip" key="period" onClick={() => remove('from', 'to')}
+        aria-label={'습득 기간 ' + period + ' 해제'}>{period}<X aria-hidden="true" /></button>
+    }
     const label = lookupFoundRegion && key === 'region' ? '습득 지역' : labelOf(key, compact)
     return <button type="button" className="filter-chip" key={key} onClick={() => remove(key)}
       aria-label={label + ' ' + activeValueLabel(key) + ' 해제'}>{activeValueLabel(key)}<X aria-hidden="true" /></button>
@@ -354,13 +366,12 @@ export default function LostResultFilters({
         <SlidersHorizontal aria-hidden="true" />검색 조건{active.length > 0 && <span>{active.length}</span>}
         <ChevronDown className={'filter-chevron' + (isOpen ? ' is-open' : '')} aria-hidden="true" />
       </button>}
+      {activeChips.length > 0 && <div className="filter-bar__applied" role="group" aria-label="적용된 검색 조건">{activeChips}</div>}
       {compact && !alwaysOpen && <div className="filter-bar__actions">
         <button type="button" className="button button--secondary" onClick={reset}>초기화</button>
         <button type="submit" form={formId} className={'button ' + (isOpen ? 'button--primary' : 'button--secondary')}>조건 적용</button>
       </div>}
-      {!lookupFoundRegion && activeChips}
       {toolbarActions}
-      {lookupFoundRegion && activeChips.length > 0 && <div className="filter-bar__applied" role="group" aria-label="적용된 검색 조건">{activeChips}</div>}
     </div>}
     <section id={panelId} className="filter-accordion" data-open={isOpen} aria-label="검색 조건" inert={!isOpen}>
       <div className="filter-accordion__inner">

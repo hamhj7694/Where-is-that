@@ -1,3 +1,5 @@
+import { publicRequestCredentials } from './public-request'
+import { browserReferenceEnabled, supportsBrowserPhotoModel } from './browser-photo-model'
 import { PUBLIC_BATCH_TIMEOUT, PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
 import type { AiSearchCriteria } from './ai-match-model'
 
@@ -62,7 +64,7 @@ export interface AiContextRankCandidate {
 /** Only an existing clue from this search may affect the candidate list. */
 export async function refineLocalTarget(query: string, intent: AiSearchPlan['intent'], signal: AbortSignal) {
   const response = await fetch('/api/ai/search/refine-target-local', {
-    method: 'POST', credentials: 'omit', signal: searchSignal(signal, 35_000),
+    method: 'POST', credentials: publicRequestCredentials, signal: searchSignal(signal, 35_000),
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }),
   })
   if (!response.ok) return undefined
@@ -126,7 +128,7 @@ export async function prepareAiSearch(
   try {
     response = await fetch('/api/ai/search/prepare-local', {
       method: 'POST',
-      credentials: 'omit',
+      credentials: publicRequestCredentials,
       signal: searchSignal(signal, PUBLIC_LIST_TIMEOUT),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: query.slice(0, 300), filters }),
@@ -200,6 +202,8 @@ export function improvedRegion(original: AiVisualMatchResult, region: AiVisualMa
   })
 }
 
+const browserTextSessions = new WeakSet<AbortSignal>()
+
 /** Compare only photos from public found-item records. */
 export async function matchPublicItemImages(input: {
   query: string
@@ -215,10 +219,16 @@ export async function matchPublicItemImages(input: {
   }))
   let response: Response
   const requestSignal = searchSignal(signal, PUBLIC_BATCH_TIMEOUT)
+  const session = signal ?? requestSignal
+  const compareInBrowser = async () => {
+    const { comparePublicPhotosToText } = await import('./browser-public-text-rank')
+    return comparePublicPhotosToText(input.query, input.imageFeatures, candidates, session, requestSignal)
+  }
+  if (input.photoView !== 'region' && browserTextSessions.has(session)) return compareInBrowser()
   try {
     response = await fetch('/api/ai/vision/match-public-local', {
       method: 'POST',
-      credentials: 'omit',
+      credentials: publicRequestCredentials,
       signal: requestSignal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -234,6 +244,12 @@ export async function matchPublicItemImages(input: {
     throw new PhotoRequestError('공개 사진 비교 서버에 연결하지 못했어요.', requestSignal.aborted ? 'timeout' : 'network')
   }
   const body: unknown = await response.json().catch(() => null)
+  if (response.status === 503 && body && typeof body === 'object' && 'code' in body
+    && body.code === 'public_clip_unavailable' && input.photoView !== 'region'
+    && browserReferenceEnabled && supportsBrowserPhotoModel()) {
+    browserTextSessions.add(session)
+    return compareInBrowser()
+  }
   if (!response.ok) throw new PhotoRequestError(apiErrorMessage(body, 'AI가 공개 사진·설명을 비교하지 못했어요.'),
     response.status === 429 ? 'rate_limit' : response.status === 408 || response.status === 504 ? 'timeout' : response.status >= 500 ? 'upstream' : 'unavailable')
   if (!body || typeof body !== 'object' || !('results' in body) || !Array.isArray(body.results)) {
@@ -278,7 +294,7 @@ export async function rankLostContextCandidates(input: {
   try {
     response = await fetch('/api/ai/search/rank-context-local', {
       method: 'POST',
-      credentials: 'omit',
+      credentials: publicRequestCredentials,
       signal: searchSignal(signal, PUBLIC_LIST_TIMEOUT),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ originalQuery: input.originalQuery, searchQuery: input.searchQuery, candidates: input.candidates }),

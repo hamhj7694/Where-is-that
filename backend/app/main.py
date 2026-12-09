@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from . import ai_api, ai_pipeline, config, db, description_reranker, geo, image_similarity, kakao, local_vision, name_terms, police_api
 from . import lostfound_codes, public_discovery, public_knowledge_api, public_photo_api, recovery, search_intent, search_period, security, valuables_store
+from . import bug_reports
 from .schemas import (
     ACCOUNT_DELETE_CONFIRMATION,
     BrowseJobStart,
@@ -421,7 +423,9 @@ def safe_return(value: str) -> str:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    db.init_db()
+    # The Vercel entry point initializes remote storage on the first request that needs it.
+    if os.environ.get("VERCEL") != "1":
+        db.init_db()
     yield
 
 
@@ -434,6 +438,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Geugeo-Account-Id"],
 )
 app.include_router(ai_api.router)
+app.include_router(bug_reports.router)
 app.include_router(public_photo_api.router)
 app.include_router(public_discovery.router)
 app.include_router(public_knowledge_api.router)
@@ -481,6 +486,12 @@ async def check_origin(request: Request, call_next):
                 status_code=403,
                 content={"code": "origin", "message": "허용되지 않은 요청 출처예요."},
             )
+    if request.url.path.rstrip("/") == "/api/bug-reports" and request.method == "POST":
+        length = request.headers.get("content-length", "")
+        if not length.isascii() or not length.isdigit() or request.headers.get("transfer-encoding"):
+            return JSONResponse(status_code=411, content={"message": "신고 크기를 확인할 수 없어요."})
+        if len(length) > 8 or int(length) > 32 * 1024:
+            return JSONResponse(status_code=413, content={"message": "신고 내용이 너무 길어요."})
     if request.url.path.startswith("/api/me/valuables/") and request.method == "PUT":
         length = request.headers.get("content-length", "")
         if not length.isascii() or not length.isdigit() or request.headers.get("transfer-encoding"):
@@ -496,19 +507,17 @@ async def check_origin(request: Request, call_next):
 
 
 def set_session_cookie(response: Response, token: str) -> None:
-    response.set_cookie(
-        key=config.SESSION_COOKIE_NAME,
-        value=token,
-        max_age=config.SESSION_MAX_AGE_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=config.COOKIE_SECURE,
-        path="/",
-    )
+    for path in config.SESSION_COOKIE_PATHS:
+        response.set_cookie(
+            key=config.SESSION_COOKIE_NAME, value=token,
+            max_age=config.SESSION_MAX_AGE_SECONDS, httponly=True,
+            samesite="lax", secure=config.COOKIE_SECURE, path=path,
+        )
 
 
 def clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(key=config.SESSION_COOKIE_NAME, path="/")
+    for path in config.SESSION_COOKIE_PATHS:
+        response.delete_cookie(key=config.SESSION_COOKIE_NAME, path=path)
 
 
 def set_state_cookie(response: Response, nonce: str) -> None:
@@ -519,12 +528,12 @@ def set_state_cookie(response: Response, nonce: str) -> None:
         httponly=True,
         samesite="lax",
         secure=config.COOKIE_SECURE,
-        path="/",
+        path=config.STATE_COOKIE_PATH,
     )
 
 
 def clear_state_cookie(response: Response) -> None:
-    response.delete_cookie(key=config.KAKAO_STATE_COOKIE, path="/")
+    response.delete_cookie(key=config.KAKAO_STATE_COOKIE, path=config.STATE_COOKIE_PATH)
 
 
 def user_payload(row: sqlite3.Row) -> dict:

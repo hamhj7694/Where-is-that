@@ -125,7 +125,7 @@ def region_candidate_ids(query: str, results: list) -> list[str]:
 @router.post("/vision/match-public-local")
 def match_public_locally(request: PublicVisualInput) -> dict:
     if not local_vision.clip_available():
-        raise HTTPException(503, detail={"message": "공개 사진 비교를 사용할 수 없어요. 글로 확인한 후보는 볼 수 있어요."})
+        raise HTTPException(503, detail={"code": "public_clip_unavailable", "message": "공개 사진 비교를 사용할 수 없어요. 글로 확인한 후보는 볼 수 있어요."})
     try:
         focused = search_intent.focused_item_query(request.query)
         response = match_visual_features(AiVisualMatchRequest(

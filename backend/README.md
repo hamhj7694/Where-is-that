@@ -66,3 +66,9 @@ AI 안내·동의는 팝업이 아니라 `/lost-found` 하단 요약으로 처�
 - 경찰청 API는 XML만 지원한다. 경찰서(`LosfundInfoInqireService`)와 포털기관(`LosPtfundInfoInqireService`)을 모두 조회한다. 목록 검색·선택 건 상세 외에 공식 코드표 필터 API(`getLosfundInfoAccToClAreaPd`/`getPtLosfundInfoAccToClAreaPd`)를 분류·지역·색상·기간 필터에 사용한다. 코드 없는 값은 기존 텍스트 필터로 폴백한다.
 - 검색 결과는 `lostfound_cache`에 5분, 상세는 24시간, 카카오 지오코딩 결과는 `geo_cache`에 30일 캐시한다. 캐시 키에 사용자 ID는 넣지 않는다.
 - 카카오맵은 서버에서 보관장소를 지오코딩해 좌표와 `map.kakao.com/link/map/...` 링크만 반환한다. JavaScript 키를 브라우저에 노출하지 않는다.
+- 오류 신고는 `bug_reports` 테이블에 저장한다. 운영자는 SQLite 또는 Turso의 권한 있는 SQL 콘솔에서 아래 쿼리로 최신 신고를 확인할 수 있다. `events_json`의 `secondsAgo`는 신고 창을 연 시점 기준이다.
+
+```sql
+SELECT id, datetime(created_at, 'unixepoch') AS received_utc, description, events_json
+FROM bug_reports ORDER BY created_at DESC LIMIT 50;
+```

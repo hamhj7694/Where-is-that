@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ArrowRight, MessageSquare } from 'lucide-react'
+import { useDiagnosticState } from '../feedback/diagnostics'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { GALLERY_CHANNELS, GALLERY_PREVIEW_LIMIT, createGalleryAssistantState, galleryPreviewItems, galleryRankSignature, uniqueGalleryItems, type GalleryAssistantState, type GallerySearchChannel } from '../search/gallery-search-model'
 import { captureResultAnchor, moveWithAnchor, type ResultAnchor } from '../motion/loading-exit'
@@ -186,6 +187,8 @@ export default function GallerySearchResults({ gallery, draft, channel, fromHist
   const stopped = run?.analysis === 'stopped'
   const retryable = run?.analysis === 'error' || run?.analysis === 'partial'
   const rankError = retryable ? run.error : ''
+  useDiagnosticState(stopped ? 'stopped' : run?.analysis === 'error' ? 'error' : retryable ? 'partial'
+    : searching ? 'photo-comparison' : run?.analysis === 'complete' ? 'results' : null, rankedCount, failedCount)
   const referenceDescriptions = run?.descriptions ?? []
   const scrollPositions = gallerySearchSession.scrollPositions
   const scrollAnchors = gallerySearchSession.scrollAnchors

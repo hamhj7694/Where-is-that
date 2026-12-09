@@ -36,6 +36,7 @@ import GallerySearchAssistant from './GallerySearchAssistant'
 import { useRecentVisit } from '../discovery/RecentViews'
 import AiQueryOptimizer from './AiQueryOptimizer'
 import LostResultFilters from './LostResultFilters'
+import { useDiagnosticState } from '../feedback/diagnostics'
 import PublicSearchScope from './PublicSearchScope'
 import '../../styles/gallery-search.css'
 import '../../styles/lost-results.css'
@@ -1368,6 +1369,10 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     startContextRanking(contextRankScope, createContextRankInput(contextPageCandidates))
   }
 
+  useDiagnosticState(stopped ? 'stopped' : live.error || visualError || rankError ? 'error'
+    : visualRunning ? 'photo-comparison' : live.partial || failedPhotoCount ? 'partial'
+    : live.loading || live.loadingMore ? 'loading' : live.apiPage ? 'results' : null,
+    visualCandidates.length - uncheckedPhotos, failedPhotoCount)
   useRecentVisit('result', !!recordId && !live.loading && !live.error && !!live.apiPage)
   if (!draft.query.trim() && !referenceSearch) return <main id="main-content" className="content-workspace"><PageHeading title="비슷한 물건 후보" /><EmptyState title="잃어버린 물건을 알려 주세요"><Link to="/lost-found" className="button button--primary">분실물 찾기</Link></EmptyState></main>
 

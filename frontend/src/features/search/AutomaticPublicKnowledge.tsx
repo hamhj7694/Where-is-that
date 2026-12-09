@@ -1,3 +1,4 @@
+import { publicRequestCredentials } from './public-request'
 import { useEffect, useRef, useState } from 'react'
 import type { FoundItem } from './lostfound-api'
 
@@ -35,7 +36,7 @@ function publicRows(candidates: readonly FoundItem[], compared?: ReadonlySet<str
 
 async function request(path: string, payload: object, signal: AbortSignal, timeout = 20000) {
   const response = await fetch('/api/ai/public-knowledge/' + path, {
-    method: 'POST', credentials: 'omit', signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+    method: 'POST', credentials: publicRequestCredentials, signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   })
   if (!response.ok) throw new Error('Public knowledge request failed')

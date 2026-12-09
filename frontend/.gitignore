@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-release/
 .vite/
 *.tsbuildinfo
 .env
@@ -9,3 +10,4 @@ coverage/
 test-results/
 artifacts/
 /public/local-models/
+.vercel/

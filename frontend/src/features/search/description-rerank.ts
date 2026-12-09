@@ -1,10 +1,11 @@
+import { publicRequestCredentials } from './public-request'
 import { searchSignal } from './public-search-work'
 
 export interface DescriptionDocument { id: string; text: string }
 
 export async function scoreDescriptions(query: string, candidates: DescriptionDocument[], signal: AbortSignal) {
   const response = await fetch('/api/ai/search/rerank-descriptions-local', {
-    method: 'POST', credentials: 'omit', signal: searchSignal(signal, 10_000),
+    method: 'POST', credentials: publicRequestCredentials, signal: searchSignal(signal, 10_000),
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, candidates }),
   })
   if (!response.ok) throw new Error('Description comparison unavailable')

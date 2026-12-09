@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import APIRouter, Response
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import config, police_api
@@ -73,14 +73,23 @@ def _download_public_bytes(url: str) -> bytes:
     with _client.stream("GET", url) as response:
         response.raise_for_status()
         media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if media_type not in _IMAGE_TYPES:
+        generic_binary = media_type == "application/octet-stream"
+        if media_type not in _IMAGE_TYPES and not generic_binary:
             raise PublicPhotoPayloadError("mime")
         data = bytearray()
         for chunk in response.iter_bytes(chunk_size=64 * 1024):
             if len(data) + len(chunk) > config.VISUAL_MATCH_MAX_BYTES:
                 raise PublicPhotoPayloadError("size")
             data.extend(chunk)
-    return bytes(data)
+    payload = bytes(data)
+    if generic_binary:
+        # Some public attachments omit the image MIME type. Only allow known raster formats.
+        try:
+            with Image.open(BytesIO(payload), formats=("JPEG", "PNG", "WEBP", "GIF", "BMP")):
+                pass
+        except UnidentifiedImageError as error:
+            raise PublicPhotoPayloadError("mime") from error
+    return payload
 
 
 @lru_cache(maxsize=4096)
@@ -109,8 +118,14 @@ def photo_fingerprints(request: PhotoFingerprintRequest) -> dict[str, dict[str, 
 
 def thumbnail_data(content: bytes, *, side: int, quality: int) -> str | None:
     with Image.open(BytesIO(content)) as original:
-        if original.width * original.height > _MAX_PIXELS:
-            return None
+        source_pixels = original.width * original.height
+        if source_pixels > _MAX_PIXELS:
+            if original.format not in {"JPEG", "MPO"} or source_pixels > 2 * _MAX_PIXELS:
+                return None
+            # JPEG and MPO's primary image can be decoded small, before EXIF rotation.
+            original.draft("RGB", (side, side))
+            if original.width * original.height > _MAX_PIXELS:
+                return None
         image = ImageOps.exif_transpose(original).convert("RGB")
     image.thumbnail((side, side), Image.Resampling.LANCZOS)
     buffer = BytesIO()

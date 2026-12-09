@@ -51,6 +51,11 @@ def _bool_env(name: str, default: bool) -> bool:
 ALLOWED_ORIGINS = _allowed_origins()
 LOCAL_TARGET_GRAPH = _bool_env("GEUGEO_LOCAL_TARGET_GRAPH", False)
 SESSION_COOKIE_NAME = "geugeo_eodi_session"
+# Hosted previews need the Vercel login cookie to fetch even public resources.
+# Keep our own account credentials off those requests.
+HOSTED_PREVIEW = os.environ.get("VERCEL_ENV") == "preview"
+SESSION_COOKIE_PATHS = ("/api/auth", "/api/me") if HOSTED_PREVIEW else ("/",)
+STATE_COOKIE_PATH = "/api/auth/kakao" if HOSTED_PREVIEW else "/"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 14
 COOKIE_SECURE = os.environ.get("GEUGEO_COOKIE_SECURE", "").strip().lower() in {"1", "true", "yes"}
 MAX_CONTENT_BYTES = 64 * 1024 * 1024

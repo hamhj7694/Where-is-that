@@ -154,6 +154,11 @@ kbd { font-family: inherit; font-size: 10px; line-height: 1; padding: 4px; borde
 .site-footer > div { display: flex; gap: 20px; }
 .site-footer button, .site-footer a { display: inline-flex; align-items: center; background: none; border: 0; color: var(--text-muted); min-height: 44px; padding: 0; font-size: 12px; }
 .site-footer button:hover, .site-footer a:hover { color: var(--ink); }
+.bug-report-form { display: grid; gap: 8px; }
+.bug-report-form textarea { width: 100%; resize: vertical; padding: 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.bug-report-form label:has(input) { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.bug-report-form summary { cursor: pointer; }
+.bug-report-form ol { max-height: 10rem; overflow: auto; padding-inline-start: 22px; font-size: 13px; }
 .modal { width: min(520px, calc(100% - 32px)); max-width: none; max-height: calc(100svh - 48px); max-height: calc(100dvh - 48px); margin: auto; border: 1px solid var(--line); border-radius: 20px; padding: 28px; color: var(--ink); background: var(--surface); box-shadow: 0 16px 64px #252b2626; }
 .modal[open] { display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: contain; }
 .modal::backdrop { background: #14171255; }

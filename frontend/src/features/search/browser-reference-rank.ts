@@ -4,15 +4,11 @@ import { referenceColorIntent } from './browser-reference-intent'
 import { inferBrowserReferenceProfile } from './browser-reference-category'
 import type { ReferenceProfile } from './reference-attributes'
 import { hasSharedPhotoPattern, referencePhotoView } from './reference-photo-view'
+import { publicJpegBlob } from './public-thumbnails'
 
 type Candidate = { id: string; image: string }
 type Context = { query: string; files: readonly File[]; references: readonly Float32Array[]; grayscale: boolean; text: Float32Array | null }
 type PhotoView = Awaited<ReturnType<typeof referencePhotoView>>
-
-function publicImage(dataUrl: string) {
-  const bytes = Uint8Array.from(atob(dataUrl.slice('data:image/jpeg;base64,'.length)), character => character.charCodeAt(0))
-  return new Blob([bytes], { type: 'image/jpeg' })
-}
 
 /** The selected files and their vectors live only for the active F2 search. */
 export class BrowserReferenceRank {
@@ -76,7 +72,7 @@ export class BrowserReferenceRank {
     for (const { id, image } of candidates) {
       signal.throwIfAborted()
       try {
-        const blob = publicImage(image)
+        const blob = publicJpegBlob(image)
         const vector = await this.model.image(blob, signal, grayscale)
         const textVector = grayscale && text ? await this.model.image(blob, signal) : vector
         const scores = references.map(reference => browserSimilarity(vector, reference, 'image'))

@@ -1,3 +1,4 @@
+import { publicRequestCredentials } from './public-request'
 import { BrowserImageError, type BrowserPhotoModel } from './browser-photo-model'
 import { referenceFacets, type ReferenceProfile } from './reference-attributes'
 import { referenceDetailView } from './reference-detail-view'
@@ -20,7 +21,7 @@ async function publicPrompt(prompt: string, model: BrowserPhotoModel, signal: Ab
 
 async function labelVectors(model: BrowserPhotoModel, signal: AbortSignal) {
   if (publicLabels) return publicLabels
-  const response = await fetch('/api/lostfound/reference-categories', { signal, credentials: 'omit' })
+  const response = await fetch('/api/lostfound/reference-categories', { signal, credentials: publicRequestCredentials })
   if (!response.ok) return new Map() as Labels
   const catalog: Catalog = await response.json()
   const vectors: Labels = new Map()
