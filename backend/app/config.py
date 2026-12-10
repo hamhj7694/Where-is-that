@@ -63,6 +63,8 @@ MAX_CONTENT_BYTES = 64 * 1024 * 1024
 # REST·서비스키는 서버 전용. JS 키만 사용자 승인(DML-074)으로 클라이언트에 전달한다.
 KAKAO_JAVASCRIPT_KEY = os.environ.get("KAKAO_JAVASCRIPT_KEY", "").strip()
 KAKAO_REST_API_KEY = os.environ.get("KAKAO_REST_API_KEY", "").strip()
+KAKAO_MAP_JAVASCRIPT_KEY = os.environ.get("KAKAO_MAP_JAVASCRIPT_KEY", "").strip()
+KAKAO_MAP_REST_API_KEY = os.environ.get("KAKAO_MAP_REST_API_KEY", "").strip()
 KAKAO_CLIENT_SECRET = os.environ.get("KAKAO_CLIENT_SECRET", "").strip()
 KAKAO_REDIRECT_URI = (
     os.environ.get("KAKAO_REDIRECT_URI", "").strip()

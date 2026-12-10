@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import sqlite3
 from threading import Event, Thread
 from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
 
 from app import ai_pipeline, db, main, police_api
 from app.schemas import LostFoundBrowseRequest
@@ -332,9 +336,23 @@ def test_deeper_search_keeps_the_score_found_earlier(monkeypatch):
     assert result["items"][0]["matchTier"] == 1
 
 
-def test_deeper_browse_reuses_pages_and_compares_only_unseen_photos(monkeypatch, tmp_path):
-    monkeypatch.setattr(db, "DB_PATH", tmp_path / "test.db")
+@pytest.fixture
+def browse_database(monkeypatch, tmp_path):
+    database = tmp_path / "browse.db"
+
+    def connect():
+        connection = sqlite3.connect(database)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    monkeypatch.setattr(db, "connect", connect)
     db.init_db()
+    return database
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+def test_deeper_browse_reuses_pages_and_compares_only_unseen_photos(monkeypatch, browse_database, hosted):
+    monkeypatch.setenv("VERCEL", "1" if hosted else "0")
     monkeypatch.setattr(police_api, "configured", lambda: True)
     monkeypatch.setattr(main.config, "LOSTFOUND_BROWSE_PAGE_CAP", 1)
     monkeypatch.setattr(main, "_browse_jobs", {})
@@ -367,6 +385,9 @@ def test_deeper_browse_reuses_pages_and_compares_only_unseen_photos(monkeypatch,
     monkeypatch.setattr(ai_pipeline, "match_visual_features", match)
     payload = LostFoundBrowseRequest(keyword="카드", searchMode="ai", rows=2, filters={"category": "카드"})
     first_id = main.start_lostfound_browse_job(payload)["jobId"]
+    if hosted:
+        # A separate function instance has no entry from the initial request.
+        monkeypatch.setattr(main, "_browse_jobs", {})
     first = main.get_lostfound_browse_job(first_id)["result"]
     assert first["visualMore"]
     assert len(first["allItems"]) == 2
@@ -383,6 +404,45 @@ def test_deeper_browse_reuses_pages_and_compares_only_unseen_photos(monkeypatch,
     assert second["visualScores"] == {"police:1:1": 80, "police:2:1": 95}
     assert second["items"][0]["id"] == "police:2:1"
     assert not second["visualMore"]
+
+
+def test_hosted_ai_and_basic_results_are_readable_from_another_instance(monkeypatch, browse_database):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setattr(main, "_browse_jobs", {})
+    monkeypatch.setattr(police_api, "configured", lambda: True)
+    phrase = "하나은행 지드래곤 카드를 잃어버렸어. 아마도 신림 근처인 거 같아."
+    cards = [
+        row("police:gd:1", "2026-12-04", name="하나은행 지드래곤 카드", foundPlace="신림역"),
+        row("police:other:1", "2026-12-06", name="장갑", subject="", category="의류"),
+    ]
+
+    def browse(keyword, _page, _rows, **options):
+        records = [item.copy() for item in cards]
+        if options["search_mode"] == "basic":
+            records = records[:1]
+        return {"query": keyword, "apiKeywords": [keyword], "sources": ["police"],
+                "items": records, "allItems": records, "photoPriority": [], "scanned": len(records), "errors": []}
+
+    monkeypatch.setattr(police_api, "browse_all", browse)
+    with TestClient(main.app) as client:
+        ai_body = {"keyword": phrase, "searchMode": "ai", "periodSearch": True,
+                   "hints": {"include": ["지드래곤"], "selectivePhotos": True}}
+        ai = client.post("/api/lostfound/browse/jobs", json=ai_body).json()
+        basic = client.post("/api/lostfound/browse/jobs", json={"keyword": "지드래곤 카드", "searchMode": "basic"}).json()
+        assert ai["status"] == basic["status"] == "done"
+        assert main._browse_jobs == {}
+        for job in (ai, basic):
+            response = client.get(f"/api/lostfound/browse/jobs/{job['jobId']}?afterVersion=0")
+            assert response.status_code == 200
+            result = response.json()["result"]
+            assert [item["id"] for item in result["allItems"]] == ["police:gd:1"]
+            assert result["query"] == "" and result["apiKeywords"] == []
+        ranked = client.post(f"/api/lostfound/browse/jobs/{basic['jobId']}/ai-candidates", json=ai_body)
+        assert [item["id"] for item in ranked.json()] == ["police:gd:1"]
+
+    with sqlite3.connect(browse_database) as connection:
+        corpus = connection.execute("SELECT payload_json FROM direct_browse_results").fetchall()
+    assert phrase not in str(corpus)
 
 
 def test_title_match_outranks_photo_only_match(monkeypatch):

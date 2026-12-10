@@ -158,6 +158,13 @@ def init_db() -> None:
                 );
                 CREATE INDEX IF NOT EXISTS idx_lostfound_cache_fetched
                     ON lostfound_cache(fetched_at);
+                CREATE TABLE IF NOT EXISTS direct_browse_results (
+                    job_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_direct_browse_results_expires
+                    ON direct_browse_results(expires_at);
                 CREATE TABLE IF NOT EXISTS geo_cache (
                     query_hash TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL,
@@ -180,6 +187,25 @@ def init_db() -> None:
 
 CACHE_TABLES = {"lostfound": "lostfound_cache", "geo": "geo_cache"}
 CACHE_COLUMNS = {"lostfound": "cache_key", "geo": "query_hash"}
+
+
+def direct_browse_result_get(connection: sqlite3.Connection, job_id: str) -> dict | None:
+    row = connection.execute(
+        "SELECT payload_json FROM direct_browse_results WHERE job_id = ? AND expires_at > ?",
+        (job_id, int(time.time())),
+    ).fetchone()
+    return json.loads(row["payload_json"]) if row is not None else None
+
+
+def direct_browse_result_save(connection: sqlite3.Connection, job_id: str, result: dict, ttl: int) -> None:
+    now = int(time.time())
+    encoded = json.dumps(result, ensure_ascii=False)
+    with connection:
+        connection.execute("DELETE FROM direct_browse_results WHERE expires_at <= ?", (now,))
+        connection.execute(
+            "INSERT INTO direct_browse_results (job_id, payload_json, expires_at) VALUES (?, ?, ?)",
+            (job_id, encoded, now + ttl),
+        )
 
 
 def cache_get(

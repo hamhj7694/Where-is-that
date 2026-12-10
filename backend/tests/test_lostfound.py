@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, geo, main, police_api
+from app import db, geo, kakao, main, police_api
 
 
 @pytest.mark.parametrize(("query", "expected", "named_term"), [
@@ -331,6 +331,38 @@ def test_detail_includes_kakao_place_information(client):
     assert body["address"] == "서울 종로구 종로17길 4"
 
 
+def test_detail_uses_registered_address_when_kakao_cannot_find_institution(client, monkeypatch):
+    address = "서울특별시 중구 세종대로 110"
+    location_checks = []
+    detail_calls = []
+
+    def detail(*args):
+        detail_calls.append(args)
+        return {"id": "police:F2018113000002322:1", "atcId": "F2018113000002322", "fdSn": "1",
+                "source": "police", "name": "지갑", "storagePlace": "검수용 보관기관",
+                "foundPlace": "다른 장소", "address": address, "mapQuery": "검수용 보관기관"}
+
+    def geocode(query):
+        location_checks.append(query)
+        return {"address": address, "lat": 37.5665, "lng": 126.978} if len(location_checks) > 1 else None
+
+    monkeypatch.setattr(police_api, "detail", detail)
+    monkeypatch.setattr(geo, "place", lambda query: None)
+    monkeypatch.setattr(geo, "geocode", geocode)
+    url = "/api/lostfound/police/F2018113000002322/1"
+    assert client.get(url).json()["lat"] is None
+    assert client.get(url).json()["lat"] is None
+    assert location_checks == [address]
+
+    with db.connect() as connection:
+        connection.execute("UPDATE geo_cache SET fetched_at = 0")
+    recovered = client.get(url).json()
+    assert recovered["lat"] == 37.5665 and recovered["lng"] == 126.978
+    assert recovered["mapUrl"].startswith("https://map.kakao.com/link/map/")
+    assert len(detail_calls) == 1
+    assert location_checks == [address, address]
+
+
 def test_map_config_exposes_only_public_javascript_key(client, monkeypatch):
     monkeypatch.setattr(geo.config, "KAKAO_JAVASCRIPT_KEY", "test-js-key")
     monkeypatch.setattr(geo.config, "KAKAO_REST_API_KEY", "secret-rest-key")
@@ -339,6 +371,20 @@ def test_map_config_exposes_only_public_javascript_key(client, monkeypatch):
     assert response.json() == {"javascriptKey": "test-js-key", "available": True}
     assert "secret-rest-key" not in response.text
     assert "test-service-key" not in response.text
+
+
+def test_map_credentials_can_be_configured_without_kakao_login(client, monkeypatch):
+    monkeypatch.setattr(geo.config, "KAKAO_JAVASCRIPT_KEY", "")
+    monkeypatch.setattr(geo.config, "KAKAO_REST_API_KEY", "")
+    monkeypatch.setattr(geo.config, "KAKAO_MAP_JAVASCRIPT_KEY", "map-js-key")
+    monkeypatch.setattr(geo.config, "KAKAO_MAP_REST_API_KEY", "private-map-rest-key")
+
+    response = client.get("/api/lostfound/map-config")
+
+    assert response.status_code == 200
+    assert response.json() == {"javascriptKey": "map-js-key", "available": True}
+    assert geo.available()
+    assert not kakao.configured()
 
 
 def test_geocode_accepts_place_name_and_coordinates(client):

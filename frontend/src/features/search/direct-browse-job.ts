@@ -1,4 +1,4 @@
-import { getBrowseJob, type BrowseJobStatus, type FoundItem } from './lostfound-api'
+import { getBrowseJob, LostFoundApiError, type BrowseJobStatus, type FoundItem } from './lostfound-api'
 
 export function mergeDirectCandidates(previous: readonly FoundItem[], changes: readonly FoundItem[]): FoundItem[] {
   const candidates = new Map(previous.map(item => [item.id, item]))
@@ -48,5 +48,15 @@ export async function watchDirectBrowseJob(jobId: string, signal: AbortSignal,
     version = status.resultVersion ?? version
     onStatus(status)
     await waitForNextPoll(polling)
+  }
+}
+
+export async function resumeDirectBrowseJob(jobId: string, signal: AbortSignal,
+  onStatus: (status: BrowseJobStatus) => void, initialVersion = 0) {
+  try {
+    return await watchDirectBrowseJob(jobId, signal, onStatus, initialVersion)
+  } catch (cause) {
+    // A saved job can expire or belong to an earlier deployment.
+    if (!(cause instanceof LostFoundApiError && cause.code === 'browse_job_not_found')) throw cause
   }
 }

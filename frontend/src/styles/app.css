@@ -225,10 +225,21 @@ kbd { font-family: inherit; font-size: 10px; line-height: 1; padding: 4px; borde
 .requested-channels > p { margin-bottom: 8px; font-size: 13px; color: var(--text-secondary); }
 .requested-channels > span { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .requested-channels svg { width: 16px; height: 16px; }
-.mobile-nav { display: grid; gap: 8px; }
-.mobile-nav a, .mobile-nav button { background: none; border: 0; border-radius: 8px; padding: 12px; min-height: 48px; text-align: left; display: flex; align-items: center; font-size: 15px; }
-.mobile-nav a:hover, .mobile-nav button:hover { background: var(--raised); }
+.desktop-nav .mobile-nav__icon { display: none; }
+.modal.mobile-menu { width: min(440px, calc(100% - 32px)); }
+.mobile-menu .modal__heading { margin-bottom: 12px; }
+.mobile-menu .modal__body { padding: 2px; }
+.mobile-nav__group { display: grid; gap: 2px; }
+.mobile-nav__group + .mobile-nav__group { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.mobile-nav__group h3 { margin: 0 0 2px; padding-inline: 10px; color: var(--text-secondary); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.mobile-nav a, .mobile-nav button { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--ink); font-size: 15px; line-height: 1.4; text-align: start; }
+.mobile-nav__icon { width: 18px; height: 18px; flex-shrink: 0; color: var(--text-secondary); }
+.mobile-nav a::after, .mobile-nav button::after { content: ''; width: 6px; height: 6px; margin-inline: auto 3px; border-block-start: 1px solid currentColor; border-inline-end: 1px solid currentColor; transform: rotate(45deg); color: var(--text-secondary); }
+.mobile-nav a:hover, .mobile-nav button:enabled:hover { background: var(--raised); }
+.mobile-nav a:focus-visible, .mobile-nav button:focus-visible { outline-offset: -2px; }
 .mobile-nav .active { background: var(--accent-soft); color: var(--accent-hover); font-weight: 650; }
+.mobile-nav .active .mobile-nav__icon { color: currentColor; }
+.mobile-nav button:disabled { opacity: .55; }
 .upload-modal { width: min(800px, calc(100% - 32px)); }
 .upload-modal[open] { display: flex; flex-direction: column; }
 .upload-modal .modal__heading { flex-shrink: 0; }

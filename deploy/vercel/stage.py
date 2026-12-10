@@ -27,7 +27,7 @@ def tracked(folder):
 
 public_files = [Path("index.html")]
 public_files.extend(p.relative_to("frontend/public") for p in tracked("frontend/public"))
-public_files.extend(p.relative_to(release) for p in (release / "assets").glob("*") if p.suffix in {".js", ".css"})
+public_files.extend(p.relative_to(release) for p in (release / "assets").glob("*") if p.suffix in {".js", ".css", ".jpg", ".png"})
 manifest = json.loads((front / "src/features/search/browser-model-assets.json").read_text(encoding="utf8"))
 for name, entry in manifest.items():
     path = Path("local-models/data002-c-v1") / name

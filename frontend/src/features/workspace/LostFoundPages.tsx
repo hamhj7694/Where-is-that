@@ -10,7 +10,6 @@ import { currentDetailPath } from './bookmarks'
 import { DemoNotice, EmptyState, LocationCard, NoPhoto, PageHeading, RetryButton } from './components'
 import KakaoMapPanel from './KakaoMapPanel'
 import { OFFICIAL_SEARCH_URL, safeReturn, sampleCandidates } from './data'
-import '../../styles/kakao-map.css'
 export { default as LostResults } from './LostSearchResults'
 
 export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: string) => void }) {

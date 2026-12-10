@@ -1,6 +1,9 @@
 import type { FoundItem } from './lostfound-api'
 
 const filler = /^(혹시|제가|나는|저는|제|내|같은|같아요|같습니다|있나요|있으면|부탁해\S*|해주세요|해줘\S*|찾아\S*|찾고|싶어요|알려\S*|검색해\S*|잃어\S*|잃었\S*|분실했\S*|분실하\S*|분실한|놓고|두고|두었\S*|물건|분실물|지난\S*|이번\S*|어제|그제|오늘|며칠|최근|주말|근처|인근|있는|있던|없는|달린|붙은|그려진|찍힌|작은|큰|얇은|두꺼운)$/
+const uncertainty = /^(아마(?:도)?|같아|같네요|같습니다만|듯해(?:요)?|것같아(?:요)?)$/
+const placeSuffix = /(?:에서|근처|인근)$/
+const nearby = /^(?:근처|인근)(?:인|에|에서|쯤|예요|이에요|였어요|이었어요)?$/
 const particle = /(?:으로|이나|에는|랑|을|를|은|는|이|가|에|와|과|도)$/
 const colorGroups = [
   ['파란', '파랑', '푸른', '청색', '블루', '남색'],
@@ -24,10 +27,11 @@ function colorAliases(term: string): readonly string[] {
 export function lostFoundKeywordFallback(query: string) {
   const normalized = query.normalize('NFKC').toLowerCase().trim()
   const words = normalized.match(/[\p{L}\p{N}]+(?:[*●○×][\p{L}\p{N}]+)*/gu) ?? []
-  const terms = words.flatMap(word => {
-    if (filler.test(word) || /^\d+(?:년|월|일|시|주|개월|쯤)?$/.test(word)) return []
-    const place = /(?:에서|근처|인근)$/.test(word)
-    const base = word.replace(/(?:에서|근처|인근)$/, '')
+  const terms = words.flatMap((word, index) => {
+    if (filler.test(word) || uncertainty.test(word) || nearby.test(word)
+      || /^\d+(?:년|월|일|시|주|개월|쯤)?$/.test(word)) return []
+    const place = placeSuffix.test(word) || nearby.test(words[index + 1] ?? '')
+    const base = word.replace(placeSuffix, '')
     const stem = colorAliases(base).length ? base : base.replace(particle, '')
     return [{ text: stem.length >= 2 || stem === '책' ? stem : base, place }]
   })

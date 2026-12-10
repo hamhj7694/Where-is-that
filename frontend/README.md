@@ -73,6 +73,10 @@ npm run build
 
 웹과 FastAPI를 같은 Vercel 프로젝트에 배포할 때는 저장소 루트에 `.vercel-stage` 폴더를 만들고 해당 폴더를 `vercel link`로 연결한다. 루트에서 `npm --prefix frontend run build:release`와 `python deploy/vercel/stage.py`를 실행한 뒤 `.vercel-stage/upload`에서 `vercel deploy --environment preview`로 미리보기를 만든다. 배포 패키지에는 공개 웹 자산, 검증한 브라우저 모델, 백엔드 코드와 프롬프트가 들어간다. 운영 키는 Vercel에서 서버 전용으로 설정한다. Turso의 `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`을 연결하면 원격 저장소를 사용한다. 데이터베이스 준비 전에도 `/api/health`는 웹 서버의 실행 여부를 확인할 수 있다. 운영 전에는 별도로 저장과 재조회, 검색 세션 이어보기와 모델 실행을 검증한다.
 
+다른 로컬 웹 포트(예: `5254`)도 `/api`를 8000번으로 프록시한다. 백엔드 시작 시 `GEUGEO_ALLOWED_ORIGINS`에 실제 접속 출처를 정확히 추가한다(예: `http://127.0.0.1:5254`). Vercel은 같은 프로젝트의 배포 주소를 자동으로 등록한다. 공개 목록은 서버의 `POLICE_SERVICE_KEY`를 사용한다.
+
+지도는 `KAKAO_MAP_JAVASCRIPT_KEY`와 `KAKAO_MAP_REST_API_KEY`로 카카오 로그인과 별도로 연결한다. 카카오 개발자 콘솔에서 카카오맵을 활성화하고 JavaScript 키의 SDK 도메인에 지도 사용을 검증할 로컬 주소와 배포 주소를 등록한다. 브라우저에는 지도 JavaScript 키만 제공된다. 배포 검증에서는 실제 경찰청·포털기관 목록과 후보 상세에 그려진 지도를 확인한다. [카카오맵 설정](https://developers.kakao.com/docs/ko/kakaomap/common)
+
 운영 주소는 [다시찾다](https://dasichatda.vercel.app)다. 운영 빌드를 다시 만들어 스테이징한 뒤 같은 업로드 폴더에서 `vercel deploy --prod`로 공개한다. Preview와 Production에는 각각 전용 DB를 연결한다. 글로 공개 사진을 검색할 때 서버가 `public_clip_unavailable`을 반환하면 브라우저가 기존 TinyCLIP으로 검색어와 공개 사진을 비교한다. 배포 검수는 비로그인 브라우저에서 ‘사진이 닮은 후보’의 비교 완료 수가 증가하고 실제 카드가 보이는지 확인한다.
 
 #### 프런트엔드만 별도 프로젝트로 배포할 때

@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useBrowserScope, type BrowserScope } from '../auth/browser-scope'
 import { readLostResultFilters } from '../search/lost-result-model'
 import {
-  compactFoundItems, foundCandidateId, rankBasicBrowseCandidates, startBrowseJob, toCandidate,
+  compactFoundItems, foundCandidateId, LostFoundApiError, rankBasicBrowseCandidates, startBrowseJob, toCandidate,
   type BrowsePayload, type FoundItem, type LostBrowseFilters, type LostSearchHints,
   type PublicPeriodCursor, type PublicSearchCoverage,
 } from '../search/lostfound-api'
@@ -16,7 +16,7 @@ import { SearchMotion, SearchWaitStopped, type SearchProgressMetric } from '../m
 import { useSearchRankProtection } from '../motion/useSearchNavigation'
 import { captureResultAnchor, firstRenderedResult, scrollToFirstResult, type ResultAnchor } from '../motion/loading-exit'
 import { useReducedMotion } from '../motion/useReducedMotion'
-import { compareDirectCandidates, mergeDirectCandidates, watchDirectBrowseJob } from '../search/direct-browse-job'
+import { compareDirectCandidates, mergeDirectCandidates, resumeDirectBrowseJob, watchDirectBrowseJob } from '../search/direct-browse-job'
 import { useDirectBasicSearch } from './useDirectBasicSearch'
 import { EmptyState, FoundCard, PageHeading, Pagination, RetryButton } from './components'
 import { useAddedSearchCandidates } from './useAddedSearchCandidates'
@@ -444,8 +444,7 @@ export default function DirectSearchPage() {
     setLive(next)
   }
 
-  // 검색은 서버 작업으로 넘긴다. 페이지를 옮기거나 탭을 닫아도 서버는 계속 진행하고,
-  // 돌아오면 저장해 둔 jobId로 결과를 이어받는다.
+  // 검색은 서버에 맡기고, 돌아오면 저장한 작업 ID로 결과를 이어받는다.
   useEffect(() => {
     if (!scope || stopped || restoreSearchRef.current === resultSignature) return
     const previous = continuationRef.current === resultSignature ? live : null
@@ -576,6 +575,7 @@ export default function DirectSearchPage() {
       remember(latest)
     }
     const begin = async () => {
+      let activeJobId: string | undefined
       try {
         const stored = readStoredJob(scope)
         // AI 해석 전 원문 조회 작업을 조건이 생긴 뒤에도 이어 쓰면 지갑 대신
@@ -585,28 +585,36 @@ export default function DirectSearchPage() {
         // 새 검색어에서는 이전 결과가 화면에 남아 있어도 점수를 절대 넘기지 않는다.
         const prior = priorScoresForSearch(resumable ? stored : null, live, resumable || Boolean(previous))
         const priorVisualScores = Object.fromEntries(Object.entries(prior).sort((a, b) => b[1] - a[1]).slice(0, 200))
-        // page는 캐시 키와 무관하다. 처음 한 번만 전체를 조회한다.
-        const job = resumable && stored
-          ? { jobId: stored.jobId, status: 'pending' }
-          : await startBrowseJob(keyword, 1, API_ROWS, hints, filters, 200, offset, priorVisualScores, mode, previous?.jobId,
-            keyword || filters.from || filters.to ? { cursor: previous?.periodCursor, retryPhotos: retryingPhotos || undefined } : undefined, controller.signal)
+        activeJobId = resumable ? stored?.jobId : undefined
+        if (activeJobId) resumeSnapshot.current = null
+        let status = activeJobId ? await resumeDirectBrowseJob(activeJobId, signal, receive) : undefined
         if (signal.aborted) return
-        resumeSnapshot.current = null
-        writeStoredJob(scope, {
-          jobId: job.jobId, keyword, reloadToken, skipVisual: offset, mode, searchKey,
-          priorVisualScores,
-        })
-        const status = await watchDirectBrowseJob(job.jobId, signal, receive)
+        if (!status) {
+          if (activeJobId) clearIfCurrent(activeJobId)
+          visualVersion = 0
+          // page는 캐시 키와 무관하다. 처음 한 번만 전체를 조회한다.
+          const job = await startBrowseJob(keyword, 1, API_ROWS, hints, filters, 200, offset, priorVisualScores, mode, previous?.jobId,
+            keyword || filters.from || filters.to ? { cursor: previous?.periodCursor, retryPhotos: retryingPhotos || undefined } : undefined, controller.signal)
+          if (signal.aborted) return
+          activeJobId = job.jobId
+          resumeSnapshot.current = null
+          writeStoredJob(scope, {
+            jobId: job.jobId, keyword, reloadToken, skipVisual: offset, mode, searchKey,
+            priorVisualScores,
+          })
+          status = await watchDirectBrowseJob(job.jobId, signal, receive)
+        }
         if (!status || signal.aborted) return
         if (status.status === 'done' && status.result) {
           if (status.visualTotal) setVisualProgress({ scanned: status.result.visualScanned ?? 0, total: status.visualTotal })
-          finish(status.result, job.jobId)
+          finish(status.result, status.jobId)
         } else {
           receive(status)
-          fail(status.error ?? '검색 결과를 확인하지 못했어요.', job.jobId)
+          fail(status.error ?? '검색 결과를 확인하지 못했어요.', status.jobId)
         }
       } catch (cause) {
-        if (!signal.aborted) fail(cause instanceof Error && cause.message ? cause.message : '검색을 시작하지 못했어요.')
+        const missing = cause instanceof LostFoundApiError && cause.code === 'browse_job_not_found'
+        if (!signal.aborted) fail(cause instanceof Error && cause.message ? cause.message : '검색을 시작하지 못했어요.', missing ? activeJobId : undefined)
       }
     }
     let continuationTimer: number | undefined

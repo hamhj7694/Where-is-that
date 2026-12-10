@@ -5,7 +5,8 @@
 .map-panel__canvas:empty::after { content: '지도를 불러오는 중…'; display: grid; place-items: center; width: 100%; height: 100%; color: var(--text-muted); font-size: 14px; }
 .map-panel__canvas[data-unavailable='true']:empty::after { content: ''; }
 .map-panel__overlay { position: absolute; inset: auto 12px 12px; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--surface); color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
-.map-panel__caption { position: absolute; inset: auto 12px 12px; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--text-secondary); font-size: 12px; }
+.map-panel__overlay .button { margin-top: 8px; min-height: 44px; }
+.map-panel__caption { margin: 0; padding: 8px 10px; color: var(--text-secondary); font-size: 12px; }
 .map-panel__info { min-width: 0; }
 .map-panel__info h3 { margin: 0; font-size: 18px; font-weight: 600; }
 .map-panel__facts { margin: 14px 0 0; }

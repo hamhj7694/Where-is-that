@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { browseSearchKey, canResumeBrowseJob, mergeDirectBrowseItems, priorScoresForSearch } from './DirectSearchPage'
 import type { FoundItem, LostBrowseFilters, LostSearchHints } from '../search/lostfound-api'
-import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates } from '../search/direct-browse-job'
+import * as api from '../search/lostfound-api'
+import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates, resumeDirectBrowseJob } from '../search/direct-browse-job'
 
 type StoredJob = Parameters<typeof priorScoresForSearch>[0]
 type LiveState = Parameters<typeof priorScoresForSearch>[1]
@@ -87,5 +88,28 @@ describe('AI 조건 반영을 위한 작업 재사용', () => {
   it('조건을 모르던 이전 저장 작업은 재사용하지 않는다', () => {
     const stored = { jobId: 'old', keyword: '지갑', reloadToken: 0, skipVisual: 0 } as StoredJob
     expect(canResumeBrowseJob(stored, rawKey, '지갑', 'ai', 0, 0)).toBe(false)
+  })
+})
+
+describe('저장된 직접 찾기 작업 복원', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('서버에서 사라진 작업은 한 번의 조회 후 새 작업을 시작할 수 있게 반환한다', async () => {
+    const lookup = vi.spyOn(api, 'getBrowseJob')
+      .mockRejectedValue(new api.LostFoundApiError('browse_job_not_found', '검색 작업을 찾지 못했어요.', 404))
+    await expect(resumeDirectBrowseJob('expired', new AbortController().signal, vi.fn(), 3)).resolves.toBeUndefined()
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('expired', expect.any(AbortSignal), 3)
+  })
+
+  it('다른 서버 오류는 새 작업을 시작하지 않도록 호출부에 전달한다', async () => {
+    const error = new api.LostFoundApiError('storage_unavailable', '저장소 연결 오류', 503)
+    vi.spyOn(api, 'getBrowseJob').mockRejectedValue(error)
+    await expect(resumeDirectBrowseJob('saved', new AbortController().signal, vi.fn())).rejects.toBe(error)
+  })
+
+  it('서버에 남아 있는 작업은 완료 결과를 그대로 사용한다', async () => {
+    const status: api.BrowseJobStatus = { jobId: 'saved', status: 'done' }
+    vi.spyOn(api, 'getBrowseJob').mockResolvedValue(status)
+    await expect(resumeDirectBrowseJob('saved', new AbortController().signal, vi.fn())).resolves.toBe(status)
   })
 })

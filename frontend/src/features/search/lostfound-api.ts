@@ -1,4 +1,4 @@
-import { PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
+import { PUBLIC_BATCH_TIMEOUT, PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
 import type { Candidate, PlaceInfo } from './catalog-model'
 
 export type LostFoundSource = 'police' | 'portal'
@@ -244,7 +244,7 @@ interface ErrorPayload {
   message?: string
 }
 
-class LostFoundApiError extends Error {
+export class LostFoundApiError extends Error {
   constructor(readonly code: string, message: string, readonly status: number) {
     super(message)
     this.name = 'LostFoundApiError'
@@ -369,7 +369,7 @@ function browseBody(
   })
 }
 
-/** 백그라운드 검색 시작. 탭을 닫아도 서버에서 계속 진행된다. */
+/** Start the next browse round. A hosted server may finish it before returning the job ID. */
 export function startBrowseJob(
   keyword: string, page = 1, rows = 40,
   hints?: LostSearchHints, filters?: LostBrowseFilters, maxPages = 200, skipVisual = 0,
@@ -381,7 +381,7 @@ export function startBrowseJob(
 ): Promise<BrowseJobStart> {
   return request<BrowseJobStart>('/lostfound/browse/jobs', {
     method: 'POST',
-    signal: searchSignal(signal, PUBLIC_LIST_TIMEOUT),
+    signal: searchSignal(signal, PUBLIC_BATCH_TIMEOUT),
     body: browseBody(keyword, page, rows, hints, filters, maxPages, skipVisual, priorVisualScores, searchMode, previousJobId, period),
   })
 }
@@ -405,8 +405,8 @@ export function fetchLostFoundDetail(source: LostFoundSource, atcId: string, fdS
 }
 
 /** 지도 SDK용 공개 키만 서버에서 받는다. REST 키·서비스키는 응답에 없다. */
-export function fetchMapConfig(): Promise<MapConfig> {
-  return request<MapConfig>('/lostfound/map-config')
+export function fetchMapConfig(signal?: AbortSignal): Promise<MapConfig> {
+  return request<MapConfig>('/lostfound/map-config', { signal })
 }
 
 export function geocodeOrigin(query: string): Promise<OriginResult> {

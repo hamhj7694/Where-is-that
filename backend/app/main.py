@@ -61,8 +61,8 @@ VISUAL_BATCH_SIZE = 8
 VISUAL_MATCH_MIN = 40
 # 40점부터 사진 점수를 남기고, 50점부터 '사진 특징이 맞음'으로 등급도 올린다.
 VISUAL_STRONG_MIN = 50
-# 정렬 키·임계값·웹 참고 정책을 바꿀 때만 올린다. 캐시가 옛 규칙을 계속 쓰지 않게 한다.
-BROWSE_ALGO_VERSION = 31
+# 검색 정책이나 캐시 형식이 달라지면 이전 형식의 결과를 다시 쓰지 않는다.
+BROWSE_ALGO_VERSION = 32
 
 
 def _browse_page_cap(payload: "LostFoundBrowseRequest") -> int:
@@ -1372,6 +1372,45 @@ _browse_jobs_lock = threading.Lock()
 _browse_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="direct-browse")
 
 
+def _browse_filter_scope(filters: dict[str, str]) -> str:
+    return hashlib.sha256(json.dumps(filters, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _read_browse_job(job_id: str | None) -> dict | None:
+    if job_id is None:
+        return None
+    if os.environ.get("VERCEL") == "1":
+        with closing(db.connect()) as connection:
+            return db.direct_browse_result_get(connection, job_id)
+    with _browse_jobs_lock:
+        job = _browse_jobs.get(job_id)
+        return {**job, "candidates": job["candidates"].copy()} if job else None
+
+
+def _public_job_item(item: dict) -> dict:
+    # Criteria hits may echo words entered by the user. The UI uses the public
+    # record, numeric scores and structured evidence for direct-search cards.
+    return {key: value for key, value in item.items() if key != "aiMatch"}
+
+
+def _hosted_browse_snapshot(job: dict) -> dict:
+    snapshot = job.copy()
+    if job["result"] is not None:
+        result = {**job["result"], "query": "", "apiKeywords": [], "filtersApplied": {}}
+        result.pop("visualScanKey", None)
+        for field in ("items", "allItems", "_unmatchedCandidates"):
+            if field in result:
+                result[field] = [_public_job_item(item) for item in result[field]]
+        snapshot["result"] = result
+    # Completed results already contain the ranked list. Keep incremental
+    # candidates only for a round that stopped with an upstream error.
+    snapshot["candidates"] = {} if job["status"] == "done" else {
+        key: (version, _public_job_item(item)) for key, (version, item) in job["candidates"].items()
+    }
+    snapshot["photoMatches"] = [_public_job_item(item) for item in job.get("photoMatches", [])]
+    return snapshot
+
+
 def _prune_browse_jobs() -> None:
     now = time.time()
     for job_id in [key for key, value in _browse_jobs.items() if now - value["createdAt"] > BROWSE_JOB_TTL_SECONDS]:
@@ -1498,7 +1537,7 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
 
 @app.post("/api/lostfound/browse/jobs", response_model=BrowseJobStart)
 def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
-    """오래 걸리는 직접 찾기를 서버 작업으로 넘긴다. 즉시 jobId를 돌려준다."""
+    """로컬은 작업을 시작하고, Vercel에서는 한 조회 구간을 요청 안에서 마친다."""
     if not police_api.configured():
         raise api_error(
             503,
@@ -1506,6 +1545,7 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             "경찰청 유실물 조회 설정이 필요해요. 서버 .env를 확인해 주세요.",
         )
     job_id = uuid.uuid4().hex
+    hosted = os.environ.get("VERCEL") == "1"
     cache_key = "direct-job:" + _lostfound_browse_key(payload)
     scope = _lostfound_browse_key(payload.model_copy(update={"skipVisual": 0, "priorVisualScores": {}, "periodCursor": None}))
     cached = None
@@ -1517,9 +1557,11 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
         ):
             cached = None
     previous = None
+    reusable = payload.searchMode == "ai" or payload.periodSearch
+    saved_job = _read_browse_job(payload.previousJobId) if hosted and reusable else None
     with _browse_jobs_lock:
         _prune_browse_jobs()
-        source_job = _browse_jobs.get(payload.previousJobId) if payload.searchMode == "ai" or payload.periodSearch else None
+        source_job = saved_job if hosted else (_browse_jobs.get(payload.previousJobId) if reusable else None)
         if source_job and source_job["status"] == "done" and source_job.get("scope") == scope:
             prior_result = source_job["result"]
             if "_browsePages" in prior_result or "periodCursor" in prior_result:
@@ -1534,7 +1576,7 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
         _browse_jobs[job_id] = {
             "jobId": job_id,
             "searchMode": payload.searchMode,
-            "filters": payload.filters,
+            "filterScope": _browse_filter_scope(payload.filters),
             "status": "done" if cached is not None else "pending",
             "result": cached,
             "scope": scope,
@@ -1548,6 +1590,16 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             "createdAt": time.time(),
             "finishedAt": time.time() if cached is not None else None,
         }
+    if hosted:
+        # Vercel can route the next request to a different instance. Complete
+        # this round before returning and keep its public result across instances.
+        if cached is None:
+            _run_browse_job(job_id, payload, previous)
+        with _browse_jobs_lock:
+            finished = _browse_jobs.pop(job_id)
+        with closing(db.connect()) as connection:
+            db.direct_browse_result_save(connection, job_id, _hosted_browse_snapshot(finished), BROWSE_JOB_TTL_SECONDS)
+        return {"jobId": job_id, "status": finished["status"]}
     if cached is None:
         _browse_executor.submit(_run_browse_job, job_id, payload, previous)
     return {"jobId": job_id, "status": "done" if cached is not None else "pending"}
@@ -1561,14 +1613,13 @@ def rank_basic_browse_candidates(job_id: str, payload: LostFoundBrowseRequest) -
     period = search_period.resolve_period(payload.filters, payload.hints, query=payload.keyword)
     if period["basis"] != "default":
         return []
-    with _browse_jobs_lock:
-        job = _browse_jobs.get(job_id)
-        if not job or job.get("searchMode") != "basic" or job["status"] != "done":
-            return []
-        if job["filters"] != payload.filters:
-            return []
-        result = job["result"] or {}
-        candidates = [item.copy() for item in result.get("allItems") or result.get("items") or []]
+    job = _read_browse_job(job_id)
+    if not job or job.get("searchMode") != "basic" or job["status"] != "done":
+        return []
+    if job["filterScope"] != _browse_filter_scope(payload.filters):
+        return []
+    result = job["result"] or {}
+    candidates = [item.copy() for item in result.get("allItems") or result.get("items") or []]
     return _rank_browse_result(
         {"allItems": candidates}, payload.hints or {}, payload.keyword, 1, payload.rows, evidence_only=True,
     )["allItems"]
@@ -1576,25 +1627,24 @@ def rank_basic_browse_candidates(job_id: str, payload: LostFoundBrowseRequest) -
 
 @app.get("/api/lostfound/browse/jobs/{job_id}", response_model=BrowseJobStatus)
 def get_lostfound_browse_job(job_id: str, afterVersion: int | None = None) -> dict:
-    with _browse_jobs_lock:
-        job = _browse_jobs.get(job_id)
-        if job is None:
-            raise api_error(404, "browse_job_not_found", "검색 작업을 찾지 못했어요. 다시 검색해 주세요.")
-        return {
-            "jobId": job_id,
-            "status": job["status"],
-            "result": job["result"],
-            "error": job["error"],
-            "visualScanned": job.get("visualScanned", 0),
-            "visualTotal": job.get("visualTotal", 0),
-            "visualMore": job.get("visualMore", False),
-            "photoMatches": job.get("photoMatches", []) if afterVersion is None else [],
-            "resultVersion": job["version"],
-            "scanned": job["scanned"],
-            "candidateChanges": [
-                item for version, item in job["candidates"].values() if version > afterVersion
-            ] if afterVersion is not None and job["status"] != "done" else [],
-        }
+    job = _read_browse_job(job_id)
+    if job is None:
+        raise api_error(404, "browse_job_not_found", "검색 작업을 찾지 못했어요. 다시 검색해 주세요.")
+    return {
+        "jobId": job_id,
+        "status": job["status"],
+        "result": job["result"],
+        "error": job["error"],
+        "visualScanned": job.get("visualScanned", 0),
+        "visualTotal": job.get("visualTotal", 0),
+        "visualMore": job.get("visualMore", False),
+        "photoMatches": job.get("photoMatches", []) if afterVersion is None else [],
+        "resultVersion": job["version"],
+        "scanned": job["scanned"],
+        "candidateChanges": [
+            item for version, item in job["candidates"].values() if version > afterVersion
+        ] if afterVersion is not None and job["status"] != "done" else [],
+    }
 
 
 @app.get("/api/lostfound/reference-categories")
@@ -1713,34 +1763,57 @@ def lostfound_detail(
     cache_key = _lostfound_detail_key(source, atc_id, fd_sn)
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_DETAIL_TTL)
-    if cached is not None:
+    if cached is not None and cached.get("lat") is not None and cached.get("lng") is not None:
         return cached
-    try:
-        item = police_api.detail(source, atc_id, fd_sn)
-    except police_api.PoliceError as error:
-        status_code = {
-            "lostfound_invalid_id": 400,
-            "lostfound_invalid_source": 400,
-            "lostfound_not_found": 404,
-            "lostfound_timeout": 504,
-        }.get(error.code, 502)
-        raise api_error(status_code, error.code, error.message)
+    if cached is not None:
+        item = cached
+    else:
+        try:
+            item = police_api.detail(source, atc_id, fd_sn)
+        except police_api.PoliceError as error:
+            status_code = {
+                "lostfound_invalid_id": 400,
+                "lostfound_invalid_source": 400,
+                "lostfound_not_found": 404,
+                "lostfound_timeout": 504,
+            }.get(error.code, 502)
+            raise api_error(status_code, error.code, error.message)
+    resolved = _resolve_lostfound_custody_location(item)
+    if cached is None or resolved:
+        with closing(db.connect()) as connection:
+            db.cache_set(connection, "lostfound", cache_key, item)
+    return item
 
-    map_query = item.get("mapQuery") or ""
+
+def _resolve_lostfound_custody_location(item: dict) -> bool:
+    """Resolve the custody institution. The pickup location is not its address."""
+    address = item.get("address") or ""
+    institution = item.get("storagePlace") or item.get("orgName") or ""
+    map_query = institution or address
+    if not map_query or not geo.available():
+        return False
+    address_query = address or map_query
     place_key = "place:" + hashlib.sha256(map_query.encode("utf-8")).hexdigest()
-    geo_key = "geo:" + hashlib.sha256(map_query.encode("utf-8")).hexdigest()
+    geo_key = "geo:" + hashlib.sha256(address_query.encode("utf-8")).hexdigest()
+    retry_key = "custody-unresolved:" + hashlib.sha256(
+        json.dumps([map_query, address_query], ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
     with closing(db.connect()) as connection:
+        if db.cache_get(connection, "geo", retry_key, 120) is not None:
+            return False
         place_result = db.cache_get(connection, "geo", place_key, config.GEO_CACHE_TTL)
         geo_result = db.cache_get(connection, "geo", geo_key, config.GEO_CACHE_TTL)
         if place_result is None:
             place_result = geo.place(map_query) or {}
-            # 실패/결과 없음은 캐시하지 않는다(30일 동안 좌표가 영구히 비는 것 방지).
             if place_result:
                 db.cache_set(connection, "geo", place_key, place_result)
         if geo_result is None and not place_result:
-            geo_result = geo.geocode(map_query) or {}
+            geo_result = geo.geocode(address_query) or {}
             if geo_result.get("lat") is not None and geo_result.get("lng") is not None:
                 db.cache_set(connection, "geo", geo_key, geo_result)
+            else:
+                # Keep the public detail cached and retry only Kakao later.
+                db.cache_set(connection, "geo", retry_key, {})
     if place_result:
         item["lat"] = place_result["lat"]
         item["lng"] = place_result["lng"]
@@ -1749,23 +1822,19 @@ def lostfound_detail(
             item["address"] = place_result.get("roadAddress") or place_result.get("address") or ""
         if not item.get("tel"):
             item["tel"] = place_result.get("phone") or ""
-    elif geo_result.get("lat") is not None and geo_result.get("lng") is not None:
+    elif geo_result and geo_result.get("lat") is not None and geo_result.get("lng") is not None:
         item["lat"] = geo_result["lat"]
         item["lng"] = geo_result["lng"]
         if not item.get("address"):
             item["address"] = geo_result.get("address") or ""
     if item.get("lat") is not None and item.get("lng") is not None:
         item["mapUrl"] = geo.map_url(
-            (item.get("place") or {}).get("name")
-            or item.get("name")
-            or item.get("storagePlace")
-            or "습득물",
+            (item.get("place") or {}).get("name") or institution or address,
             item["lat"],
             item["lng"],
         )
-    with closing(db.connect()) as connection:
-        db.cache_set(connection, "lostfound", cache_key, item)
-    return item
+        return True
+    return False
 
 
 @app.get("/api/lostfound/map-config", response_model=MapConfigResponse)

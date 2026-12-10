@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BrowserScope } from '../auth/browser-scope'
-import { compactFoundItems, startBrowseJob, type FoundItem, type LostBrowseFilters } from '../search/lostfound-api'
+import { compactFoundItems, startBrowseJob, type BrowseJobStatus, type FoundItem, type LostBrowseFilters } from '../search/lostfound-api'
 import { lostFoundKeywordFallback, rankLostFoundKeywordMatches } from '../search/lostfound-keywords'
-import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates, watchDirectBrowseJob } from '../search/direct-browse-job'
+import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates, resumeDirectBrowseJob, watchDirectBrowseJob } from '../search/direct-browse-job'
 
 interface BasicState {
   key: string
@@ -67,6 +67,16 @@ export function useDirectBasicSearch(
       const byId = new Map(sorted.map(item => [item.id, item]))
       return directDisplayOrder(latest.current.items.map(item => item.id), sorted).map(id => byId.get(id)!)
     }
+    const receive = (update: BrowseJobStatus) => {
+      const scanned = Math.max(current.scanned ?? 0, update.scanned ?? 0) || undefined
+      const changes = update.candidateChanges
+      if (!changes?.length && scanned === current.scanned) return
+      current = {
+        ...current, version: update.resultVersion ?? current.version,
+        scanned, items: changes?.length ? order(mergeDirectCandidates(current.items, changes)) : current.items,
+      }
+      commit(current)
+    }
     const run = async () => {
       try {
         if (current.key !== latest.current.key || current.failed) {
@@ -74,23 +84,18 @@ export function useDirectBasicSearch(
           commit(current)
         }
         for (;;) {
-          const jobId = current.jobId ?? (await startBrowseJob(current.fallback || keyword,
-            1, 40, undefined, filters, 200, 0, undefined, 'basic', undefined, undefined, signal)).jobId
+          let status = current.jobId
+            ? await resumeDirectBrowseJob(current.jobId, signal, receive, current.version)
+            : undefined
           if (signal.aborted) return
-          if (current.jobId !== jobId) {
-            current = { ...current, jobId }
+          if (!status) {
+            const { jobId } = await startBrowseJob(current.fallback || keyword,
+              1, 40, undefined, filters, 200, 0, undefined, 'basic', undefined, undefined, signal)
+            if (signal.aborted) return
+            current = { ...current, jobId, version: 0 }
             commit(current)
+            status = await watchDirectBrowseJob(jobId, signal, receive)
           }
-          const status = await watchDirectBrowseJob(jobId, signal, update => {
-            const scanned = Math.max(current.scanned ?? 0, update.scanned ?? 0) || undefined
-            const changes = update.candidateChanges
-            if (!changes?.length && scanned === current.scanned) return
-            current = {
-              ...current, version: update.resultVersion ?? current.version,
-              scanned, items: changes?.length ? order(mergeDirectCandidates(current.items, changes)) : current.items,
-            }
-            commit(current)
-          }, current.version)
           if (!status || signal.aborted) return
           if (status.status === 'error' || !status.result) {
             // A terminal error may contain the last successful page.
@@ -106,7 +111,7 @@ export function useDirectBasicSearch(
             commit(current)
             continue
           }
-          commit({ ...current, items: order(found), loading: false, jobId: undefined, completedJobId: jobId,
+          commit({ ...current, items: order(found), loading: false, jobId: undefined, completedJobId: status.jobId,
             scanned: result.scanned, partial: current.partial || result.errors.length > 0 })
           return
         }

@@ -37,7 +37,10 @@ export default function HomeCover({ keyCopy, theme, homeMotion, galleryConnected
             <h1 id="home-cover-title" data-copy-id={keyCopy.id}>{keyCopy.lines.join('\n')}</h1>
             {copyLayoutSamples.map(copy => <span key={copy.id} aria-hidden="true">{copy.lines.join('\n')}</span>)}
           </div>
-          <p>기억나는 말이나 사진으로<br className="home-cover__copy-break" /> 내 사진과 잃어버린 물건을 찾아보세요.</p>
+          <p>
+            전국의 공개 습득물도 내 갤러리 사진도<br />
+            기억나는 특징을 적거나 사진을 넣어 찾아보세요.
+          </p>
           <nav className="home-cover__actions" aria-label="검색 시작">
             <Link to="/lost-found" className="button button--primary">
               분실물 찾기<ArrowRight size={17} aria-hidden="true" />

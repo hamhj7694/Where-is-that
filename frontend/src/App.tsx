@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronRight, FolderOpen, Images, LogOut, Menu } from 'lucide-react'
+import { Camera, ChevronRight, CircleHelp, Clock3, FolderOpen, History, Images, LogOut, Menu, Search, Settings, SlidersHorizontal, UserRound } from 'lucide-react'
 import Modal from './components/Modal'
 import BugReportButton from './features/feedback/BugReportButton'
 import DiagnosticsProvider from './features/feedback/DiagnosticsProvider'
@@ -25,6 +25,7 @@ import type { GalleryImportOptions, GalleryImportResult } from './features/searc
 import { prepareFileLocations, rememberFileLocations, rememberNativeFileLocations, type FileLocationAssignment } from './features/search/file-location-model'
 import { flushPendingBookmarks } from './features/workspace/bookmarks'
 import HomeCover from './features/landing/HomeCover'
+import UsageGuide from './features/landing/UsageGuide'
 import type { HomeEntry, HomeMotionControls, HomeVisualHandle } from './features/landing/HomeVisual'
 import { useHomeKeyCopy } from './features/landing/useHomeKeyCopy'
 import type { HomeKeyCopy } from './features/landing/home-key-copies'
@@ -43,7 +44,8 @@ const modePaths = { gallery: '/gallery', lost: '/lost-found' } as const
 const modeTabOrder = ['lost', 'gallery'] as const
 const LAST_SEARCH_PATH_KEY = 'geugeo-eodi:last-search-path'
 const LAST_DIRECT_SEARCH_PATH_KEY = 'geugeo-eodi:last-direct-search-path'
-type Overlay = 'menu' | 'account-menu' | 'logout' | 'disconnect' | null
+const USAGE_GUIDE_HIDDEN_UNTIL_KEY = 'dasichatda:usage-guide-hidden-until'
+type Overlay = 'menu' | 'account-menu' | 'logout' | 'disconnect' | 'guide' | null
 type AccountSnapshot = { userId: number }
 type LostResultPhotos = { recordId: string; scope: BrowserScope; photos: File[]; photoViews: ReferencePhotoView[] }
 
@@ -68,6 +70,22 @@ export default function App() {
   const homeVisual = useRef<HomeVisualHandle>(null)
   const [homePaused, setHomePaused] = useState(false)
   const [homeEntry, setHomeEntry] = useState<HomeEntry | null>(() => isHome ? { theme, cancelled: false } : null)
+  const [guideClosedForVisit, setGuideClosedForVisit] = useState(false)
+  const [guideHiddenToday, setGuideHiddenToday] = useState(() => {
+    try {
+      const storedUntil = Number(localStorage.getItem(USAGE_GUIDE_HIDDEN_UNTIL_KEY))
+      return Number.isFinite(storedUntil) && Date.now() < storedUntil
+    } catch { return false }
+  })
+  const autoShowGuide = ready && !user && isHome && !guideClosedForVisit && !guideHiddenToday
+
+  function updateGuideVisibilityToday(hideToday: boolean) {
+    setGuideHiddenToday(hideToday)
+    try {
+      if (hideToday) localStorage.setItem(USAGE_GUIDE_HIDDEN_UNTIL_KEY, String(new Date().setHours(24, 0, 0, 0)))
+      else localStorage.removeItem(USAGE_GUIDE_HIDDEN_UNTIL_KEY)
+    } catch { /* The preference still applies for this visit. */ }
+  }
 
   // Give this visit one clock before the home artwork mounts. Account remounts share it.
   if (isHome !== Boolean(homeEntry)) setHomeEntry(isHome ? { theme, cancelled: false } : null)
@@ -96,19 +114,24 @@ export default function App() {
   return <>
     <RecentViewsProvider key={scope ?? 'auth'} scope={scope}>
       <ReadResultCardsProvider scope={scope}>
-        <DiagnosticsProvider><WorkspaceApp scope={scope} theme={theme} onThemeChange={setTheme} homeKeyCopy={homeKeyCopy} homeMotion={homeMotion} /></DiagnosticsProvider>
+        <DiagnosticsProvider><WorkspaceApp scope={scope} theme={theme} onThemeChange={setTheme} homeKeyCopy={homeKeyCopy} homeMotion={homeMotion}
+          autoShowGuide={autoShowGuide} onGuideDismiss={() => setGuideClosedForVisit(true)} guideHiddenToday={guideHiddenToday} onGuideHiddenTodayChange={updateGuideVisibilityToday} /></DiagnosticsProvider>
       </ReadResultCardsProvider>
     </RecentViewsProvider>
     <RouteTransition theme={theme} paused={homePaused} homeVisual={homeVisual} />
   </>
 }
 
-function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: {
+function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion, autoShowGuide, onGuideDismiss, guideHiddenToday, onGuideHiddenTodayChange }: {
   scope: BrowserScope | null
   theme: Theme
   onThemeChange: (theme: Theme) => void
   homeKeyCopy: HomeKeyCopy
   homeMotion: HomeMotionControls
+  autoShowGuide: boolean
+  onGuideDismiss: () => void
+  guideHiddenToday: boolean
+  onGuideHiddenTodayChange: (checked: boolean) => void
 }) {
   const { pathname, search, key: locationKey } = useLocation()
   const recordEvent = useRecordEvent()
@@ -155,6 +178,17 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
   const error = errors[mode]
   const needsGallery = mode === 'gallery' && (!gallery || showGalleryManager)
   const showGalleryConnectionGuide = mode === 'gallery' && galleryLoaded && !gallery
+  const guideOpen = overlay === 'guide' || (autoShowGuide && overlay === null)
+
+  function closeGuide() {
+    onGuideDismiss()
+    setOverlay(null)
+  }
+
+  function changeGuideHiddenToday(checked: boolean) {
+    setOverlay('guide')
+    onGuideHiddenTodayChange(checked)
+  }
 
   useEffect(() => {
     if (isHome) document.title = '다시찾다. — 내 사진 · 내 물건 찾기'
@@ -528,12 +562,21 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     setAnnouncement(`참고 사진 ${files.length}장을 선택했어요.`); navigate('/lost-found')
   }
 
-  const utilityNavigation = <><NavLink to="/history" onClick={() => setOverlay(null)}>찾은 기록</NavLink>{discoveryFlags.recentViews && <NavLink to="/recent" onClick={() => setOverlay(null)}>최근 본</NavLink>}<NavLink to="/valuables" onClick={() => setOverlay(null)}>사진 등록해 두기</NavLink><NavLink to="/settings" onClick={() => setOverlay(null)}>설정</NavLink></>
+  const closeMenu = () => setOverlay(null)
+  const recordNavigation = <>
+    <NavLink to="/history" onClick={closeMenu}><History className="mobile-nav__icon" aria-hidden="true" />찾은 기록</NavLink>
+    {discoveryFlags.recentViews && <NavLink to="/recent" onClick={closeMenu}><Clock3 className="mobile-nav__icon" aria-hidden="true" />최근 본</NavLink>}
+    <NavLink to="/valuables" onClick={closeMenu}><Camera className="mobile-nav__icon" aria-hidden="true" />사진 등록해 두기</NavLink>
+  </>
+  const supportNavigation = <>
+    <NavLink to="/settings" onClick={closeMenu}><Settings className="mobile-nav__icon" aria-hidden="true" />설정</NavLink>
+    <button type="button" aria-haspopup="dialog" disabled={!ready} onClick={() => setOverlay('guide')}><CircleHelp className="mobile-nav__icon" aria-hidden="true" />도움말</button>
+  </>
   return <div className={isHome ? 'app-shell app-shell--cover' : isInputPage ? 'app-shell app-shell--search' : 'app-shell app-shell--content'}><a className="skip-link" href="#main-content">본문으로 바로 가기</a>
     <header className="site-header"><div className="site-header__inner"><Link className="brand" to="/" aria-label="다시찾다. 홈"><span>다시찾다<span className="brand__point">.</span></span></Link><NavLink className={({ isActive }) => 'brand-description' + (isActive && !fromDirectSearch ? ' active' : '')} to={lastSearchPath} aria-label="내 사진 · 내 물건 찾기 검색으로 이동">내 사진 · 내 물건 찾기</NavLink><NavLink className={({ isActive }) => 'header-direct-link' + (isActive || fromDirectSearch ? ' active' : '')} to={lastDirectSearchPath}>직접 찾기</NavLink>
-      <nav className="desktop-nav" aria-label="주 메뉴">{utilityNavigation}</nav><div className="header-actions"><ThemeToggle theme={theme} onChange={onThemeChange} />{session
+      <nav className="desktop-nav" aria-label="주 메뉴">{recordNavigation}{supportNavigation}</nav><div className="header-actions"><ThemeToggle theme={theme} onChange={onThemeChange} />{session
         ? <><button type="button" className="login-link desktop-account-trigger" aria-label="계정 메뉴 열기" aria-haspopup="dialog" aria-expanded={overlay === 'account-menu'} onClick={() => setOverlay('account-menu')}>{user?.nickname ?? '내 계정'}</button><Link className="login-link mobile-account-link" to="/account">{user?.nickname ?? '내 계정'}</Link></>
-        : <Link className="login-link" to="/auth/login">로그인</Link>}<button type="button" className="icon-button menu-toggle" aria-label="메뉴 열기" aria-haspopup="dialog" onClick={() => setOverlay('menu')}><Menu /></button></div></div></header>
+        : <Link className="login-link" to="/auth/login">로그인</Link>}<button type="button" className="icon-button menu-toggle" aria-label="메뉴 열기" aria-haspopup="dialog" aria-expanded={overlay === 'menu'} onClick={() => setOverlay('menu')}><Menu /></button></div></div></header>
     {isInputPage && <nav className="mode-bar" aria-label="검색 기능"><div className="mode-bar__inner"><div className="mode-tabs" role="tablist" aria-label="검색 방식 선택" onKeyDown={handleModeKeys}>
       {modeTabOrder.map(item => <button type="button" key={item} id={'mode-' + item} role="tab" aria-selected={mode === item} aria-controls="search-panel" tabIndex={mode === item ? 0 : -1} onClick={() => changeMode(item)}>{item === 'gallery' ? <Images aria-hidden="true" /> : <SearchModeIcon />}<span className="mode-label">{copy[item].name}</span></button>)}
     </div></div></nav>}
@@ -594,17 +637,37 @@ function WorkspaceApp({ scope, theme, onThemeChange, homeKeyCopy, homeMotion }: 
     {contentError && <p className="content-sync-error" role="alert">{contentError}</p>}
     {browserHistory.storageError && <p className="content-sync-error" role="alert">이 브라우저에 검색 기록을 저장하지 못했어요.</p>}
     <footer className="site-footer"><p>다시찾다. <span>내 사진 · 내 물건 찾기</span></p><div><Link to="/privacy">사진 처리 안내</Link><BugReportButton /></div></footer>
-    <Modal open={overlay !== null} focusKey={overlay ?? ''}
+    <Modal open={overlay !== null && overlay !== 'guide'} focusKey={overlay ?? ''} className={overlay === 'menu' ? 'mobile-menu' : undefined}
       title={overlay === 'logout' ? '로그아웃할까요?' : overlay === 'account-menu' ? '계정 메뉴' : overlay === 'disconnect' ? '갤러리 연결을 해제할까요?' : '메뉴'}
       closeDisabled={overlay === 'logout' && logoutBusy} onClose={() => setOverlay(null)}>
-      {overlay === 'menu' && <nav className="mobile-nav" aria-label="모바일 주 메뉴"><NavLink to="/gallery" onClick={() => setOverlay(null)}>{copy.gallery.name}</NavLink><NavLink to="/lost-found" onClick={() => setOverlay(null)}>{copy.lost.name}</NavLink><NavLink className={({ isActive }) => isActive || fromDirectSearch ? 'active' : ''} to={lastDirectSearchPath} onClick={() => setOverlay(null)}>직접 찾기</NavLink>{utilityNavigation}
-        {session && <><NavLink to="/account" onClick={() => setOverlay(null)}>내 계정</NavLink><button type="button" onClick={openLogout}>로그아웃</button></>}</nav>}
+      {overlay === 'menu' && <nav className="mobile-nav" aria-label="모바일 주 메뉴">
+        <section className="mobile-nav__group" aria-labelledby="mobile-nav-search">
+          <h3 id="mobile-nav-search">검색</h3>
+          <NavLink to="/gallery" onClick={closeMenu}><Images className="mobile-nav__icon" aria-hidden="true" />{copy.gallery.name}</NavLink>
+          <NavLink to="/lost-found" onClick={closeMenu}><Search className="mobile-nav__icon" aria-hidden="true" />{copy.lost.name}</NavLink>
+          <NavLink className={({ isActive }) => isActive || fromDirectSearch ? 'active' : ''} to={lastDirectSearchPath} onClick={closeMenu}><SlidersHorizontal className="mobile-nav__icon" aria-hidden="true" />직접 찾기</NavLink>
+        </section>
+        <section className="mobile-nav__group" aria-labelledby="mobile-nav-records">
+          <h3 id="mobile-nav-records">기록·보관</h3>
+          {recordNavigation}
+        </section>
+        <section className="mobile-nav__group" aria-labelledby="mobile-nav-support">
+          <h3 id="mobile-nav-support">설정·도움말</h3>
+          {supportNavigation}
+        </section>
+        {session && <section className="mobile-nav__group" aria-labelledby="mobile-nav-account">
+          <h3 id="mobile-nav-account">계정</h3>
+          <NavLink to="/account" onClick={closeMenu}><UserRound className="mobile-nav__icon" aria-hidden="true" />내 계정</NavLink>
+          <button type="button" onClick={openLogout}><LogOut className="mobile-nav__icon" aria-hidden="true" />로그아웃</button>
+        </section>}
+      </nav>}
       {overlay === 'account-menu' && <div className="button-row"><Link className="button button--secondary" to="/account" onClick={() => setOverlay(null)}>내 계정</Link><button type="button" className="button button--secondary" onClick={openLogout}><LogOut aria-hidden="true" />로그아웃</button></div>}
       {overlay === 'logout' && <><p>계정에 등록한 사진과 이 브라우저의 검색 기록은 보관돼요.</p>
         {logoutError && <p className="inline-error" role="alert">{logoutError}</p>}
         <div className="button-row"><button type="button" className="button button--secondary" disabled={logoutBusy} onClick={() => setOverlay(null)}>취소</button><button type="button" className="button button--primary" disabled={logoutBusy} onClick={() => { void confirmLogout() }}>{logoutBusy ? '로그아웃 중…' : logoutError ? '다시 시도' : '로그아웃'}</button></div></>}
       {overlay === 'disconnect' && <><p>갤러리 연결을 해제해도 찾은 기록에서 저장된 결과를 다시 볼 수 있어요.</p><div className="button-row"><button type="button" className="button button--secondary" onClick={() => setOverlay(null)}>취소</button><button type="button" className="button button--danger" onClick={disconnectGallery}>갤러리 해제</button></div></>}
     </Modal>
+    <UsageGuide open={guideOpen} onClose={closeGuide} todayOption={session ? undefined : { checked: guideHiddenToday, onChange: changeGuideHiddenToday }} theme={theme} />
   </div>
 }
 

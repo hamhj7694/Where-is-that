@@ -796,7 +796,8 @@ def _browse_page(
 ) -> dict:
     if cache is None:
         return lookup(source, query, page, rows)
-    key = json.dumps([lookup is search_filtered, source, query, page, rows], sort_keys=True, ensure_ascii=False)
+    raw_key = json.dumps([lookup is search_filtered, source, query, page, rows], sort_keys=True, ensure_ascii=False)
+    key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
     if key not in cache:
         cache[key] = lookup(source, query, page, rows)
     payload = cache[key]

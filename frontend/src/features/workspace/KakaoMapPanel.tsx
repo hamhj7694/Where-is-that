@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowRight, Clock, Crosshair, MapPin, Phone } from 'lucide-react'
 import type { Candidate } from '../search/catalog-model'
 import { fetchMapConfig, fetchRoute, geocodeOrigin, type RouteResult } from '../search/lostfound-api'
 import { formatRouteDistance, formatRouteDuration } from '../search/route-format'
+import '../../styles/kakao-map.css'
 
 interface KakaoLatLng { getLat: () => number; getLng: () => number }
 interface KakaoMapInstance { destroy?: () => void; relayout?: () => void }
@@ -28,30 +29,44 @@ declare global {
 let sdkPromise: Promise<void> | null = null
 
 function loadKakaoMaps(key: string): Promise<void> {
-  const maps = window.kakao?.maps
-  // SDK 스크립트만 남아 있고 load()가 안 끝난 상태에서는 LatLng이 아직 없다.
-  if (maps?.LatLng) return Promise.resolve()
-  if (maps) return new Promise<void>(resolve => { maps.load(() => resolve()) })
+  if (window.kakao?.maps?.Map) return Promise.resolve()
   if (!sdkPromise) {
     sdkPromise = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script')
-      script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&autoload=false`
-      // 127.0.0.1:5173은 도메인 등록이 없어 Referer 검사에서 막힌다.
-      // 공개 JS 키 요청이므로 Referer를 보내지 않으면 정상 로드된다.
-      script.referrerPolicy = 'no-referrer'
-      script.async = true
-      script.onload = () => {
-        if (window.kakao?.maps) window.kakao.maps.load(resolve)
-        else { sdkPromise = null; reject(new Error('지도 SDK를 불러오지 못했어요.')) }
+      const fail = () => {
+        window.clearTimeout(deadline)
+        script.remove()
+        reject(new Error('지도 SDK를 불러오지 못했어요.'))
       }
-      script.onerror = () => { sdkPromise = null; reject(new Error('지도 SDK를 불러오지 못했어요.')) }
-      document.head.appendChild(script)
+      const deadline = window.setTimeout(fail, 12_000)
+      const load = () => {
+        const maps = window.kakao?.maps
+        if (!maps?.load) { fail(); return }
+        maps.load(() => {
+          if (!maps.Map || !maps.LatLng || !maps.Marker) { fail(); return }
+          window.clearTimeout(deadline)
+          resolve()
+        })
+      }
+      script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&autoload=false`
+      script.referrerPolicy = 'origin'
+      script.async = true
+      script.onload = load
+      script.onerror = fail
+      if (window.kakao?.maps) load()
+      else document.head.appendChild(script)
+    }).catch(error => {
+      sdkPromise = null
+      throw error
     })
   }
   return sdkPromise
 }
 
-export default function KakaoMapPanel({ item }: { item: Candidate }) {
+export type MapLocation = Pick<Candidate, 'location' | 'title' | 'place' | 'custodyName' | 'tel'>
+
+export default function KakaoMapPanel({ item, example = false }: { item: MapLocation; example?: boolean }) {
+  const headingId = useId()
   const destination = item.location.latitude != null && item.location.longitude != null
     ? { lat: item.location.latitude, lng: item.location.longitude }
     : null
@@ -60,6 +75,7 @@ export default function KakaoMapPanel({ item }: { item: Candidate }) {
   const mapRef = useRef<KakaoMapInstance | null>(null)
   const [sdkReady, setSdkReady] = useState(false)
   const [sdkError, setSdkError] = useState('')
+  const [mapAttempt, setMapAttempt] = useState(0)
   const [origin, setOrigin] = useState<Origin | null>(null)
   const [originInput, setOriginInput] = useState('')
   const [originBusy, setOriginBusy] = useState(false)
@@ -69,17 +85,20 @@ export default function KakaoMapPanel({ item }: { item: Candidate }) {
   const [locating, setLocating] = useState(false)
   const [gpsError, setGpsError] = useState('')
 
+  const hasDestination = !!destination
   useEffect(() => {
-    let cancelled = false
-    fetchMapConfig()
+    if (!hasDestination) return
+    const controller = new AbortController()
+    fetchMapConfig(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]))
       .then(config => {
+        if (controller.signal.aborted) return
         if (!config.available || !config.javascriptKey) throw new Error('지도 설정이 없어요.')
         return loadKakaoMaps(config.javascriptKey)
       })
-      .then(() => { if (!cancelled) setSdkReady(true) })
-      .catch(() => { if (!cancelled) setSdkError('지도를 불러오지 못했어요. 아래 링크에서 위치를 확인해 주세요.') })
-    return () => { cancelled = true }
-  }, [])
+      .then(() => { if (!controller.signal.aborted) setSdkReady(true) })
+      .catch(() => { if (!controller.signal.aborted) setSdkError('지도를 불러오지 못했어요.') })
+    return () => controller.abort()
+  }, [hasDestination, mapAttempt])
 
   useEffect(() => {
     const maps = window.kakao?.maps
@@ -171,25 +190,31 @@ export default function KakaoMapPanel({ item }: { item: Candidate }) {
     ? <a className="button button--primary" href={route.mapUrl} target="_blank" rel="noreferrer">카카오맵 길안내</a>
     : <button type="button" className="button button--primary" disabled>출발지 설정 후 길안내</button>
 
-  return <section className="map-panel" aria-labelledby="map-panel-heading">
-    <div className="section-heading"><h2 id="map-panel-heading">보관 장소 지도와 길안내</h2><MapPin aria-hidden="true" /></div>
+  return <section className="map-panel" aria-labelledby={headingId}>
+    <div className="section-heading"><h2 id={headingId}>{example ? '2. 보관 장소와 지도 (예시)' : '보관 장소 지도와 길안내'}</h2><MapPin aria-hidden="true" /></div>
     <div className="map-panel__grid">
       <div className="map-panel__map">
         <div className="map-panel__canvas" ref={containerRef} role="img" aria-label={`${destinationName} 위치 지도`} data-unavailable={sdkError || !destination ? 'true' : undefined} />
         {!destination && <p className="map-panel__overlay">확인된 좌표가 없어 지도를 표시하지 못했어요.</p>}
-        {sdkError && <p className="map-panel__overlay">{sdkError}</p>}
-        {sdkReady && destination && !sdkError && <p className="map-panel__caption">지도 위 검정 마커가 보관 장소입니다.</p>}
+        {destination && sdkError && <div className="map-panel__overlay">
+          <p role="status">{sdkError}</p>
+          <button type="button" className="button button--secondary" onClick={() => {
+            setSdkError('')
+            setMapAttempt(attempt => attempt + 1)
+          }}>지도 다시 불러오기</button>
+        </div>}
+        {sdkReady && destination && !sdkError && !example && <p className="map-panel__caption">지도에 표시된 핀이 보관 장소예요.</p>}
       </div>
       <div className="map-panel__info">
         <h3>{destinationName}</h3>
         <dl className="map-panel__facts">
-          <div><dt><MapPin aria-hidden="true" /> 장소</dt><dd>{destinationName}</dd></div>
+          {!example && <div><dt><MapPin aria-hidden="true" /> 장소</dt><dd>{destinationName}</dd></div>}
           <div><dt><MapPin aria-hidden="true" /> 주소</dt><dd>{address}</dd></div>
-          <div><dt><Phone aria-hidden="true" /> 연락처</dt><dd>{phone ? <a href={`tel:${phone.replace(/[^0-9+]/g, '')}`}>{phone}</a> : '정보 없음'}</dd></div>
-          <div><dt><Clock aria-hidden="true" /> 영업시간</dt><dd>{place?.openingHours || '카카오에서 제공하지 않아요'}</dd></div>
+          <div><dt><Phone aria-hidden="true" /> 연락처</dt><dd>{phone && !example ? <a href={`tel:${phone.replace(/[^0-9+]/g, '')}`}>{phone}</a> : phone || '정보 없음'}</dd></div>
+          {!example && <div><dt><Clock aria-hidden="true" /> 영업시간</dt><dd>{place?.openingHours || '카카오에서 제공하지 않아요'}</dd></div>}
           {place?.category && <div><dt>분류</dt><dd>{place.category}</dd></div>}
         </dl>
-        <div className="map-panel__route" aria-live="polite">
+        {!example && <div className="map-panel__route" aria-live="polite">
           <div className="map-panel__route-path">
             <span><small>출발</small><strong>{origin?.label ?? '출발지 미설정'}</strong></span>
             <ArrowRight aria-hidden="true" />
@@ -213,7 +238,7 @@ export default function KakaoMapPanel({ item }: { item: Candidate }) {
             {directions}
             {place?.placeUrl && <a className="button button--secondary" href={place.placeUrl} target="_blank" rel="noreferrer">장소 정보 보기</a>}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   </section>

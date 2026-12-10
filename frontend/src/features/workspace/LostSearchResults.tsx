@@ -642,7 +642,11 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
   const photoPool = uniqueGalleryItems([...prioritizedPhotos, ...rawByCandidateId.values()])
   const photoScopeCandidates = filterCandidateRecords(photoPool.map(item => toCandidate(item)), params, true)
   const photoCandidates = photoScopeCandidates.filter(item => item.photoStatus === 'verified_photo' && !!item.image)
-  const registryCandidates = filterCandidateRecords(referenceRegistryRows.map(row => toCandidate(row)), params, true)
+  const readRegistryEvidence = lostRegistryVisualEvidence(originalQuery, draft.aiPlan?.intent)
+  const writtenRegistryRows = originalQuery ? publicText.filter(row => !row.imageUrl
+    && !readRegistryEvidence(row).some(clue => clue.state === 'contradicted')) : []
+  const registryCandidates = filterCandidateRecords(
+    uniqueGalleryItems([...referenceRegistryRows, ...writtenRegistryRows]).map(row => toCandidate(row)), params, true)
   const registryReasons = useMemo(() => new Map(referenceRegistryRows.map(row => [
     foundCandidateId(row), matchingReferenceDetails(row, profile?.details).join(' · '),
   ])), [referenceRegistryRows, profile])
@@ -1428,11 +1432,17 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     const failedBeyondLastPage = full && page > pages && live.moreFailed
     const busy = channelBusy[which]
     const holdEmpty = !shown.length && !live.error && (extendLookup || awaitingReferenceCategory)
-    const reviewPreview = which === 'image' && (!full || page === 1) && !shown.length ? reviewPreviews : []
+    const firstPhotoPage = which === 'image' && (!full || page === 1)
+    const reviewPreview = firstPhotoPage && !shown.length ? reviewPreviews : []
     const alongside = which === 'image' && !full && shown.length > 0
       ? reviewPreviews.filter(item => (comparedPhotoScores.get(item.id) ?? 0) > 0 && !shown.some(card => card.id === item.id))
         .slice(0, Math.max(0, GALLERY_PREVIEW_LIMIT - shown.length))
       : []
+    const previewCapacity = full ? 12 : GALLERY_PREVIEW_LIMIT
+    const registryPreview = firstPhotoPage && !awaitingReferenceCategory
+      ? visibleRegistry.slice(0, Math.max(0, previewCapacity - shown.length - reviewPreview.length - alongside.length)) : []
+    const registryPreviewIds = new Set(registryPreview.map(item => item.id))
+    const populated = shown.length + reviewPreview.length + alongside.length + registryPreview.length > 0
     const previewIds = new Set([...reviewPreview, ...alongside].map(item => item.id))
     const reviewCard = (item: Candidate) => <FoundCard key={item.id} item={item} to={foundCandidateLink(item)} needsReview
       evidenceLabel={referenceSearch && (comparedPhotoScores.get(item.id) ?? 0) > 0
@@ -1441,7 +1451,11 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
           ? '비교한 사진 · 세부 특징 미확인'
         : registeredEvidence.get(item.id)?.some(clue => clue.role === 'target' && clue.state === 'supported')
           ? '등록 단서 일치 · 사진 추가 확인 필요' : '사진 유사도순 · 일치 미확인'} />
-    const waitingForResults = !reviewPreview.length && !shown.length && (status === 'loading' || waitingForMore || busy || holdEmpty)
+    const registryCard = (item: Candidate) => <FoundCard key={item.id} item={item} to={foundCandidateLink(item)}
+      added={registryUpdates.isAdded(item.id)} needsReview evidenceLabel={registryReasons.get(item.id)
+        ? '사진과 등록 정보의 공통 단서 · ' + registryReasons.get(item.id)
+        : textEvidenceIds.has(item.id) ? '입력한 글과 등록 정보 일치' : '등록 정보로 추정 · 세부 특징 미확인'} />
+    const waitingForResults = !populated && (status === 'loading' || waitingForMore || busy || holdEmpty)
     const photoProgressNote = which === 'image' && !waitingForMore && comparedPhotoCount > 0
       ? '지금까지 비교한 사진에서 조건에 맞는 후보를 찾지 못했어요.'
       : undefined
@@ -1455,9 +1469,10 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
       sectionMessage = waitingForMore || extendLookup || live.loadingMore ? '추가 목록 조회 중'
         : awaitingReferenceCategory ? '참고 사진 확인 중' : '후보 확인 중'
     }
-    const available = (status === 'success' || status === 'partial') && (!busy || shown.length > 0)
+    const available = (status === 'success' || status === 'partial') && (!busy || populated)
     const showMore = (available || status === 'empty') && (items.length > GALLERY_PREVIEW_LIMIT || hasMore
-      || (which === 'image' && visibleRegistry.length > GALLERY_PREVIEW_LIMIT)
+      || (which === 'image' && (visibleRegistry.length > registryPreview.length
+        || weakPhotoCandidates.some(item => !previewIds.has(item.id)) || unverifiedPhotoCandidates.length > 0))
       || channelSources[which].some((item, index) => item.id !== items[index]?.id))
     const photoComparisonIncomplete = which === 'image' && !busy && (hasPhotoFailures || !!visualError)
     const photoComparisonPending = which === 'image' && !busy && !stopped && !live.error
@@ -1493,7 +1508,10 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
         <LostSectionStatus key={recordId} message={sectionMessage} />
       </> : <div className="gallery-result-section__heading lost-result-heading">
         <ResultChannelLabel channel={which} id={id + '-' + which} title={titles[which]}
-          description={referenceSearch && which === 'image' ? '참고 사진을 공개 사진과 비교하고, 사진이 없는 물건은 등록 정보에서 단서를 찾아요.' : descriptions[which]} />
+          description={which === 'image'
+            ? (referenceSearch ? '참고 사진을 공개 사진과 비교하고, 사진이 없는 물건은 등록 정보에서 단서를 찾아요.'
+              : '입력한 특징을 공개 사진과 비교하고, 사진이 없는 물건은 등록 정보에서 찾아요.')
+            : descriptions[which]} />
         <div className="lost-result-heading__actions">
           <div className="lost-result-heading__primary-actions">
             {renderCandidateInbox(which)}
@@ -1528,18 +1546,14 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
         <button type="button" className="button button--secondary" onClick={() => startVisualRanking(visualRankScope)}>남은 사진 비교</button>
         <span>비교하지 않은 공개 사진 {uncheckedPhotos}장</span>
       </div>}
-      {reviewPreview.length > 0 ? <>
-        <p className="lost-photo-coverage">{referenceSearch ? '참고 사진과 비교한 기록이에요. 같은 물건인지 살펴보세요.' : '공개 사진을 비교했어요. 입력한 특징과 일치하는지 살펴보세요.'}</p>
-        <div className="gallery-result-grid lost-result-grid">{reviewPreview.map(reviewCard)}</div>
-      </> : which === 'image' && visibleRegistry.length > 0 && !shown.length && !failedBeyondLastPage ? null
-        : waitingForResults ? <LostResultPlaceholders progressNote={photoProgressNote} />
+      {waitingForResults ? <LostResultPlaceholders progressNote={photoProgressNote} />
         : failedBeyondLastPage ? <EmptyState title="다음 페이지를 불러오지 못했어요" error>
           <button type="button" className="button button--primary" onClick={loadNextPage}>다시 시도</button>
           <button type="button" className="button button--secondary" onClick={() => changePage(pages)}>이전 결과 보기</button>
         </EmptyState>
         : status === 'error' ? <EmptyState title="이 기준의 후보를 불러오지 못했어요" description="다른 검색 기준도 살펴볼 수 있어요." error><RetryButton onClick={() => retry()} /></EmptyState>
           : status === 'confirmation' ? <EmptyState title="검색 내용을 확인해 주세요" description="입력 확인이 필요한 상태의 화면 예시예요."><button type="button" className="button button--secondary" onClick={() => startEditing()}>검색 수정</button><RetryButton onClick={() => retry()} /></EmptyState>
-            : status === 'empty' || !shown.length ? <EmptyState search={full || which === 'combined'}
+            : !populated || (status === 'empty' && !reviewPreview.length && !registryPreview.length) ? <EmptyState search={full || which === 'combined'}
               title={emptyTitle} description={emptyDescription}>
               {!full && photoComparisonPending && <button type="button" className="button button--secondary" onClick={() => startVisualRanking(visualRankScope)}>남은 사진 비교</button>}
               {canExtendContext && <button type="button" className="button button--secondary" onClick={loadNextPage}>다음 공개 목록 확인</button>}
@@ -1547,19 +1561,18 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
               {which === 'combined' && restoredSnapshot && <button type="button" className="button button--secondary" onClick={retry}>현재 조건으로 다시 조회</button>}
               {(full || which === 'combined') && <><button type="button" className="button button--secondary" onClick={() => startEditing()}>검색 수정</button><a className="button button--secondary" href={OFFICIAL_SEARCH_URL} target="_blank" rel="noreferrer">공식 목록 찾기</a></>}</EmptyState>
               : <>{full && pages > 1 && <Pagination page={page} pages={pages} onChange={changePage} inputId={'lost-' + which + '-page-top'} position="top" />}
-                <div className="gallery-result-grid lost-result-grid">{shown.map(item => renderFoundCandidate(item, which))}{alongside.map(reviewCard)}</div>
+                {reviewPreview.length > 0 && <p className="lost-photo-coverage">{referenceSearch ? '참고 사진과 비교한 기록이에요. 같은 물건인지 살펴보세요.' : '공개 사진을 비교했어요. 입력한 특징과 일치하는지 살펴보세요.'}</p>}
+                <div className="gallery-result-grid lost-result-grid">{shown.map(item => renderFoundCandidate(item, which))}
+                  {reviewPreview.map(reviewCard)}{alongside.map(reviewCard)}{registryPreview.map(registryCard)}</div>
                 {sectionRank && <details className="lost-context-rank-details"><summary>비교 근거와 장소 정보 보기</summary><ol>{sectionRank.map(result => {
                   const item = shown.find(candidate => candidate.id === result.id)
                   return <li key={result.id}><strong>{item?.title ?? '공개 후보'}</strong><ul>{result.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul><p><strong>{locationRelationLabels[result.locationRelation]}</strong>{result.locationEvidence ? ` · ${result.locationEvidence}` : ''}</p><p>{result.uncertainty}</p></li>
                 })}</ol><p className="lost-context-rank-details__note">이 근거는 같은 물건임을 확인하지 않아요. 장소 정보는 공개 문구에 따른 가능성일 뿐이에요.</p></details>}
                 {full && pages > 1 && <Pagination page={page} pages={pages} onChange={changePage} inputId={'lost-' + which + '-page-bottom'} />}</>}
       {which === 'image' && visibleRegistry.length > 0 && <PhotoReviewList key={viewKey + ':registry'} initiallyOpen
-        viewKey={viewKey + ':registry'} label="공개 사진 없이 등록 정보로 찾은 후보" items={visibleRegistry}
+        viewKey={viewKey + ':registry'} label="공개 사진 없이 등록 정보로 찾은 후보" items={visibleRegistry.filter(item => !registryPreviewIds.has(item.id))}
         pageSize={full ? 12 : GALLERY_PREVIEW_LIMIT}
-        renderItem={item => <FoundCard key={item.id} item={item} to={foundCandidateLink(item)}
-          added={registryUpdates.isAdded(item.id)} needsReview evidenceLabel={registryReasons.get(item.id)
-            ? '사진과 등록 정보의 공통 단서 · ' + registryReasons.get(item.id)
-            : '등록 정보로 추정 · 세부 특징 미확인'} />} />}
+        renderItem={registryCard} />}
       {which === 'image' && unmatchedPhotoCandidates.length > 0 && <div className="lost-photo-review-group" key={requestKey}>
         <PhotoReviewList label="사진 비교가 끝나지 않은 기록" viewKey={pageKey + ':pending:' + reloadToken} items={unverifiedPhotoCandidates.filter(item => !(which === 'image' && shown.some(card => card.id === item.id)))}
           renderItem={item => <FoundCard key={item.id} item={item} to={foundCandidateLink(item)} needsReview

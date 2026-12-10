@@ -16,8 +16,12 @@ MOBILITY_URL = "https://apis-navi.kakaomobility.com/v1/directions"
 COORDINATE_PATTERN = re.compile(r"^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
 
 
+def _rest_key() -> str:
+    return config.KAKAO_MAP_REST_API_KEY or config.KAKAO_REST_API_KEY
+
+
 def available() -> bool:
-    return bool(config.KAKAO_REST_API_KEY)
+    return bool(_rest_key())
 
 
 def geocode(query: str) -> dict | None:
@@ -29,7 +33,7 @@ def geocode(query: str) -> dict | None:
         with httpx.Client(timeout=config.POLICE_API_TIMEOUT) as client:
             response = client.get(
                 GEOCODE_URL,
-                headers={"Authorization": "KakaoAK " + config.KAKAO_REST_API_KEY},
+                headers={"Authorization": "KakaoAK " + _rest_key()},
                 params={"query": cleaned, "size": 1},
             )
     except httpx.HTTPError:
@@ -69,7 +73,7 @@ def map_url(name: str, lat: float, lng: float) -> str:
 
 def javascript_key() -> str:
     """지도 SDK용 공개 키. 사용자가 브라우저 노출을 승인했다(DML-074)."""
-    return config.KAKAO_JAVASCRIPT_KEY
+    return config.KAKAO_MAP_JAVASCRIPT_KEY or config.KAKAO_JAVASCRIPT_KEY
 
 
 def place(query: str) -> dict | None:
@@ -81,7 +85,7 @@ def place(query: str) -> dict | None:
         with httpx.Client(timeout=config.POLICE_API_TIMEOUT) as client:
             response = client.get(
                 PLACE_URL,
-                headers={"Authorization": "KakaoAK " + config.KAKAO_REST_API_KEY},
+                headers={"Authorization": "KakaoAK " + _rest_key()},
                 params={"query": cleaned, "size": 5},
             )
     except httpx.HTTPError:
@@ -164,7 +168,7 @@ def route(
         with httpx.Client(timeout=config.POLICE_API_TIMEOUT) as client:
             response = client.get(
                 MOBILITY_URL,
-                headers={"Authorization": "KakaoAK " + config.KAKAO_REST_API_KEY},
+                headers={"Authorization": "KakaoAK " + _rest_key()},
                 params={
                     "origin": f"{origin_lng:.7f},{origin_lat:.7f}",
                     "destination": f"{destination_lng:.7f},{destination_lat:.7f}",
