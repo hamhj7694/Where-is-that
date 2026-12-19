@@ -143,12 +143,15 @@ def init_db() -> None:
                     visitors INTEGER NOT NULL,
                     new_visitors INTEGER NOT NULL
                 );
-                CREATE TABLE IF NOT EXISTS owner_logins (
+                CREATE TABLE IF NOT EXISTS traffic_visit_days (
+                    day TEXT PRIMARY KEY,
+                    visits INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS traffic_recent (
                     digest TEXT PRIMARY KEY,
-                    role TEXT NOT NULL,
                     expires_at INTEGER NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS idx_owner_expiry ON owner_logins(expires_at);
+                CREATE INDEX IF NOT EXISTS idx_traffic_recent_expiry ON traffic_recent(expires_at);
                 CREATE TABLE IF NOT EXISTS bug_reports (
                     id TEXT PRIMARY KEY,
                     created_at INTEGER NOT NULL,
@@ -190,6 +193,15 @@ def init_db() -> None:
                     ON geo_cache(fetched_at);
                 """
             )
+            if os.environ.get("VERCEL") != "1":
+                connection.executescript("""
+                    CREATE TABLE IF NOT EXISTS owner_logins (
+                        digest TEXT PRIMARY KEY,
+                        role TEXT NOT NULL,
+                        expires_at INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_owner_expiry ON owner_logins(expires_at);
+                """)
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
             if "recovery_question" not in columns:
                 connection.execute("ALTER TABLE users ADD COLUMN recovery_question TEXT NOT NULL DEFAULT ''")
@@ -199,6 +211,17 @@ def init_db() -> None:
                 connection.execute("ALTER TABLE users ADD COLUMN profile_image TEXT NOT NULL DEFAULT ''")
             if "last_visit_at" not in columns:
                 connection.execute("ALTER TABLE users ADD COLUMN last_visit_at TEXT")
+            # Record a zero baseline on the first active production day. This
+            # distinguishes an empty day from dates before collection started.
+            if os.environ.get("VERCEL_ENV") == "production" and os.environ.get("GEUGEO_METRICS") == "1":
+                connection.execute(
+                    """INSERT OR IGNORE INTO traffic_days(day, visitors, new_visitors)
+                       SELECT date('now','+9 hours'), 0, 0 WHERE NOT EXISTS (SELECT 1 FROM traffic_days)"""
+                )
+                connection.execute(
+                    """INSERT OR IGNORE INTO traffic_visit_days(day, visits)
+                       SELECT date('now','+9 hours'), 0 WHERE NOT EXISTS (SELECT 1 FROM traffic_visit_days)"""
+                )
 
 
 CACHE_TABLES = {"lostfound": "lostfound_cache", "geo": "geo_cache"}

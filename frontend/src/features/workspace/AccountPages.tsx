@@ -3,6 +3,7 @@ import { erasePersonalDiscovery } from '../discovery/PersonalDiscovery'
 import { eraseRecentViews } from '../discovery/RecentViews'
 import { eraseReadResultCards } from './ReadResultCards'
 import { browserScope } from '../auth/browser-scope'
+import { excludeBrowser, visitPreference } from '../feedback/visits'
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Camera, LockKeyhole, LogOut, MessageCircle, Trash2, TriangleAlert } from 'lucide-react'
@@ -373,6 +374,27 @@ export function SettingsPage({ gallery, session, onLogout, onOpenGallery, onDisc
   </main>
 }
 
+function VisitPreference() {
+  const [excluded, setExcluded] = useState(visitPreference)
+  useEffect(() => {
+    const sync = () => setExcluded(visitPreference())
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  return <section className="settings-group" id="visit-settings">
+    <h2>방문 통계</h2>
+    <label className="checkbox-row">
+      <input type="checkbox" checked={excluded === true} disabled={excluded === null}
+        onChange={event => setExcluded(excludeBrowser(event.currentTarget.checked))} />
+      <span>이 브라우저의 방문을 통계에서 제외하기
+        <small>{excluded === null ? '설정을 저장할 수 없어요. 브라우저 저장소 설정을 확인해 주세요.' : '이 사이트에서 앞으로의 방문에 적용돼요. 이미 집계한 수치는 그대로예요.'}</small>
+      </span>
+    </label>
+    <p className="field__help">방문 횟수와 순방문자 수를 구분하기 위해 이 브라우저에 임의의 식별자와 마지막 활동 시각을 저장해요. 30분 이상 쉬었다가 돌아오거나 한국 시간으로 날짜가 바뀐 뒤 다시 이용하면 새 방문으로 세요.</p>
+    <p className="field__help">서버에는 식별자의 해시, 첫 방문일과 최근 방문일, 중복 집계를 막기 위한 임시 값과 만료 시각을 보관해요. 계정, 검색어, 사진과 연결하지 않아요. 브라우저에서 추적 방지 요청(DNT)이나 글로벌 개인정보 보호 설정(GPC)을 켜면 집계하지 않아요.</p>
+  </section>
+}
+
 export function InfoPage({ page }: { page: 'privacy' | 'about' }) {
   return <main id="main-content" className="content-workspace account-workspace"><PageHeading title={page === 'privacy' ? '사진 처리 안내' : '화면 체험 안내'} back={{ to: '/', label: '검색으로' }} />
     {page === 'privacy' ? <><section className="settings-group"><h2>공개 이름 검색</h2><p className="field__help">분실물 찾기와 직접 찾기 AI에서 캐릭터나 브랜드를 더 확인해야 할 때, Wikidata와 Wikipedia에 그 이름만 보내요.</p></section><section className="settings-group"><h2>현재 저장 범위</h2><dl className="detail-facts"><div><dt>검색 기록·북마크</dt><dd>이 브라우저에 저장해요. 비로그인과 로그인 계정을 구분해요.</dd></div><div><dt>갤러리 분석</dt><dd>{browserGalleryEnabled && supportsBrowserPhotoModel()
@@ -380,7 +402,7 @@ export function InfoPage({ page }: { page: 'privacy' | 'about' }) {
       : '이 기기의 전용 연결을 확인한 뒤 사진을 비교해요.'}</dd></div><div><dt>분실물 참고 사진</dt><dd>{canUseLostReferenceSearch()
       ? '검색을 요청하면 이 기기에서 참고 사진과 공개 사진을 비교해요. 참고 사진과 분석 정보는 검색 기록에 저장하지 않아요.'
       : '이 환경에서는 참고 사진을 미리 보고 글로 검색할 수 있어요.'}</dd></div><div><dt>직접 등록한 보관함 항목</dt><dd>확정한 사진과 정보만 로그인한 계정에 저장해요.</dd></div><div><dt>기기 원본</dt><dd>변경·삭제하지 않음</dd></div></dl></section>
-      <section className="settings-group"><h2>방문 통계</h2><p className="field__help">방문자 수를 셀 때 이 브라우저에 임의의 식별자를 저장해요. 서버는 식별자의 해시와 첫 방문일·최근 방문일을 보관해요. 계정, 검색어, 사진과 연결하지 않아요. 브라우저에서 추적 방지 요청(DNT)이나 글로벌 개인정보 보호 설정(GPC)을 켜면 집계하지 않아요.</p></section>
+      <VisitPreference />
       <section className="settings-group"><h2>계정 탈퇴 시</h2><dl className="detail-facts"><div><dt>삭제 범위</dt><dd>계정에 저장된 정보와 등록한 사진, 이 브라우저의 해당 계정 검색 기록</dd></div><div><dt>남는 항목</dt><dd>기기에 있는 원본 사진</dd></div></dl><p className="field__help">갤러리 전체를 계정에 자동 등록하지 않아요. 등록한 자료는 목록·상세에서 확인하고 삭제해요.</p></section></>
       : <><DemoNotice>화면 체험용 안내예요. 실제 서비스와 다를 수 있어요.</DemoNotice><section className="settings-group"><h2>지금 해볼 수 있어요</h2><div className="settings-row"><div><strong>사진·입력·화면 이동</strong><p>샘플 후보와 임시 물건을 둘러보세요.</p></div><Link className="button button--secondary" to="/preview">화면 목록</Link></div></section>
         <section className="settings-group"><h2>공식 데이터 출처</h2><p className="field__help">아래 공개 정보의 응답과 사진 제공 여부는 달라질 수 있어요.</p><div className="source-links"><a href="https://www.data.go.kr/data/15058696/openapi.do" target="_blank" rel="noreferrer">경찰청_습득물정보 조회 서비스<ArrowRight aria-hidden="true" /></a><a href="https://www.data.go.kr/data/15057670/openapi.do" target="_blank" rel="noreferrer">경찰청_포털기관 습득물정보 조회 서비스<ArrowRight aria-hidden="true" /></a><a href={OFFICIAL_SEARCH_URL} target="_blank" rel="noreferrer">경찰민원24 습득물 검색 안내<ArrowRight aria-hidden="true" /></a></div></section></>}

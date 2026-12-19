@@ -10,6 +10,7 @@ origins = os.environ.get("GEUGEO_ALLOWED_ORIGINS", "").split(",")
 origins.extend("https://" + host for host in hosts if host)
 os.environ["GEUGEO_ALLOWED_ORIGINS"] = ",".join(origin for origin in origins if origin)
 os.environ["GEUGEO_COOKIE_SECURE"] = "true"
+os.environ["VERCEL"] = "1"
 
 from backend.app import db
 from backend.app.main import app
@@ -29,7 +30,7 @@ def initialize_database():
 @app.middleware("http")
 async def hosted_request(request, call_next):
     path = request.url.path
-    if not path.startswith("/api/") or path.startswith("/api/pipeline/"):
+    if not path.startswith("/api/") or path.startswith(("/api/pipeline/", "/api/owner/")):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
     if os.environ.get("VERCEL_ENV") == "preview" and path.startswith(("/api/ai/", "/api/lostfound/", "/api/discovery/")):
         # Vercel has checked team access. Public search itself is anonymous.

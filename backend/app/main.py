@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from . import ai_api, ai_pipeline, config, db, description_reranker, geo, image_similarity, kakao, local_vision, name_terms, police_api
 from . import lostfound_codes, public_discovery, public_knowledge_api, public_photo_api, recovery, search_intent, search_period, security, valuables_store
-from . import analytics, bug_reports
+from . import bug_reports, traffic
 from .schemas import (
     ACCOUNT_DELETE_CONFIRMATION,
     BrowseJobStart,
@@ -438,7 +438,10 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-Geugeo-Account-Id"],
 )
 app.include_router(ai_api.router)
-app.include_router(analytics.router)
+app.include_router(traffic.router)
+if os.environ.get("VERCEL") != "1":
+    from . import analytics
+    app.include_router(analytics.router)
 app.include_router(bug_reports.router)
 app.include_router(public_photo_api.router)
 app.include_router(public_discovery.router)

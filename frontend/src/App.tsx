@@ -5,6 +5,7 @@ import Modal from './components/Modal'
 import BugReportButton from './features/feedback/BugReportButton'
 import DiagnosticsProvider from './features/feedback/DiagnosticsProvider'
 import { useRecordEvent } from './features/feedback/diagnostics'
+import { startVisitCounter } from './features/feedback/visits'
 import ThemeToggle, { type Theme } from './components/ThemeToggle'
 import { accountLoadMessage, ContentApiError, fetchValuables, putValuable, deleteValuable, viewValuable } from './features/account/api'
 import { deserializeValuable, serializeValuable } from './features/account/content'
@@ -64,6 +65,11 @@ function readLastDirectSearchPath(scope: BrowserScope | null): string {
 export default function App() {
   const { ready, user } = useAuth()
   const { pathname } = useLocation()
+  // Let a reviewer open /privacy first and opt out before the first visit.
+  const trackVisits = import.meta.env.PROD && !/^\/(privacy|preview|pipeline)(\/|$)/.test(pathname)
+  useEffect(() => {
+    if (trackVisits) return startVisitCounter()
+  }, [trackVisits])
   const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === 'black' ? 'black' : 'white')
   const isHome = pathname === '/'
   const homeKeyCopy = useHomeKeyCopy(theme, isHome)

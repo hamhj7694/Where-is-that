@@ -39,11 +39,12 @@ expected = {Path("public") / path: release / path for path in public_files}
 for path in template.joinpath("licenses").glob("*.txt"):
     expected[Path("public/licenses") / path.name] = path
 for path in tracked("backend/app") + tracked("backend/prompts"):
+    if path.as_posix() in {"backend/app/analytics.py", "backend/app/owner_report.py"}:
+        continue
     if path.suffix in {".py", ".json", ".txt"}:
         expected[path] = root / path
 expected.update({
-    Path("backend/app/analytics.py"): root / "backend/app/analytics.py",
-    Path("backend/app/analytics.html"): root / "backend/app/analytics.html",
+    Path("backend/app/traffic.py"): root / "backend/app/traffic.py",
     Path("backend/app/bug_reports.py"): root / "backend/app/bug_reports.py",
     Path("api/index.py"): template / "index.py",
     Path("requirements.txt"): template / "requirements.txt",

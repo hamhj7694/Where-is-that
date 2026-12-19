@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import analytics as a, config, db, main
+from app import analytics as a, config, db, main, traffic
 
 origin = "https://dash.example"
 headers = {"origin": origin, "X-Visit-Id": "a" * 32}
@@ -96,12 +96,25 @@ def test_visitor_validation_and_privacy_signals(client):
     for flag in ("Sec-GPC", "DNT"):
         assert client.post(endpoint, headers={**headers, flag: "1"}).status_code == 204
     assert a._summary()["unique"] == 0
+    assert a._summary()["visits"] is None
     assert a._summary()["days"][-1]["visitors"] is None
 
 
+def test_production_activation_is_not_a_visit_and_restarts_preserve_totals(client, monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    db.init_db()
+    report = a._summary()
+    today = report["days"][-1]
+    assert today["visits"] == today["visitors"] == report["visits"] == report["unique"] == 0
+    assert report["days"][-2]["visits"] is None and report["days"][-2]["visitors"] is None
+    assert client.post("/api/traffic/visit", headers=headers).status_code == 204
+    db.init_db()
+    assert a._summary()["visits"] == a._summary()["unique"] == 1
+
+
 def test_day_boundary_signups_unique_and_repeat_visits(client, monkeypatch):
-    clock = datetime(2026, 12, 31, 23, 59, 59, tzinfo=a.KST)
-    monkeypatch.setattr(a, "_now", lambda: clock)
+    clock = datetime(2026, 12, 31, 23, 59, 59, tzinfo=traffic.KST)
+    monkeypatch.setattr(traffic, "_now", lambda: clock)
     for _ in range(3):
         assert client.post("/api/traffic/visit", headers=headers).status_code == 204
     clock += timedelta(seconds=1)
@@ -120,18 +133,79 @@ def test_day_boundary_signups_unique_and_repeat_visits(client, monkeypatch):
     assert data["firstDay"] == "2026-12-31"
     assert len(data["days"]) == 30 and data["days"][-3]["visitors"] is None
     assert data["days"][-2:] == [
-        {"day": "2026-12-31", "visitors": 1, "newVisitors": 1, "signups": 1},
-        {"day": "2027-01-01", "visitors": 2, "newVisitors": 1, "signups": 1},
+        {"day": "2026-12-31", "visitors": 1, "newVisitors": 1, "visits": 1, "signups": 1},
+        {"day": "2027-01-01", "visitors": 2, "newVisitors": 1, "visits": 2, "signups": 1},
     ]
     clock += timedelta(days=1)
     assert a._summary()["days"][-1]["visitors"] == 0
+    assert a._summary()["days"][-1]["visits"] == 0
+    assert data["visits"] == 3 and data["visitsFrom"] == data["firstDay"]
 
 
 def test_parallel_refresh_is_idempotent(client):
     with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(lambda _: a._record("b" * 32, "2026-12-04"), range(18)))
+        list(pool.map(lambda _: traffic._record("b" * 32, traffic._now()), range(18)))
     summary = a._summary()
-    assert summary["unique"] == summary["visitorDays"] == 1
+    assert summary["unique"] == summary["visitorDays"] == summary["visits"] == 1
+
+
+def test_repeat_visits_and_new_browsers_keep_independent_totals(client, monkeypatch):
+    current = datetime(2026, 12, 21, 9, 0, tzinfo=traffic.KST)
+    monkeypatch.setattr(traffic, "_now", lambda: current)
+    endpoint = "/api/traffic/visit"
+    assert client.post(endpoint, headers=headers).status_code == 204
+    current += timedelta(minutes=29, seconds=59)
+    assert client.post(endpoint, headers=headers).status_code == 204
+    assert a._summary()["visits"] == 1
+    current += timedelta(seconds=1)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(lambda _: traffic._record("a" * 32, current), range(12)))
+    assert client.post(endpoint, headers={**headers, "X-Visit-Id": "b" * 32}).status_code == 204
+    day = a._summary()["days"][-1]
+    assert (day["visits"], day["visitors"], day["newVisitors"]) == (3, 2, 2)
+    current += timedelta(days=1)
+    assert client.post(endpoint, headers=headers).status_code == 204
+    login(client, monkeypatch)
+    response = client.get(base + "/data")
+    data = response.json()
+    assert data["visits"] == 4 and data["unique"] == 2 and data["visitorDays"] == 3
+    assert data["days"][-1]["visits"] == data["days"][-1]["visitors"] == 1
+    assert data["days"][-1]["newVisitors"] == 0
+    with closing(db.connect()) as conn:
+        recent = conn.execute("SELECT digest FROM traffic_recent").fetchall()
+        assert len(recent) == 1 and recent[0][0] != headers["X-Visit-Id"]
+        assert recent[0][0] not in response.text
+
+
+def test_no_invented_history_for_visit_counts(client, monkeypatch):
+    current = datetime(2026, 12, 21, 10, tzinfo=traffic.KST)
+    monkeypatch.setattr(traffic, "_now", lambda: current)
+    with closing(db.connect()) as conn, conn:
+        conn.execute("INSERT INTO traffic_days VALUES ('2026-12-20', 12, 9)")
+    db.init_db()
+    traffic._record("c" * 32, current)
+    data = a._summary()
+    assert data["visitsFrom"] == "2026-12-21" and data["visits"] == 1
+    assert data["unique"] == 10 and data["days"][-2]["visits"] is None
+    assert data["days"][-2]["visitors"] == 12
+    current += timedelta(days=32)
+    data = a._summary()
+    assert all(d["visits"] == d["visitors"] == 0 for d in data["days"])
+    assert data["visits"] == 1 and data["unique"] == 10
+
+
+def test_failed_write_rolls_back_session_and_daily_counts(client):
+    with closing(db.connect()) as conn, conn:
+        conn.execute("""CREATE TRIGGER test_reject BEFORE INSERT ON traffic_days
+                        BEGIN SELECT RAISE(ABORT, 'simulated failure'); END""")
+    assert client.post("/api/traffic/visit", headers=headers).status_code == 503
+    assert a._summary()["visits"] is None
+    with closing(db.connect()) as conn, conn:
+        for table in ("traffic_visit_days", "traffic_recent", "traffic_browsers"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        conn.execute("DROP TRIGGER test_reject")
+    assert client.post("/api/traffic/visit", headers=headers).status_code == 204
+    assert a._summary()["visits"] == 1
 
 
 def test_github_request_contract_and_session_owner_change(client, monkeypatch):

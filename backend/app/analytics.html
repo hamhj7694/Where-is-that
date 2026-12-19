@@ -33,13 +33,17 @@ button:hover{background:var(--subtle)}button:disabled{cursor:progress;color:var(
 #stamp{font-size:13px;color:var(--muted)}
 #stamp:before,.key i{content:"";display:inline-block;width:8px;height:8px;border-radius:100%;margin-right:6px;background:var(--first)}
 #stamp[data-error]:before{background:var(--join)}
-dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid var(--rule);margin:26px 0 32px;padding:24px 0}
+dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--rule);margin:26px 0 32px;padding:24px 0}
 dl>div{padding-inline:clamp(16px,2.5vw,32px);border-left:1px solid var(--rule)}
 dl>div:first-child{padding-left:0;border:0}
 dt{font-size:15px;font-weight:600}
 dd{font-size:clamp(27px,4vw,40px);font-weight:720;letter-spacing:-1.3px;overflow-wrap:anywhere}
 dd small{font-size:16px;font-weight:500;margin-left:4px}
 dl p{font-size:13px}
+.sum{margin-top:12px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.sum strong{font-size:17px;color:var(--ink)}
+.table-scroll{overflow-x:auto}
+.settings{display:inline-block;color:var(--first);text-decoration:underline;text-underline-offset:3px;padding-block:12px}
 #notice{padding:16px 0;color:var(--join)}
 #notice a{text-decoration:underline}
 section{background:var(--sheet);border:1px solid var(--rule);padding:24px 28px;border-radius:10px}
@@ -69,18 +73,27 @@ details p{margin:4px 0}
 @media(max-width:720px){
   .wrapper{min-height:60px}main{padding:24px 0 34px}header strong{font-size:22px}header small{font-size:12px}
   .intro{display:block}.intro .actions{margin-top:14px;justify-content:space-between}
-  dl{grid-template-columns:1fr 1fr;margin:18px 0 22px;row-gap:20px;padding:19px 0}
-  dl>div{padding:0 0 0 14px}dl>div:nth-child(odd){border:0;padding:0 8px 0 0}
+  dl{margin:18px 0 22px;padding:19px 0}
+  dl>div{padding:0 8px}dl>div:last-child{padding-right:0}
+  .sum{display:grid;gap:0}.sum strong{font-size:15px}
   dt{font-size:14px}dl p,.note{font-size:12px}dd{font-size:30px}
   section{padding:15px 12px}.pick button{padding:0 10px}.tab{font-size:16px}
   .key,.actions{gap:10px}#plot{height:210px}.history{padding-top:26px}
   th,td{font-size:13px;padding:12px 4px}thead th{font-size:12px}
 }
+@media(max-width:540px){
+  dt{font-size:13px}dd{font-size:26px}dd small{font-size:13px}
+  dl{grid-template-rows:repeat(4,auto);row-gap:0}
+  dl>div{display:grid;grid-template-rows:subgrid;grid-row:1/5;min-width:0}
+  .chart-tools{flex-wrap:wrap;gap:10px}.chart-tools .actions{gap:14px}
+  .chart-tools .pick{margin-left:auto}.tab{font-size:15px}
+  .table-scroll table{min-width:290px}th,td{font-size:12px;padding-inline:2px}
+}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#0d1010;--sheet:#171b1b;--ink:#f1f3ef;--rule:#343b39;--subtle:#222928;--muted:#b0b9b5;--first:#7cdabb;--back:#396e63;--join:#ffb088}}
 </style>
 </head>
 <body>
-<header><div class="wrapper"><span><strong>다시찾다.</strong><small>운영자 전용</small></span>
+<header><div class="wrapper"><span><strong>다시찾다.</strong><small id="scope">운영자 전용</small></span>
 <button id="exit">로그아웃</button></div></header>
 <main>
   <div class="row intro">
@@ -91,59 +104,76 @@ details p{margin:4px 0}
   <div id="notice" role="status" hidden></div>
   <div id="numbers" hidden>
     <dl>
-      <div><dt>오늘 방문자</dt><dd id="vis"></dd><p id="diff"></p></div>
-      <div><dt>오늘 가입자</dt><dd id="reg"></dd><p id="regdiff"></p></div>
-      <div><dt>누적 방문자</dt><dd id="total"></dd><p id="start"></p></div>
-      <div><dt>전체 회원</dt><dd id="members"></dd><p>탈퇴한 계정 제외</p></div>
+      <div><dt>오늘 방문 횟수</dt><dd id="visits"></dd><p id="visitDiff"></p>
+        <p class="sum">누적 방문 <strong id="allVisits"></strong></p></div>
+      <div><dt>오늘 순방문자</dt><dd id="vis"></dd><p id="diff"></p>
+        <p class="sum">누적 순방문자 <strong id="total"></strong></p></div>
+      <div><dt>오늘 가입자</dt><dd id="reg"></dd><p id="regdiff"></p>
+        <p class="sum">전체 회원 <strong id="members"></strong></p></div>
     </dl>
     <section aria-label="일별 추이">
-      <div class="row">
+      <div class="row chart-tools">
         <div class="actions" role="group" aria-label="지표">
-          <button class="tab" data-metric="visitors" aria-pressed="true">방문자</button>
+          <button class="tab" data-metric="visits" aria-pressed="true">방문 횟수</button>
+          <button class="tab" data-metric="visitors" aria-pressed="false">순방문자</button>
           <button class="tab" data-metric="signups" aria-pressed="false">가입자</button>
         </div>
         <div class="pick" role="group" aria-label="기간">
           <button data-days="7" aria-pressed="true">7일</button><button data-days="30" aria-pressed="false">30일</button>
         </div>
       </div>
-      <div class="key" id="legend"><span><i></i>첫 방문</span><span><i class="return"></i>재방문</span></div>
+      <div class="key" id="visitKey"><span><i></i>하루 첫 방문</span><span><i class="return"></i>같은 날 추가 방문</span></div>
+      <div class="key" id="legend" hidden><span><i></i>신규 방문자</span><span><i class="return"></i>재방문자</span></div>
       <div class="key" id="signupKey" hidden><span><i class="join"></i>신규 가입</span></div>
       <svg id="plot" role="img" aria-label="날짜별 추이. 정확한 값은 아래 내역에 표시합니다."></svg>
       <p id="caption" class="note"></p>
     </section>
     <div class="row history"><h2>일별 내역</h2><span id="period" class="note"></span></div>
-    <table aria-label="최근 방문자 및 가입자 수">
-      <thead><tr><th scope="col">날짜</th><th scope="col">방문자</th><th scope="col">첫 방문</th><th scope="col">재방문</th><th scope="col">가입자</th></tr></thead>
+    <div class="table-scroll"><table aria-label="최근 방문 횟수와 순방문자 및 가입자 수">
+      <thead><tr><th scope="col">날짜</th><th scope="col">방문 수</th><th scope="col">순방문자</th><th scope="col">신규</th><th scope="col">재방문</th><th scope="col">가입자</th></tr></thead>
       <tbody id="rows"></tbody>
-    </table>
+    </table></div>
     <details><summary>어떻게 집계하나요?</summary>
-      <p>한국 시간 자정부터 같은 브라우저는 하루 한 번 셉니다. 첫 방문과 재방문의 합이 그날의 방문자 수입니다. 누적 방문자는 여러 날 방문해도 한 번만 셉니다.</p>
+      <p id="start"></p>
+      <p>같은 브라우저로 오전과 저녁에 한 번씩 왔다면 방문은 2회, 순방문자는 1명입니다. 30분 이상 활동이 없다가 돌아오거나 한국 시간으로 날짜가 바뀐 뒤 다시 이용하면 새 방문으로 셉니다.</p>
+      <p>순방문자는 브라우저별로 하루 한 번만 셉니다. 그중 오늘 처음 온 브라우저가 신규, 이전 날짜에 온 적이 있는 브라우저가 재방문입니다. 누적 순방문자는 여러 날 방문해도 한 번만 셉니다.</p>
       <p>한 사람이 기기나 브라우저를 바꾸거나 저장 데이터를 지우면 새로 집계됩니다. 저장을 차단하거나 추적 거부를 설정한 방문은 빠질 수 있습니다. 첫 집계일 이전의 방문은 ‘—’로 표시합니다.</p>
       <p>가입자 수는 현재 남아 있는 일반·카카오 계정의 가입일 기준입니다. 탈퇴하면 과거 가입자 집계에서도 빠집니다.</p>
+      <a class="settings" href="/privacy#visit-settings">이 브라우저의 방문 집계 설정</a>
     </details>
   </div>
 </main>
 <script nonce="__NONCE__">
 'use strict'
-const panel='/api/owner/analytics'
 const el=id=>document.getElementById(id)
+const localPanel=location.hostname==='127.0.0.1'&&location.pathname==='/owner'
+const panel=localPanel?'/owner/api':'/api/owner/analytics'
+if(localPanel){
+  el('scope').textContent='운영 DB · 이 PC 전용'
+  el('exit').textContent='조회 종료'
+  const link=document.querySelector('a.settings')
+  link.href='https://dasichatda.vercel.app/privacy#visit-settings'
+  link.target='_blank'
+  link.rel='noopener noreferrer'
+}
 const fmt=n=>n==null?'—':n.toLocaleString('ko-KR')
 const md=day=>day.slice(5).replace('-','.')
-const parts=(d)=>[d.visitors,d.newVisitors,d.visitors==null?null:d.visitors-d.newVisitors,d.signups]
-let model=null, metric='visitors', span=7, inFlight=false, ended=false, timer, active
+const parts=(d)=>[d.visits,d.visitors,d.newVisitors,d.visitors==null?null:d.visitors-d.newVisitors,d.signups]
+let model=null, metric='visits', span=7, inFlight=false, ended=false, timer, active
 function counter(id,n,unit) {
   const suffix=document.createElement('small')
   suffix.textContent=n==null?'':unit
   el(id).replaceChildren(fmt(n),suffix)
 }
-function change(a,b) {
-  if(a==null||b==null)return '비교 자료 없음'
+function change(a,b,unit='명') {
+  if(a==null)return '집계 시작 전'
+  if(b==null)return '비교 자료 없음'
   if(a===b)return '어제와 같음'
-  return '어제보다 '+fmt(Math.abs(a-b))+'명 '+(a>b?'증가':'감소')
+  return '어제보다 '+fmt(Math.abs(a-b))+unit+' '+(a>b?'증가':'감소')
 }
 function draw() {
   if(!model||ended)return
-  const days=model.days.slice(-span), visitors=metric==='visitors'
+  const days=model.days.slice(-span), visitors=metric==='visitors', visits=metric==='visits'
   const chart=el('plot'), width=chart.clientWidth, height=chart.clientHeight
   if(width<100)return
   const max=Math.max(...days.map(d=>d[metric]||0),1)
@@ -158,6 +188,16 @@ function draw() {
     frag.append(node)
     return node
   }
+  el('visitKey').hidden=!visits
+  el('legend').hidden=!visitors
+  el('signupKey').hidden=visitors||visits
+  el('caption').textContent=visits?'30분 이상 쉬었다가 다시 이용하면 한 번 더 셉니다. 새로고침과 탭 이동은 한 방문으로 묶습니다.':
+    visitors?'한 브라우저는 하루 한 번만 셉니다. 신규와 재방문의 합이 순방문자 수입니다.':'현재 회원의 가입일 기준입니다. 탈퇴한 계정은 제외합니다.'
+  if(days.every(d=>d[metric]==null)){
+    shape('text',{x:width/2,y:height/2,'text-anchor':'middle',class:'value'},'아직 집계한 방문이 없습니다.')
+    chart.replaceChildren(frag)
+    return
+  }
   for(let i=0;i<=4;i++){
     const y=scale(i*step)
     shape('line',{x1:left,y1:y,x2:width,y2:y,class:'line'})
@@ -165,16 +205,16 @@ function draw() {
   }
   const marks = span===7?[0,1,2,3,4,5,6]:width<540?[0,7,14,21,29]:[0,4,8,12,16,20,24,29]
   days.forEach((d,i)=>{
-    const x=left+band*(i+.5), val=d[metric], first=visitors?d.newVisitors:val
+    const x=left+band*(i+.5), val=d[metric], first=visits?Math.min(d.visitors,val):visitors?d.newVisitors:val
     const top=scale(val), join=scale(first)
     if(val){
-      shape('rect',{x:x-bw/2,y:join,width:bw,height:base-join,class:visitors?'first':'join'})
+      shape('rect',{x:x-bw/2,y:join,width:bw,height:base-join,class:visitors||visits?'first':'join'})
       if(top<join)shape('rect',{x:x-bw/2,y:top,width:bw,height:join-top,class:'again'})
     }
     if(span===7)shape('text',{x,y:top-8,'text-anchor':'middle',class:'value'},fmt(val))
     const bar=shape('rect',{x:x-band/2,y:0,width:band,height:base,fill:'transparent'})
     const label=document.createElementNS('http://www.w3.org/2000/svg','title')
-    label.textContent=md(d.day)+' '+(visitors?'방문자 ':'가입자 ')+fmt(val)
+    label.textContent=md(d.day)+' '+(visits?'방문 횟수 ':visitors?'순방문자 ':'가입자 ')+fmt(val)
     bar.append(label)
     if(marks.includes(i)){
       const tx=Math.max(left+7,Math.min(x,width-18))
@@ -182,22 +222,23 @@ function draw() {
     }
   })
   chart.replaceChildren(frag)
-  el('legend').hidden=!visitors
-  el('signupKey').hidden=visitors
-  el('caption').textContent=visitors?'한 브라우저는 하루에 한 번만 셉니다. 첫 집계일 이전은 방문 기록이 없습니다.':'현재 회원의 가입일 기준입니다. 탈퇴한 계정은 제외합니다.'
 }
 function render(){
   const current=model.days.at(-1), previous=model.days.at(-2)
   el('numbers').hidden=false
   el('numbers').classList.toggle('covered',document.hidden)
   el('today').textContent=current.day.replaceAll('-','.')+'  ·  한국 시간 기준'
+  counter('visits',current.visits,'회')
+  counter('allVisits',model.visits,'회')
+  el('visitDiff').textContent=change(current.visits,previous.visits,'회')
   counter('vis',current.visitors,'명')
-  counter('total',model.unique,'명')
+  counter('total',model.firstDay?model.unique:null,'명')
   counter('reg',current.signups,'명')
   counter('members',model.members,'명')
   el('diff').textContent=change(current.visitors,previous.visitors)
   el('regdiff').textContent=change(current.signups,previous.signups)
-  el('start').textContent=model.firstDay?model.firstDay.replaceAll('-','.')+'부터':'첫 방문 대기 중'
+  const since=day=>day?day.replaceAll('-','.')+'부터':'집계 시작 전'
+  el('start').textContent='방문 횟수는 '+since(model.visitsFrom)+' · 순방문자는 '+since(model.firstDay)
   el('period').textContent=md(model.days.at(-span).day)+' – '+md(current.day)
   const rows=model.days.slice(-span).reverse().map((d,i)=>{
     const row=document.createElement('tr')
@@ -222,15 +263,20 @@ function hide(message){
   el('stamp').dataset.error='true'
   el('reload').hidden=true
   el('exit').hidden=true
-  const login=document.createElement('a')
-  login.href=panel+'/login'
-  login.textContent='GitHub로 다시 로그인'
-  el('notice').replaceChildren(message+' ',login)
+  if(localPanel){
+    el('notice').textContent='조회를 종료했습니다. 다시 보려면 이 PC에서 통계 실행 파일을 열어 주세요.'
+  }else{
+    const login=document.createElement('a')
+    login.href=panel+'/login'
+    login.textContent='GitHub로 다시 로그인'
+    el('notice').replaceChildren(message+' ',login)
+  }
   el('notice').hidden=false
 }
 async function refresh(){
   clearTimeout(timer)
   if(inFlight||document.hidden||ended)return
+  if(localPanel&&Date.now()>=deadline)return hide()
   inFlight=true
   el('reload').disabled=true
   active=new AbortController()
@@ -280,6 +326,8 @@ el('exit').onclick=async()=>{
     el('notice').hidden=false
   }
 }
+const deadline=Number(document.documentElement.dataset.expires)||Infinity
+if(localPanel&&Number.isFinite(deadline))setTimeout(()=>hide(),Math.max(0,deadline-Date.now()))
 window.addEventListener('resize', draw)
 document.addEventListener('visibilitychange',()=>{el('numbers').classList.add('covered');refresh()})
 window.addEventListener('pagehide',()=>{el('numbers').classList.add('covered');clearTimeout(timer)})
