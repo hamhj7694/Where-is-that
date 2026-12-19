@@ -42,6 +42,8 @@ for path in tracked("backend/app") + tracked("backend/prompts"):
     if path.suffix in {".py", ".json", ".txt"}:
         expected[path] = root / path
 expected.update({
+    Path("backend/app/analytics.py"): root / "backend/app/analytics.py",
+    Path("backend/app/analytics.html"): root / "backend/app/analytics.html",
     Path("backend/app/bug_reports.py"): root / "backend/app/bug_reports.py",
     Path("api/index.py"): template / "index.py",
     Path("requirements.txt"): template / "requirements.txt",

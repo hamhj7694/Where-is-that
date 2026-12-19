@@ -2,6 +2,17 @@
 
 일반 이메일 회원가입/로그인과 카카오 OAuth를 한 곳에서 관리하는 서버다. **카카오 키를 포함한 모든 비밀값은 서버 `.env`에만 두고 브라우저에는 전달하지 않는다.**
 
+## 다시찾다 운영자 통계
+
+운영 반영 후 [GitHub 계정으로 통계 열기](https://dasichatda.vercel.app/api/owner/analytics/login). 이 링크는 로그인 시작점이다. 사이트 메뉴와 공개 정적 파일에는 통계 화면을 제공하지 않는다. GitHub에 저장하는 [단일 HTML](app/analytics.html)에는 실제 수치나 비밀값이 없다. 내려받은 파일을 직접 열면 서버 인증과 집계가 실행되지 않는다.
+
+1. 소유자 계정에서 통계 전용 [GitHub OAuth 앱](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)을 등록한다. 홈페이지는 `https://dasichatda.vercel.app`, 콜백은 `https://dasichatda.vercel.app/api/owner/analytics/callback`이다. 저장소나 이메일 접근 권한을 요청하지 않는다.
+2. Vercel의 대상 환경에 서버 전용으로 `GEUGEO_ADMIN_ORIGIN`을 위 홈페이지 주소로, `GEUGEO_ADMIN_GITHUB_ID`를 소유자의 숫자 ID로 지정한다. 소유자는 로그인한 GitHub CLI에서 `gh api user --jq .id`로 확인할 수 있다. `GEUGEO_ADMIN_CLIENT_ID`, `GEUGEO_ADMIN_CLIENT_SECRET`에는 이 전용 앱의 값을 사용한다. 클라이언트 시크릿은 Git이나 공개 환경 변수에 넣지 않는다.
+3. 해당 환경에서 `GEUGEO_METRICS=1`로 켜고 웹과 API를 함께 배포한다. 방문 기록은 이때부터 수집한다. `GEUGEO_METRICS=0`으로 설정하고 다시 배포하면 기록과 조회가 모두 중지된다. 별도 검수 환경은 운영과 다른 DB와 OAuth 앱을 사용한다.
+4. 소유자 로그인을 확인하고 15초 갱신, 로그아웃 후 HTML·데이터 접근 차단, 다른 계정의 접근 거절을 확인한다. 세션은 한 시간 후 만료된다. GitHub 흐름은 [OAuth 웹 인증 문서](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)를 기준으로 한다.
+
+한국 시간 기준으로 같은 브라우저를 하루 한 번, 누적으로는 한 번만 센다. 저장소를 지우거나 장치를 바꾸면 새 방문자가 된다. 다른 사람과 브라우저를 공유하면 한 명으로 센다. 브라우저에는 무작위 식별자와 마지막 집계 날짜가 남는다. 서버의 방문 통계에는 식별자 해시, 첫날과 최근 날짜, 일별 합계만 보관한다. 계정이나 검색 내용과 연결하지 않는다. 방문 수는 브라우저 집계치라서 봇이나 저장 차단의 영향을 받을 수 있다. 회원 통계는 일반 가입과 카카오 가입을 포함한 현재 계정을 기준으로 하며 탈퇴한 회원은 과거 일별 가입 수에서도 빠진다.
+
 ## 실행
 
 ```powershell

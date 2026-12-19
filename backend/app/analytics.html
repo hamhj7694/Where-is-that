@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>방문과 가입 현황 · 다시찾다.</title>
+<style nonce="__NONCE__">
+@font-face{font-family:Pretendard;src:url(/fonts/PretendardVariable.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:light;--paper:#fafaf9;--ink:#171918;--muted:#5d6260;--rule:#d6dcd8;--sheet:#fff;--subtle:#eef2f0;--first:#126254;--back:#89cdbc;--join:#a54a16}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.5 Pretendard,"Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;word-break:keep-all}
+header{background:var(--sheet);border-bottom:1px solid var(--rule)}
+main,.wrapper{width:min(1080px,92%);margin:auto}
+.wrapper,.row,.actions,.pick,.key,header span{display:flex;align-items:center;gap:12px}
+.row,.wrapper{justify-content:space-between}
+.wrapper{min-height:68px}
+header strong{font-size:25px;letter-spacing:-1.4px}
+header small{color:var(--muted);font-size:14px;padding-left:14px;border-left:1px solid var(--rule)}
+header svg{width:17px}
+main{padding:40px 0 56px}
+h1,h2,p,dl,dd,figure{margin:0}
+h1{font-size:clamp(27px,4vw,36px);line-height:1.25;letter-spacing:-1.4px}
+h2{font-size:21px;letter-spacing:-.6px}
+p,.note,dt{color:var(--muted)}
+p,.note{font-size:14px}
+h1+p{margin-top:8px}
+button,a{color:inherit;cursor:pointer;font:inherit;font-size:14px;text-decoration:none}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:7px;min-height:42px;padding:0 14px;border:1px solid var(--rule);background:var(--sheet);font-weight:600}
+button svg{width:16px;height:16px}
+button:hover{background:var(--subtle)}button:disabled{cursor:progress;color:var(--muted)}
+:focus-visible{outline:3px solid var(--first);outline-offset:3px}
+#stamp{font-size:13px;color:var(--muted)}
+#stamp:before,.key i{content:"";display:inline-block;width:8px;height:8px;border-radius:100%;margin-right:6px;background:var(--first)}
+#stamp[data-error]:before{background:var(--join)}
+dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid var(--rule);margin:26px 0 32px;padding:24px 0}
+dl>div{padding-inline:clamp(16px,2.5vw,32px);border-left:1px solid var(--rule)}
+dl>div:first-child{padding-left:0;border:0}
+dt{font-size:15px;font-weight:600}
+dd{font-size:clamp(27px,4vw,40px);font-weight:720;letter-spacing:-1.3px;overflow-wrap:anywhere}
+dd small{font-size:16px;font-weight:500;margin-left:4px}
+dl p{font-size:13px}
+#notice{padding:16px 0;color:var(--join)}
+#notice a{text-decoration:underline}
+section{background:var(--sheet);border:1px solid var(--rule);padding:24px 28px;border-radius:10px}
+.pick{gap:0;border-radius:7px;background:var(--subtle);padding:3px}
+.pick button{min-height:36px;border:0;background:transparent;color:var(--muted);font-size:14px}
+.pick button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.tab{border:0;border-radius:0;background:none;border-bottom:2px solid transparent;font-size:18px;color:var(--muted);padding:0 2px;min-height:44px}
+.tab[aria-pressed=true]{border-color:currentColor;color:var(--ink)}
+.key{gap:14px;font-size:13px;color:var(--muted);margin:16px 0 0}
+.key i{border-radius:2px;width:10px;height:10px}
+.key i.return{background:var(--back)}.key i.join{background:var(--join)}
+#plot{display:block;width:100%;height:245px;overflow:visible}
+#plot text{font:12px Pretendard,sans-serif;fill:var(--muted)}
+#plot .value{fill:var(--ink);font-weight:650}
+#plot .line{stroke:var(--rule);stroke-dasharray:3 4}
+#plot .first{fill:var(--first)}#plot .again{fill:var(--back)}#plot .join{fill:var(--join)}
+.history{padding:34px 0 12px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:13px 12px;border-bottom:1px solid var(--rule);text-align:right}
+th:first-child,td:first-child{text-align:left}
+thead th{background:var(--subtle);font-size:13px;color:var(--muted);font-weight:600}
+tbody th{font-weight:500}tbody tr:first-child{font-weight:700;color:var(--first)}tbody tr:hover{background:var(--subtle)}
+details{margin-top:20px;font-size:14px;color:var(--muted)}summary{cursor:pointer;font-weight:600;line-height:44px}
+details p{margin:4px 0}
+[hidden]{display:none!important}
+#numbers.covered{visibility:hidden}
+@media(max-width:720px){
+  .wrapper{min-height:60px}main{padding:24px 0 34px}header strong{font-size:22px}header small{font-size:12px}
+  .intro{display:block}.intro .actions{margin-top:14px;justify-content:space-between}
+  dl{grid-template-columns:1fr 1fr;margin:18px 0 22px;row-gap:20px;padding:19px 0}
+  dl>div{padding:0 0 0 14px}dl>div:nth-child(odd){border:0;padding:0 8px 0 0}
+  dt{font-size:14px}dl p,.note{font-size:12px}dd{font-size:30px}
+  section{padding:15px 12px}.pick button{padding:0 10px}.tab{font-size:16px}
+  .key,.actions{gap:10px}#plot{height:210px}.history{padding-top:26px}
+  th,td{font-size:13px;padding:12px 4px}thead th{font-size:12px}
+}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#0d1010;--sheet:#171b1b;--ink:#f1f3ef;--rule:#343b39;--subtle:#222928;--muted:#b0b9b5;--first:#7cdabb;--back:#396e63;--join:#ffb088}}
+</style>
+</head>
+<body>
+<header><div class="wrapper"><span><strong>다시찾다.</strong><small>운영자 전용</small></span>
+<button id="exit">로그아웃</button></div></header>
+<main>
+  <div class="row intro">
+    <div><h1>방문과 가입 현황</h1><p id="today">한국 시간 기준</p></div>
+    <div class="actions"><span id="stamp">집계 확인 중</span>
+    <button id="reload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 11a9 9 0 1 0-2.6 7M21 4v7h-7"/></svg>새로고침</button></div>
+  </div>
+  <div id="notice" role="status" hidden></div>
+  <div id="numbers" hidden>
+    <dl>
+      <div><dt>오늘 방문자</dt><dd id="vis"></dd><p id="diff"></p></div>
+      <div><dt>오늘 가입자</dt><dd id="reg"></dd><p id="regdiff"></p></div>
+      <div><dt>누적 방문자</dt><dd id="total"></dd><p id="start"></p></div>
+      <div><dt>전체 회원</dt><dd id="members"></dd><p>탈퇴한 계정 제외</p></div>
+    </dl>
+    <section aria-label="일별 추이">
+      <div class="row">
+        <div class="actions" role="group" aria-label="지표">
+          <button class="tab" data-metric="visitors" aria-pressed="true">방문자</button>
+          <button class="tab" data-metric="signups" aria-pressed="false">가입자</button>
+        </div>
+        <div class="pick" role="group" aria-label="기간">
+          <button data-days="7" aria-pressed="true">7일</button><button data-days="30" aria-pressed="false">30일</button>
+        </div>
+      </div>
+      <div class="key" id="legend"><span><i></i>첫 방문</span><span><i class="return"></i>재방문</span></div>
+      <div class="key" id="signupKey" hidden><span><i class="join"></i>신규 가입</span></div>
+      <svg id="plot" role="img" aria-label="날짜별 추이. 정확한 값은 아래 내역에 표시합니다."></svg>
+      <p id="caption" class="note"></p>
+    </section>
+    <div class="row history"><h2>일별 내역</h2><span id="period" class="note"></span></div>
+    <table aria-label="최근 방문자 및 가입자 수">
+      <thead><tr><th scope="col">날짜</th><th scope="col">방문자</th><th scope="col">첫 방문</th><th scope="col">재방문</th><th scope="col">가입자</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <details><summary>어떻게 집계하나요?</summary>
+      <p>한국 시간 자정부터 같은 브라우저는 하루 한 번 셉니다. 첫 방문과 재방문의 합이 그날의 방문자 수입니다. 누적 방문자는 여러 날 방문해도 한 번만 셉니다.</p>
+      <p>한 사람이 기기나 브라우저를 바꾸거나 저장 데이터를 지우면 새로 집계됩니다. 저장을 차단하거나 추적 거부를 설정한 방문은 빠질 수 있습니다. 첫 집계일 이전의 방문은 ‘—’로 표시합니다.</p>
+      <p>가입자 수는 현재 남아 있는 일반·카카오 계정의 가입일 기준입니다. 탈퇴하면 과거 가입자 집계에서도 빠집니다.</p>
+    </details>
+  </div>
+</main>
+<script nonce="__NONCE__">
+'use strict'
+const panel='/api/owner/analytics'
+const el=id=>document.getElementById(id)
+const fmt=n=>n==null?'—':n.toLocaleString('ko-KR')
+const md=day=>day.slice(5).replace('-','.')
+const parts=(d)=>[d.visitors,d.newVisitors,d.visitors==null?null:d.visitors-d.newVisitors,d.signups]
+let model=null, metric='visitors', span=7, inFlight=false, ended=false, timer, active
+function counter(id,n,unit) {
+  const suffix=document.createElement('small')
+  suffix.textContent=n==null?'':unit
+  el(id).replaceChildren(fmt(n),suffix)
+}
+function change(a,b) {
+  if(a==null||b==null)return '비교 자료 없음'
+  if(a===b)return '어제와 같음'
+  return '어제보다 '+fmt(Math.abs(a-b))+'명 '+(a>b?'증가':'감소')
+}
+function draw() {
+  if(!model||ended)return
+  const days=model.days.slice(-span), visitors=metric==='visitors'
+  const chart=el('plot'), width=chart.clientWidth, height=chart.clientHeight
+  if(width<100)return
+  const max=Math.max(...days.map(d=>d[metric]||0),1)
+  const step=Math.ceil(max/4), base=height-35, range=base-32
+  const left=width<410?30:52, band=(width-left)/span, bw=Math.min(54,band*.62)
+  const scale=n=>base-(n||0)*range/(step*4)
+  const frag=document.createDocumentFragment()
+  function shape(tag,attrs,txt) {
+    const node=document.createElementNS('http://www.w3.org/2000/svg',tag)
+    for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value)
+    if(txt!=null)node.textContent=txt
+    frag.append(node)
+    return node
+  }
+  for(let i=0;i<=4;i++){
+    const y=scale(i*step)
+    shape('line',{x1:left,y1:y,x2:width,y2:y,class:'line'})
+    shape('text',{x:left-6,y:y+4,'text-anchor':'end'},fmt(i*step))
+  }
+  const marks = span===7?[0,1,2,3,4,5,6]:width<540?[0,7,14,21,29]:[0,4,8,12,16,20,24,29]
+  days.forEach((d,i)=>{
+    const x=left+band*(i+.5), val=d[metric], first=visitors?d.newVisitors:val
+    const top=scale(val), join=scale(first)
+    if(val){
+      shape('rect',{x:x-bw/2,y:join,width:bw,height:base-join,class:visitors?'first':'join'})
+      if(top<join)shape('rect',{x:x-bw/2,y:top,width:bw,height:join-top,class:'again'})
+    }
+    if(span===7)shape('text',{x,y:top-8,'text-anchor':'middle',class:'value'},fmt(val))
+    const bar=shape('rect',{x:x-band/2,y:0,width:band,height:base,fill:'transparent'})
+    const label=document.createElementNS('http://www.w3.org/2000/svg','title')
+    label.textContent=md(d.day)+' '+(visitors?'방문자 ':'가입자 ')+fmt(val)
+    bar.append(label)
+    if(marks.includes(i)){
+      const tx=Math.max(left+7,Math.min(x,width-18))
+      shape('text',{x:tx,y:base+23,'text-anchor':'middle'},i===span-1?'오늘':(span===7&&width<400?d.day.slice(-2)+'일':md(d.day)))
+    }
+  })
+  chart.replaceChildren(frag)
+  el('legend').hidden=!visitors
+  el('signupKey').hidden=visitors
+  el('caption').textContent=visitors?'한 브라우저는 하루에 한 번만 셉니다. 첫 집계일 이전은 방문 기록이 없습니다.':'현재 회원의 가입일 기준입니다. 탈퇴한 계정은 제외합니다.'
+}
+function render(){
+  const current=model.days.at(-1), previous=model.days.at(-2)
+  el('numbers').hidden=false
+  el('numbers').classList.toggle('covered',document.hidden)
+  el('today').textContent=current.day.replaceAll('-','.')+'  ·  한국 시간 기준'
+  counter('vis',current.visitors,'명')
+  counter('total',model.unique,'명')
+  counter('reg',current.signups,'명')
+  counter('members',model.members,'명')
+  el('diff').textContent=change(current.visitors,previous.visitors)
+  el('regdiff').textContent=change(current.signups,previous.signups)
+  el('start').textContent=model.firstDay?model.firstDay.replaceAll('-','.')+'부터':'첫 방문 대기 중'
+  el('period').textContent=md(model.days.at(-span).day)+' – '+md(current.day)
+  const rows=model.days.slice(-span).reverse().map((d,i)=>{
+    const row=document.createElement('tr')
+    const th=document.createElement('th')
+    th.scope='row'
+    th.textContent=md(d.day)+(i===0?' 오늘':'')
+    row.append(th)
+    for(const n of parts(d))row.insertCell().textContent=fmt(n)
+    return row
+  })
+  el('rows').replaceChildren(...rows)
+  draw()
+}
+function hide(message){
+  ended=true
+  clearTimeout(timer)
+  active?.abort()
+  model=null
+  el('numbers').replaceChildren()
+  el('numbers').hidden=true
+  el('stamp').textContent='자동 갱신 중단'
+  el('stamp').dataset.error='true'
+  el('reload').hidden=true
+  el('exit').hidden=true
+  const login=document.createElement('a')
+  login.href=panel+'/login'
+  login.textContent='GitHub로 다시 로그인'
+  el('notice').replaceChildren(message+' ',login)
+  el('notice').hidden=false
+}
+async function refresh(){
+  clearTimeout(timer)
+  if(inFlight||document.hidden||ended)return
+  inFlight=true
+  el('reload').disabled=true
+  active=new AbortController()
+  const cutoff=setTimeout(()=>active.abort(),12000)
+  try{
+    const response=await fetch(panel+'/data',{cache:'no-store',signal:active.signal})
+    if(ended)return
+    if([401,403,404].includes(response.status))return hide('세션이 만료됐습니다.')
+    if(!response.ok)throw Error()
+    const next=await response.json()
+    if(ended)return
+    model=next
+    render()
+    delete el('stamp').dataset.error
+    el('stamp').textContent=model.asOf.slice(11,19)+' 갱신 · 15초마다'
+    el('notice').hidden=true
+  }catch{
+    if(ended)return
+    el('notice').textContent='서버에 연결하지 못했습니다. 15초 후 다시 확인합니다.'
+    el('notice').hidden=false
+    el('stamp').textContent=model?model.asOf.slice(11,19)+' 마지막 확인':'연결 대기'
+    el('stamp').dataset.error='true'
+  }finally{
+    clearTimeout(cutoff)
+    inFlight=false
+    el('reload').disabled=false
+    if(!ended&&!document.hidden)timer=setTimeout(refresh,15000)
+  }
+}
+for(const key of ['metric','days']){
+  const group=document.querySelectorAll('[data-'+key+']')
+  for(const btn of group)btn.onclick=()=>{
+    for(const b of group)b.setAttribute('aria-pressed',String(b===btn))
+    if(key==='metric')metric=btn.dataset.metric
+    else span=Number(btn.dataset.days)
+    if(model)render()
+  }
+}
+el('reload').onclick=refresh
+el('exit').onclick=async()=>{
+  try{
+    const response=await fetch(panel+'/logout',{method:'POST'})
+    if(!response.ok)throw Error()
+    hide('로그아웃했습니다.')
+  }catch{
+    el('notice').textContent='로그아웃하지 못했습니다. 다시 시도해 주세요.'
+    el('notice').hidden=false
+  }
+}
+window.addEventListener('resize', draw)
+document.addEventListener('visibilitychange',()=>{el('numbers').classList.add('covered');refresh()})
+window.addEventListener('pagehide',()=>{el('numbers').classList.add('covered');clearTimeout(timer)})
+window.addEventListener('pageshow',e=>{if(e.persisted)refresh()})
+refresh()
+</script>
+</body>
+</html>

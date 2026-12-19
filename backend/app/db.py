@@ -133,6 +133,22 @@ def init_db() -> None:
                     expires_at INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+                CREATE TABLE IF NOT EXISTS traffic_browsers (
+                    digest TEXT PRIMARY KEY,
+                    first_day TEXT NOT NULL,
+                    last_day TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS traffic_days (
+                    day TEXT PRIMARY KEY,
+                    visitors INTEGER NOT NULL,
+                    new_visitors INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS owner_logins (
+                    digest TEXT PRIMARY KEY,
+                    role TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_owner_expiry ON owner_logins(expires_at);
                 CREATE TABLE IF NOT EXISTS bug_reports (
                     id TEXT PRIMARY KEY,
                     created_at INTEGER NOT NULL,
