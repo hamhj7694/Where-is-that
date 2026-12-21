@@ -1623,7 +1623,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
       }} />}
     <p className="visually-hidden" role="status">{editNotice}</p>
     <SearchMotion key={motionKey} pending={searchMotionPending || (!stopped && (visualRunning || rankRunning || live.loadingMore))}
-      partial={combinedSource.length > 0} progress={searchProgress}
+      partial={hasInitialCandidates || combinedSource.length > 0} progress={searchProgress}
       autoScrollKey={!channel && (!restoredSnapshot || reloadToken > 0) && (searchRequest.current?.roundStart ?? 1) === 1 ? motionKey : undefined}
       continuing={(searchRequest.current?.roundStart ?? 1) > 1 || !!restoredSnapshotRef.current && hasInitialCandidates
         || hasInitialCandidates && (visualRunning && !visualIsAutomatic.current || rankRunning && !rankIsAutomatic.current)}

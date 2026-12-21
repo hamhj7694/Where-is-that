@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { ChevronDown } from 'lucide-react'
 import type { Theme } from '../../components/ThemeToggle'
 import { captureResultAnchor, collapseLoadingFrame, exitDurationMs, firstRenderedResult, moveWithAnchor, type ResultAnchor } from './loading-exit'
 import { mountSearchScene } from './search-scenes.js'
@@ -40,26 +41,27 @@ export function SearchProgressDetails({ metrics }: { metrics: readonly SearchPro
 }
 
 interface SearchArtwork {
+  enabled: boolean
   theme: Theme
   phase: Phase
   pending: boolean
   reduced: boolean
 }
 
-function useSearchArtwork({ theme, phase, pending, reduced }: SearchArtwork) {
+function useSearchArtwork({ enabled, theme, phase, pending, reduced }: SearchArtwork) {
   const host = useRef<HTMLDivElement>(null)
   const scene = useRef<ReturnType<typeof mountSearchScene> | null>(null)
   useLayoutEffect(() => {
-    if (!host.current) return
+    if (!enabled || !host.current) return
     const artwork = mountSearchScene(host.current, theme)
     scene.current = artwork
     return () => { artwork.destroy(); scene.current = null }
-  }, [theme])
+  }, [theme, enabled])
 
   useLayoutEffect(() => {
     if (pending) scene.current?.setViewing(phase, 'pending', !reduced, reduced)
     else scene.current?.beginExit(exitDurationMs, !reduced)
-  }, [theme, phase, pending, reduced])
+  }, [theme, phase, pending, reduced, enabled])
 
   return host
 }
@@ -79,28 +81,40 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
 }) {
   const reduced = useReducedMotion()
   const [discovered, setDiscovered] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const progressId = useId()
+  const foldAnchor = useRef<ResultAnchor | undefined>(undefined)
   const [compact] = useState(continuing || kind === 'direct')
   const [initialSearch] = useState(!continuing)
   const stage = useRef<HTMLDivElement>(null)
   const [phase, setPhase] = useState<Phase>('S01')
   const theme: Theme = document.documentElement.dataset.theme === 'black' ? 'black' : 'white'
   const artwork = useSearchArtwork({
-    theme, phase: compact || reduced ? 'S03' : discovered ? 'S04' : phase, pending: !exiting, reduced,
+    theme, phase: compact || reduced ? 'S03' : phase, pending: !exiting, reduced, enabled: !discovered,
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (discovered) {
+      moveWithAnchor(foldAnchor.current)
+      foldAnchor.current = undefined
+      return
+    }
     const surface = results.current
-    if (kind === 'direct' || !pending || !partial || discovered || !surface) return
+    if (exiting || !partial || !surface) return
     // A channel can have candidates before it renders a page of actionable cards.
     const sync = () => {
-      if (!firstRenderedResult(surface, { includeReview: false })) return
+      // A regular result or visible photo preview can fold the panel without
+      // becoming an automatic scroll target. Exclude secondary review drawers.
+      if (!firstRenderedResult(surface, { includeReview: 'preview', includePassive: kind === 'direct' })) return false
+      foldAnchor.current = captureResultAnchor(surface)
       setDiscovered(true)
+      return true
     }
-    sync()
+    if (sync()) return
     const observer = new MutationObserver(sync)
     observer.observe(surface, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [kind, pending, partial, discovered, results])
+  }, [kind, exiting, partial, discovered, results])
 
   useEffect(() => {
     if (exiting || discovered || compact || reduced) return
@@ -119,27 +133,40 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
   }, [exiting, reduced, results, anchor, onExit])
 
   const label = !initialSearch ? kind === 'gallery' ? '남은 사진을 살펴보고 있어요' : '추가 후보를 찾아보고 있어요'
-    : discovered ? kind === 'gallery' ? '먼저 찾은 사진이 있어요' : '먼저 찾은 물건이 있어요'
     : kind === 'gallery' ? '연결한 사진을 살펴보고 있어요'
       : kind === 'direct' ? '공개 정보를 찾아보고 있어요' : '비슷한 물건을 찾아보고 있어요'
-  const subtitle = discovered ? '검색은 계속 진행돼요.'
-    : theme === 'black' ? '기억나는 단서에서 시작해요.' : '작은 단서를 하나씩 이어봐요.'
+  const subtitle = theme === 'black' ? '기억나는 단서에서 시작해요.' : '작은 단서를 하나씩 이어봐요.'
+  const metric = progress?.[0]
+  const status = kind === 'gallery' ? '사진 분석 중' : '추가 검색 중'
+  const layout = discovered ? ' mot-scene--summary' : compact ? ' mot-scene--compact' : ''
+  const stageName = exiting ? 'terminal' : discovered ? 'discovery' : compact ? 'explore' : 'initial'
   return <div className="mot-loading-frame" ref={stage} data-search-motion={exiting ? 'exiting' : 'pending'}>
-    <section className={'mot-scene' + (compact ? ' mot-scene--compact' : '') + (kind === 'direct' ? ' mot-scene--direct' : '')} data-search-stage={exiting ? 'terminal' : compact ? 'explore' : discovered ? 'discovery' : 'initial'} aria-label="검색 상태" aria-hidden={exiting} inert={exiting}>
-      <div className="mot-scene__landscape" ref={artwork} aria-hidden="true" />
-      <div className="mot-scene__veil" aria-hidden="true" />
-      <div className="mot-scene__caption">
+    <section className={'mot-scene' + layout + (kind === 'direct' ? ' mot-scene--direct' : '')}
+      data-search-stage={stageName} aria-label="검색 상태" aria-hidden={exiting} inert={exiting}>
+      {!discovered && <div className="mot-scene__landscape" ref={artwork} aria-hidden="true" />}
+      {!discovered && <div className="mot-scene__veil" aria-hidden="true" />}
+      {discovered ? <div className="mot-summary">
+        <span className="visually-hidden" role="status">먼저 찾은 결과가 있어요. 검색은 계속 진행돼요.</span>
+        {metric ? <button type="button" aria-expanded={expanded} aria-controls={progressId}
+          onClick={() => setExpanded(open => !open)}>
+          {status}<ChevronDown size={16} aria-hidden="true" />
+        </button> : <span>{status}</span>}
+        {metric && metric.completed !== undefined && <span className="mot-summary__count">
+          {metric.label} {metric.completed.toLocaleString('ko-KR')}
+          {metric.total !== undefined && ' / ' + metric.total.toLocaleString('ko-KR')}{metric.unit}
+        </span>}
+      </div> : <div className="mot-scene__caption">
         <div role="status" aria-live="polite">
           <p className="mot-scene__title">{label}</p>
           {!compact && <p className="mot-scene__subtitle">{subtitle}</p>}
         </div>
-      </div>
-      {progress && <div className="mot-scene__progress" aria-live="polite">
+      </div>}
+      {progress && <div id={progressId} hidden={discovered && !expanded} className="mot-scene__progress" aria-live="polite">
         <SearchProgressDetails metrics={progress} />
       </div>}
       <div className="mot-scene__actions">
         {kind === 'direct' && <button type="button" className="button button--primary" disabled={!pending || !onViewFirst} onClick={onViewFirst}>먼저 보기</button>}
-        <button type="button" className="button button--secondary" disabled={exiting} onClick={pending ? onStop : undefined}>대기 중단</button>
+        <button type="button" className="button button--secondary" disabled={!pending} onClick={onStop}>대기 중단</button>
       </div>
     </section>
   </div>

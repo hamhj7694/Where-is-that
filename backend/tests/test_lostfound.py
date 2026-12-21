@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
+from threading import Event
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
@@ -8,6 +9,52 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db, geo, kakao, main, police_api
+
+
+def test_names_overlap_dates_without_changing_results_or_continuations(monkeypatch):
+    dates_started, names_started = Event(), Event()
+    calls = []
+    today = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+
+    def lookup(source, term, page, rows):
+        calls.append(("name", source, page))
+        names_started.set()
+        assert dates_started.wait(3)
+        row = {"id": f"{source}-{page}", "source": source, "name": term, "category": "지갑", "foundDate": today,
+               "subject": "", "notes": "", "imageUrl": ""}
+        return {"items": [row], "totalCount": 2 if source == "police" else 1}
+
+    def date_page(source, params, page):
+        calls.append(("date", source, page))
+        dates_started.set()
+        assert names_started.wait(3)
+        row = {"id": f"date-{source}-{page}", "source": source, "name": "기타 물건", "foundDate": today,
+               "subject": "", "category": "기타", "notes": "", "imageUrl": ""}
+        return {"items": [row], "pageRows": 1, "totalCount": 2}
+
+    monkeypatch.setattr(police_api, "search", lookup)
+    monkeypatch.setattr(police_api, "_cached_period_page", date_page)
+    monkeypatch.setattr(police_api.config, "BROWSE_MAX_WORKERS", 12)
+
+    def run(page=1, cursor=None):
+        return police_api.search_in_period("가죽 지갑", page, 1, {}, cursor, original_query="가죽 지갑",
+                                           photo_category="", filters={"from": today, "to": today})
+
+    parallel = run()
+    assert len(parallel["items"]) == 2
+    dates_started.clear()
+    names_started.clear()
+    second = run(2, parallel["periodCursor"])
+    assert [row["id"] for row in second["items"]] == ["police-2"]
+    assert sorted(call for call in calls if call[0] == "name") == [
+        ("name", "police", 1), ("name", "police", 2), ("name", "portal", 1),
+    ]
+    original = sorted(calls)
+    calls.clear()
+    monkeypatch.setattr(police_api.config, "BROWSE_MAX_WORKERS", 2)
+    assert run() == parallel
+    assert run(2, parallel["periodCursor"]) == second
+    assert sorted(calls) == original
 
 
 @pytest.mark.parametrize(("query", "expected", "named_term"), [

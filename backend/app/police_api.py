@@ -20,6 +20,7 @@ from .public_knowledge import ReviewedSubject, SearchKnowledge
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from weakref import WeakValueDictionary
 
 import httpx
 
@@ -46,7 +47,8 @@ SOURCES = ("police", "portal")
 PHOTO_SEARCH_RECENT_DAYS = 3
 PERIOD_PAGE_ROWS = 100
 PERIOD_MAX_PAGE = 9999
-_PERIOD_CACHE_LOCKS = tuple(threading.Lock() for _ in range(16))
+_PERIOD_CACHE_LOCKS: WeakValueDictionary = WeakValueDictionary()
+_PERIOD_LOCK_GUARD = threading.Lock()
 IMAGE_BASE = "https://www.lost112.go.kr"
 MAX_XML_BYTES = 2_000_000
 # 요청마다 새 커넥션을 만들면 TLS 핸드셰이크 때문에 전체 스캔이 몇 배 느려진다.
@@ -474,7 +476,11 @@ def search_filtered(source: str, params: dict[str, str], page: int, rows: int) -
 
 def _cached_period_page(source: str, params: dict[str, str], page: int) -> dict:
     key = "period:v2:" + json.dumps([source, params, page, PERIOD_PAGE_ROWS], sort_keys=True)
-    with _PERIOD_CACHE_LOCKS[hash(key) % len(_PERIOD_CACHE_LOCKS)]:
+    # Coalesce only identical pages. Unrelated upstream requests must never
+    # wait for each other because their cache keys shared a lock bucket.
+    with _PERIOD_LOCK_GUARD:
+        page_lock = _PERIOD_CACHE_LOCKS.setdefault(key, threading.Lock())
+    with page_lock:
         try:
             with closing(db.connect()) as connection:
                 cached = db.cache_get(connection, "lostfound", key, config.LOSTFOUND_SEARCH_TTL)
@@ -494,6 +500,7 @@ def _cached_period_page(source: str, params: dict[str, str], page: int) -> dict:
 def _period_candidates(
     period: dict, filters: dict | None, category: dict[str, str], cursor: dict | None,
     on_page: Callable[[list[dict]], None] | None = None,
+    on_scope: Callable[[str, dict, dict | None], None] | None = None,
     *, reference_category: str = "", split_category: bool = False, focus_day: str = "",
 ) -> dict:
     # 매 요청에서 출처별 한 페이지를 진행한다. 우선 분류가 전체 날짜 조회를 막지 않는다.
@@ -543,6 +550,8 @@ def _period_candidates(
     available: set[str] = set()
     errors: list[dict] = []
 
+    if on_scope:
+        on_scope(scope, period, cursor)
     with ThreadPoolExecutor(max_workers=min(4, config.BROWSE_MAX_WORKERS)) as executor:
         jobs = {}
         for kind, group in (("priority", priority), ("reference", reference), ("broad", broad)):
@@ -643,19 +652,20 @@ def _period_candidates(
 
 def _collect_period_windows(
     period, filters, category, cursor, query, on_page=None, *, reference_category="", spread_recent_day=False,
+    on_scope=None,
 ):
     photo_options = {"reference_category": reference_category} if reference_category else {}
     if category.get("PRDT_CL_CD_01") and not category.get("PRDT_CL_CD_02") and search_intent.RELATION.search(query):
         photo_options["split_category"] = True
     if "priorityTo" not in period:
-        return _period_candidates(period, filters, category, cursor, on_page, **photo_options), cursor
+        return _period_candidates(period, filters, category, cursor, on_page, on_scope, **photo_options), cursor
     # For a recent loss day, finish neither lane before giving the other one a page.
     # An existing sequential cursor can still continue in its original date windows.
     if spread_recent_day and period["priorityFrom"] == period["priorityTo"] and not (cursor or {}).get("dateScope"):
         following = search_period.continuation_period(period, 1)
         if following and following["to"] == period["followupThrough"]:
             active = {**period, "to": following["to"], "phase": "loss-to-present"}
-            return _period_candidates(active, filters, category, cursor, on_page,
+            return _period_candidates(active, filters, category, cursor, on_page, on_scope,
                                       **photo_options, focus_day=period["priorityFrom"]), cursor
     signature = hashlib.sha256(json.dumps([period, filters, category, query], sort_keys=True).encode()).hexdigest()
     current = cursor if cursor and cursor.get("dateScope") == signature else None
@@ -667,7 +677,7 @@ def _collect_period_windows(
     if active is None:
         active, index, current = period, 0, None
     active = {**active, "phase": "priority" if index == 0 else "followup"}
-    collected = _period_candidates(active, filters, category, current, on_page, **photo_options)
+    collected = _period_candidates(active, filters, category, current, on_page, on_scope, **photo_options)
     collected["periodCursor"].update(dateScope=signature, dateWindow=index)
     return collected, current
 
@@ -1312,21 +1322,55 @@ def search_in_period(
     terms = _public_text_query_terms(query)
     preferred = search_period.category_priority(photo_category, " ".join(terms), keywords)
     photo_options = {"reference_category": reference_category} if reference_category else {}
-    collected, cursor = _collect_period_windows(
-        period, filters, preferred, cursor, query, **photo_options, spread_recent_day=True,
-    )
-    period = {**period, **collected["coverage"]}
     found_region = (filters or {}).get("region", "")
     # Unrecognized free text stays local; the date feed already supplies the broad candidate pool.
     # Public name APIs have no found-region parameter. Use the date/category
     # region stream and score its descriptions, including records without photos.
     catalog_terms = search_intent.public_catalog_terms(query)
-    lookups = [] if found_region or period.get("phase") == "followup" else _public_lookup_keywords(
+    lookups = [] if found_region else _public_lookup_keywords(
         [*search_intent.approved_public_terms(query), *terms, *keywords, lookup_keyword], catalog_terms)
-    next_cursor = dict(collected["periodCursor"])
-    name_scope = hashlib.sha256(json.dumps([next_cursor["scope"], lookups, rows]).encode()).hexdigest()
     brand = search_intent.catalog_brand(query)
-    if lookups and brand and brand[0] not in catalog_terms:
+    needs_label_check = bool(brand and brand[0] not in catalog_terms)
+
+    def read_names(number: int, offsets: dict) -> dict:
+        return search_all(lookups[0], number, rows, hints={**criteria, "apiKeywords": lookups},
+                          minimize_lookup=True, name_positions=offsets,
+                          **({"catalog_terms": catalog_terms} if catalog_terms else {}))
+
+    def name_key(scope: str) -> str:
+        return hashlib.sha256(json.dumps([scope, lookups, rows]).encode()).hexdigest()
+
+    def name_position(key: str, window: dict, previous: dict | None) -> tuple[int, dict]:
+        if previous and previous.get("nameScope") == key and previous.get("namePage") is not None:
+            return previous["namePage"], previous.get("namePages") or {}
+        # A saved date-only cursor has never read the new name stream.
+        return (1 if previous or window.get("phase") else page), {}
+
+    # Only start independent name pages after the active window and scope
+    # have been resolved. Labels requiring corroboration still wait for dates.
+    pending_names = None
+
+    def start_names(scope: str, window: dict, previous: dict | None) -> None:
+        nonlocal pending_names
+        if not lookups or needs_label_check or window.get("phase") == "followup":
+            return
+        # Four date workers plus at most three approved terms per source.
+        if config.BROWSE_MAX_WORKERS < 4 + 3 * len(SOURCES):
+            return
+        number, offsets = name_position(name_key(scope), window, previous)
+        if number:
+            pending_names = executor.submit(read_names, number, offsets)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        collected, cursor = _collect_period_windows(
+            period, filters, preferred, cursor, query, **photo_options, spread_recent_day=True, on_scope=start_names,
+        )
+    period = {**period, **collected["coverage"]}
+    if period.get("phase") == "followup":
+        lookups = []
+    next_cursor = dict(collected["periodCursor"])
+    name_scope = name_key(next_cursor["scope"])
+    if lookups and brand and needs_label_check:
         # A name-shaped token alone is insufficient. The Korean organization label
         # must also occur as a merchandise title in the official records we just read.
         # Bind this decision to the continuation so pages neither repeat nor change lanes.
@@ -1339,14 +1383,10 @@ def search_in_period(
             catalog_terms = (brand[0], *catalog_terms)
             lookups = _public_lookup_keywords(lookups, catalog_terms)
             name_scope = localized_scope
-    # A saved date-only cursor has never read the new name stream.
-    name_page = 1 if cursor or period.get("phase") else page
-    positions = {}
-    if cursor and cursor.get("nameScope") == name_scope and cursor.get("namePage") is not None:
-        name_page = cursor["namePage"]
-        positions = cursor.get("namePages") or {}
-    named = search_all(lookups[0], name_page, rows, hints={**criteria, "apiKeywords": lookups},
-                       minimize_lookup=True, name_positions=positions, **({"catalog_terms": catalog_terms} if catalog_terms else {})) if lookups and name_page else {}
+    name_page, positions = name_position(name_scope, period, cursor)
+    named = pending_names.result() if pending_names is not None else (
+        read_names(name_page, positions) if lookups and name_page else {}
+    )
     next_cursor["nameScope"] = name_scope
     next_positions = named.get("namePages", positions)
     if lookups and name_page:

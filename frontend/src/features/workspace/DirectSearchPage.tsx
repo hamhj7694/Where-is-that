@@ -951,7 +951,7 @@ export default function DirectSearchPage() {
         && (restoredSearchSignature !== resultSignature || basicAttempt !== restored?.basicAttempt && basicAttempt !== 0)
         ? JSON.stringify(['direct', scope, resultSignature, basicAttempt]) : undefined}
       continuing={continuationRef.current === resultSignature || basicOnlyRetry || !!resumeSnapshot.current && hasCandidates}
-      partial={live.raw.length > 0} progress={searchProgress} results={results} anchor={resultAnchor} onStop={stopWaiting}
+      partial={hasCandidates} progress={searchProgress} results={results} anchor={resultAnchor} onStop={stopWaiting}
       onViewFirst={items.length || (isAiSearch && basic.items.length) ? viewFirstResult : undefined} />
     <div ref={results} className="direct-search__results" onFocus={event => {
       if (event.target instanceof Element && event.target.closest('a.found-card')) protect()

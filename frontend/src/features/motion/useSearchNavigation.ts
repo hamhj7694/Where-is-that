@@ -81,6 +81,11 @@ export function useFirstResultScroll(
         const bounds = card.getBoundingClientRect()
         const visible = bounds.bottom > Math.max(0, viewportTop) + 24 && bounds.top < window.innerHeight - 24
         if (!visible) scrollToFirstResult(root, card, reduced)
+        else if (bounds.bottom > window.innerHeight && bounds.height + 24 < window.innerHeight - Math.max(0, viewportTop)) {
+          // After the loading panel folds the thumbnail can be visible while
+          // its title is still below the fold. Reveal just the rest of the card.
+          scrollToFirstResult(root, card, reduced, 'end')
+        }
       })
     }
     const observer = new MutationObserver(find)

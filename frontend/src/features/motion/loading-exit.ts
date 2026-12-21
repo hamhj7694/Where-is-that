@@ -3,7 +3,7 @@ export const exitDurationMs = 500
 const resultCardSelector = 'a.gallery-result-card, a.found-card, a.context-card'
 const automaticScroll = new WeakMap<HTMLElement, () => void>()
 
-export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, reduced: boolean) {
+export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, reduced: boolean, align: 'start' | 'end' = 'start') {
   automaticScroll.get(surface)?.()
   const inputs = new AbortController()
   let frame = 0
@@ -22,8 +22,9 @@ export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, red
   window.addEventListener('keydown', event => { if (isSearchScrollKey(event)) stop() }, { signal: inputs.signal })
   window.addEventListener('focusin', stop, { signal: inputs.signal })
 
-  card.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' })
-  const margin = Number.parseFloat(getComputedStyle(card).scrollMarginTop) || 0
+  card.scrollIntoView({ block: align, behavior: reduced ? 'instant' : 'smooth' })
+  const style = getComputedStyle(card)
+  const margin = Number.parseFloat(align === 'end' ? style.scrollMarginBottom : style.scrollMarginTop) || 0
   const track = (now: number) => {
     if (!card.isConnected || !surface.contains(card) || !card.getClientRects().length) { stop(); return }
     // The first scroll uses the browser's motion. Keep its destination aligned
@@ -31,7 +32,9 @@ export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, red
     if (reduced || now - start >= 500) {
       const scrolling = document.scrollingElement
       const limit = scrolling ? Math.max(0, scrolling.scrollHeight - scrolling.clientHeight) : Infinity
-      const top = Math.max(0, Math.min(limit, window.scrollY + card.getBoundingClientRect().top - margin))
+      const bounds = card.getBoundingClientRect()
+      const offset = align === 'end' ? bounds.bottom + margin - window.innerHeight : bounds.top - margin
+      const top = Math.max(0, Math.min(limit, window.scrollY + offset))
       if (Math.abs(top - window.scrollY) > 1) window.scrollTo({ top, behavior: 'instant' })
     }
     if (now < keepUntil) frame = requestAnimationFrame(track)
@@ -42,12 +45,13 @@ export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, red
 
 export function firstRenderedResult(
   surface: HTMLElement | null,
-  { includeReview = true, includePassive = false }: { includeReview?: boolean; includePassive?: boolean } = {},
+  { includeReview = true, includePassive = false }: { includeReview?: boolean | 'preview'; includePassive?: boolean } = {},
 ) {
   if (!surface) return
   for (const card of surface.querySelectorAll<HTMLAnchorElement>(resultCardSelector)) {
     if (card.closest('dialog') || (!includePassive && card.closest('[data-search-passive-results]'))) continue
-    if (card.getClientRects().length && (includeReview || !card.closest('[data-search-review]'))) return card
+    if (card.closest('[data-search-review]') && (!includeReview || (includeReview === 'preview' && card.closest('details')))) continue
+    if (card.getClientRects().length) return card
   }
 }
 

@@ -30,14 +30,27 @@ export async function comparePublicPhotosToText(
     pending = model.text(prompt, session).catch(error => { prompts.delete(prompt); throw error })
     prompts.set(prompt, pending)
   }
+  const urls = [...new Set(candidates.map(row => row.imageUrl).filter(url => url && !vectors.has(url)))]
+  // Fetch only the next public batch while the worker encodes the prompt
+  // or the current batch. Keep the same search deadline and per-URL errors.
+  const fetchBatch = (index: number) => {
+    const batch = urls.slice(index, index + PUBLIC_THUMBNAIL_BATCH)
+    return batch.length ? loadPublicThumbnails(batch, deadline).catch(() => null) : null
+  }
+  let next = fetchBatch(0)
   const text = await pending
   deadline.throwIfAborted()
-  const urls = [...new Set(candidates.map(row => row.imageUrl).filter(url => url && !vectors.has(url)))]
   const failed = new Map<string, PhotoFailure>()
   for (let index = 0; index < urls.length; index += PUBLIC_THUMBNAIL_BATCH) {
     const batch = urls.slice(index, index + PUBLIC_THUMBNAIL_BATCH)
+    const thumbnails = await next
+    deadline.throwIfAborted()
+    next = fetchBatch(index + PUBLIC_THUMBNAIL_BATCH)
+    if (!thumbnails) {
+      for (const url of batch) failed.set(url, 'download')
+      continue
+    }
     try {
-      const thumbnails = await loadPublicThumbnails(batch, deadline)
       for (const url of batch) {
         const data = thumbnails.photos[url]
         if (!data?.startsWith('data:image/jpeg;base64,')) {
