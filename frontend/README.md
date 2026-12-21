@@ -63,7 +63,9 @@ npm run build
 현재 디자인·제품 경계는 `../vision_search_planning/11_프론트엔드_픽스_확정문서.md`와 `10_디자인_마스터_작업로그.md`, 그리고 `src/**` 코드를 기준으로 한다. 과거 디자인 방향 문서는 `docs/DESIGN_old.md`로 이관되어 참조하지 않는다. Design process adapted from **unslop by Damir Sokolovsky (@heydamir)** — [원본](https://github.com/heydamir/unslop), [CC BY4.0](https://creativecommons.org/licenses/by/4.0/). 스킬을 실제 설치하고 signs/tokens/visuals/refs 지침을 읽어 적용했다. Figma 파일은 변경하지 않았다.
 ## 브라우저 사진 검색을 포함한 운영 빌드
 
-프런트엔드 폴더에서 `npm ci`로 의존성을 설치한다. 검증된 DATA-002 실험 자료가 있는 환경에서는 `node scripts/stage-browser-photo-model.mjs <실험자료경로>`로 모델과 브라우저 실행 파일을 준비한다. 배포 환경에 이미 확보한 모델 묶음이 있으면 `public/local-models/data002-c-v1/`에 같은 구조로 둘 수 있다.
+새 PC에서 저장소를 내려받은 뒤 프런트엔드 폴더에서 `npm ci`를 실행한다. 사진 검색에 필요한 공개 모델과 실행 파일 10개는 [data002-c-v1](public/local-models/data002-c-v1/)에 포함되어 있다. [검사 목록](src/features/search/browser-model-assets.json)과 [구성 요소별 출처와 라이선스](../deploy/vercel/licenses/components.txt)를 함께 보관한다.
+
+파일이 손상됐다면 작업 중인 변경을 먼저 보관하고 `git restore --source=HEAD -- public/local-models/data002-c-v1`으로 복구한다. 검증된 실험 자료에서 다시 준비할 때만 `node scripts/stage-browser-photo-model.mjs <실험자료경로>`를 사용한다. 그 외의 로컬 모델, 사용자 사진, 데이터베이스, 인증 정보는 저장소에 추가하지 않는다.
 
 `npm run build:release`는 10개 파일의 크기와 SHA-256을 확인하고 갤러리와 분실물 참고 사진의 브라우저 추론을 켜서 `dist-release/`를 만든다. 이 디렉터리는 HTTPS로 제공하고 `/api/*`는 FastAPI 백엔드로 연결한다. SPA 경로는 `index.html`로 연결하되 `/local-models/*`는 실제 파일을 제공해야 한다. 사용자 사진 분석은 브라우저에서 실행된다.
 

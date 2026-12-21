@@ -1,0 +1,2 @@
+# Preserve the exact release bytes verified by browser-model-assets.json on all platforms.
+public/local-models/data002-c-v1/** -text -diff linguist-vendored
