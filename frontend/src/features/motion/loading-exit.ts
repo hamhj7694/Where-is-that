@@ -3,6 +3,12 @@ export const exitDurationMs = 500
 const resultCardSelector = 'a.gallery-result-card, a.found-card, a.context-card'
 const automaticScroll = new WeakMap<HTMLElement, () => void>()
 
+// Leave enough room to remove the progress summary without crossing scrollY=0.
+// A tall card must still clear the header, even when the summary is expanded.
+export function bottomRevealTop(normal: number, afterCollapse: number, cardTopLimit: number) {
+  return Math.max(normal, Math.min(afterCollapse, cardTopLimit))
+}
+
 export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, reduced: boolean, align: 'start' | 'end' = 'start') {
   automaticScroll.get(surface)?.()
   const inputs = new AbortController()
@@ -22,9 +28,19 @@ export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, red
   window.addEventListener('keydown', event => { if (isSearchScrollKey(event)) stop() }, { signal: inputs.signal })
   window.addEventListener('focusin', stop, { signal: inputs.signal })
 
-  card.scrollIntoView({ block: align, behavior: reduced ? 'instant' : 'smooth' })
+  const behavior = reduced ? 'instant' : 'smooth'
   const style = getComputedStyle(card)
   const margin = Number.parseFloat(align === 'end' ? style.scrollMarginBottom : style.scrollMarginTop) || 0
+  const topMargin = Number.parseFloat(style.scrollMarginTop) || 0
+  const revealTop = (bounds: DOMRect) => {
+    const normal = window.scrollY + bounds.bottom + margin - window.innerHeight
+    const panel = surface.previousElementSibling
+    if (!panel?.matches('.mot-loading-frame') || !panel.querySelector('.mot-scene--summary')) return normal
+    const gap = Number.parseFloat(getComputedStyle(surface).marginTop) || 0
+    return bottomRevealTop(normal, panel.getBoundingClientRect().height + gap, window.scrollY + bounds.top - topMargin)
+  }
+  if (align === 'end') window.scrollTo({ top: revealTop(card.getBoundingClientRect()), behavior })
+  else card.scrollIntoView({ block: align, behavior })
   const track = (now: number) => {
     if (!card.isConnected || !surface.contains(card) || !card.getClientRects().length) { stop(); return }
     // The first scroll uses the browser's motion. Keep its destination aligned
@@ -33,8 +49,8 @@ export function scrollToFirstResult(surface: HTMLElement, card: HTMLElement, red
       const scrolling = document.scrollingElement
       const limit = scrolling ? Math.max(0, scrolling.scrollHeight - scrolling.clientHeight) : Infinity
       const bounds = card.getBoundingClientRect()
-      const offset = align === 'end' ? bounds.bottom + margin - window.innerHeight : bounds.top - margin
-      const top = Math.max(0, Math.min(limit, window.scrollY + offset))
+      const target = align === 'end' ? revealTop(bounds) : window.scrollY + bounds.top - margin
+      const top = Math.max(0, Math.min(limit, target))
       if (Math.abs(top - window.scrollY) > 1) window.scrollTo({ top, behavior: 'instant' })
     }
     if (now < keepUntil) frame = requestAnimationFrame(track)
@@ -122,7 +138,9 @@ export function collapseLoadingFrame(
 
   function end() {
     if (canceled) return
-    frame.style.height = '0px'
+    // A zero-height flow root still separates the adjacent vertical margins.
+    // Measure the same layout React will leave behind after unmount.
+    frame.style.display = 'none'
     moveWithAnchor(anchor)
     releaseAnchor()
     cancelAnimationFrame(tracking)
@@ -131,7 +149,7 @@ export function collapseLoadingFrame(
 
   if (!animate || fullHeight === 0 || typeof frame.animate !== 'function') {
     end()
-    return () => { frame.style.removeProperty('height') }
+    return () => { frame.style.removeProperty('display') }
   }
 
   const sizing = frame.animate([
@@ -157,6 +175,6 @@ export function collapseLoadingFrame(
     releaseAnchor()
     sizing.cancel()
     fading.cancel()
-    frame.style.removeProperty('height')
+    frame.style.removeProperty('display')
   }
 }

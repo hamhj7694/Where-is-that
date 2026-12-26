@@ -177,7 +177,10 @@ export function SearchMotion({ autoScrollKey, ...props }: Omit<Parameters<typeof
   const [display, setDisplay] = useState<'hidden' | 'playing' | 'exiting'>('hidden')
   const appearAnchor = useRef<ResultAnchor | undefined>(undefined)
   const reduced = useReducedMotion()
-  useFirstResultScroll(props.results, autoScrollKey, props.partial, reduced)
+  // Fast list responses can precede the delayed summary. Do not consume
+  // the one automatic reveal until its effect on card position is known.
+  const awaitingPanel = pending && display === 'hidden' && props.kind === 'lost'
+  useFirstResultScroll(props.results, autoScrollKey, props.partial && !awaitingPanel, reduced)
 
   useLayoutEffect(() => {
     if (pending && display === 'exiting') {
