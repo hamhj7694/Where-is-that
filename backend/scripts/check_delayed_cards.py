@@ -188,6 +188,122 @@ def check_progress(page, origin):
     )
 
 
+def check_many(page, origin):
+    """Add 721 local arrivals after focus, with one distinct storage place."""
+    pending = []
+    requests = []
+
+    def search(route):
+        requests.append(1)
+        if len(requests) == 1:
+            route.continue_()
+        else:
+            pending.append(route)
+
+    page.route(
+        "**/*",
+        lambda route: (
+            route.continue_()
+            if route.request.url.startswith(origin + "/")
+            else route.abort()
+        ),
+    )
+    page.route("**/api/lostfound/search", search)
+    page.goto(origin + "/lost-found")
+    field = page.locator("#search-query")
+    field.fill("검정 가죽 지갑")
+    field.press("Enter")
+    section = page.locator('[data-result-channel="combined"]')
+    section.locator("a.found-card").first.focus()
+    deadline = time.monotonic() + 8
+    while not pending and time.monotonic() < deadline:
+        page.wait_for_timeout(30)
+    assert pending
+    rows = [
+        {
+            "id": f"police:QA{i}:1",
+            "source": "police",
+            "atcId": f"QA{i}",
+            "fdSn": "1",
+            "name": f"검정 가죽 지갑 시험{i}",
+            "subject": "검정 지갑",
+            "notes": "검정 가죽 재질",
+            "category": "지갑 > 기타 지갑",
+            "color": "블랙(검정)",
+            "foundDate": "2026-12-05",
+            "storagePlace": "은하보관소" if i == 721 else "예시보관소",
+            "imageUrl": None,
+            "foundTime": "",
+            "foundPlace": "",
+            "orgName": "",
+            "tel": "",
+            "status": "",
+            "address": "",
+            "mapUrl": None,
+            "lat": None,
+            "lng": None,
+            "matchScore": 92,
+            "matchTier": 1,
+            "searchContextScore": 90,
+        }
+        for i in range(2, 723)
+    ]
+    pending.pop().fulfill(
+        json={
+            "items": rows,
+            "contextItems": rows,
+            "photoItems": rows,
+            "sources": ["police"],
+            "errors": [],
+            "apiKeywords": [],
+            "referenceTextItems": [],
+            "total": 722,
+            "periodRows": 721,
+            "matched": 721,
+            "hasMore": False,
+            "query": "검정 가죽 지갑",
+        }
+    )
+    trigger = section.locator(".search-candidate-inbox__trigger")
+    trigger.filter(has_text="721건").click(timeout=12000)
+    dialog = page.locator("dialog[open]")
+    pages = dialog.locator(".search-candidate-inbox__pages")
+    cards = dialog.locator(".search-candidate-inbox__item")
+    cards.first.wait_for()
+    assert cards.count() == 24
+    jump = pages.get_by_role("spinbutton")
+    print(
+        f"{page.viewport_size['width']}px, 721 arrivals, 31 pages, jump fields {jump.count()}, filters {dialog.get_by_role('searchbox').count()}",
+        flush=True,
+    )
+    jump.fill("31")
+    jump.press("Enter")
+    assert cards.count() == 1
+    assert "722" in cards.first.inner_text()
+    query = dialog.get_by_role("searchbox")
+    query.fill("  은하   지갑  ")
+    assert cards.count() == 1
+    assert "721" in cards.first.inner_text()
+    assert "722위" in cards.first.inner_text() or "721위" in cards.first.inner_text()
+    query.fill("존재하지않는품목")
+    dialog.get_by_text("조건에 맞는 후보가 없어요.", exact=True).wait_for()
+    query.fill("")
+    assert cards.count() == 24 and jump.input_value() == "1"
+    pages.get_by_role("button", name="다음").click()
+    assert jump.input_value() == "2"
+    dialog.get_by_role("button", name="최신 순위 722").click()
+    assert jump.input_value() == "1"
+    assert dialog.evaluate(
+        "el => [el,...el.querySelectorAll('.modal__body,.search-candidate-inbox__footer,.search-candidate-inbox__pages')].every(x => x.scrollWidth <= x.clientWidth + 1)"
+    )
+    query.fill("은하")
+    dialog.get_by_role("button", name="검색 결과 반영하기").click()
+    section.locator("a.found-card").nth(3).wait_for()
+    assert trigger.evaluate("el=>document.activeElement===el")
+    assert len(requests) == 2
+    print("Jump, local filter, rank, reset, full apply and focus passed", flush=True)
+
+
 def main():
     project = Path(__file__).resolve().parents[2]
     with closing(socket.socket()) as sock:
@@ -218,6 +334,12 @@ def main():
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
             for width in map(int, os.getenv("WIDTHS", "1440,390,360").split(",")):
+                page = browser.new_page(viewport={"width": width, "height": 800})
+                page.set_default_timeout(10000)
+                check_many(page, origin)
+                page.close()
+                if os.getenv("INBOX_ONLY"):
+                    continue
                 page = browser.new_page(viewport={"width": width, "height": 800})
                 page.set_default_timeout(10000)
                 check_progress(page, origin)

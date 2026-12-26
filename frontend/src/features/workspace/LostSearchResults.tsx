@@ -1428,6 +1428,8 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     return <SearchCandidateInbox key={which + ':' + knowledgeScope} title={titles[which]} addedItems={addedItems} latestItems={latestItems}
       rankChanged={latestItems.length !== displayed.length || latestItems.some((item, index) => item.id !== displayed[index]?.id)}
       onApply={() => updates.applyLatest(latestItems.map(item => item.id))} itemKey={item => item.id}
+      searchText={item => [item.title, item.description, item.category, item.color, item.foundPlace, item.custodyName,
+        item.region, item.foundRegion, item.foundAt].join(' ')}
       unreadCount={unreadCount} gridClassName="gallery-result-grid lost-result-grid" renderItem={item => renderFoundCandidate(item, which)} />
   }
 
