@@ -173,6 +173,14 @@ html[data-mot-anchor] { overflow-anchor: none; }
   .mot-scene--summary { padding-inline: 10px; column-gap: 6px; }
   .mot-summary { gap: 0; font-size: 13px; }
   .mot-summary__count { display: none; }
+  .mot-summary__count--photo { display: block; margin-left: 8px; font-size: 12px; }
+  .mot-summary__count--photo .mot-summary__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   .mot-scene--summary .mot-scene__actions { gap: 4px; }
   .mot-scene--summary .mot-scene__actions .button { padding-inline: 8px; }
 }

@@ -2,6 +2,8 @@
 
 [검토 PR #11](https://github.com/hamhj7694/Where-is-that/pull/11) · [운영 통계와 복구 점검](operations-recovery.md)
 
+[후속 사용자 검증과 최신 추천 순위](search-user-check-20261226.md) · 아래 수치와 남은 작업은 첫 검증 시점의 기록이다.
+
 ## 이번에 고친 문제
 
 | 사용자에게 보인 현상 | 원인과 변경 | 확인한 근거 |

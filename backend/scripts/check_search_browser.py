@@ -59,48 +59,51 @@ def run():
     def picture(i):
         return ("wallet" if i == 0 else ("card", "bag", "coast")[i % 3]) + ".jpg"
 
-    count = 16
+    count = int(os.getenv("SAMPLE_SIZE", "16"))
+    thumbnail_delay = int(os.getenv("THUMBNAIL_DELAY_MS", "120")) / 1000
+    if not 16 <= count <= 500 or not 0 <= thumbnail_delay <= 10:
+        raise SystemExit("Use 16–500 photo URLs and 0–10000 ms thumbnail latency")
 
     def row(i):
         image_url = f"https://www.lost112.go.kr/sample/{i}.jpg" if i < count else None
         key = f"F{i:016}"
         name = ("검은색 가죽 지갑" if i == 0 or i == count else "지갑") + f" 예시{i:03}"
-        return dict(
-            id=f"police:{key}:1",
-            source="police",
-            atcId=key,
-            fdSn="1",
-            name=name,
-            subject=name,
-            category="지갑 > 남성용 지갑",
-            color="검정" if i in (0, count) else "빨강",
-            imageUrl=image_url,
-            foundDate="2026-12-18",
-            foundTime="13",
-            foundPlace="서울",
-            storagePlace="예시 보관소",
-            orgName="예시 보관소",
-            tel="",
-            status="보관중",
-            address="서울",
-            notes=name,
-            keepType="",
-            orgId="",
-        )
+        return {
+            "id": f"police:{key}:1",
+            "source": "police",
+            "atcId": key,
+            "fdSn": "1",
+            "name": name,
+            "subject": name,
+            "category": "지갑 > 남성용 지갑",
+            "color": "검정" if i in (0, count) else "빨강",
+            "imageUrl": image_url,
+            "foundDate": "2026-12-18",
+            "foundTime": "13",
+            "foundPlace": "서울",
+            "storagePlace": "예시 보관소",
+            "orgName": "예시 보관소",
+            "tel": "",
+            "status": "보관중",
+            "address": "서울",
+            "notes": name,
+            "keepType": "",
+            "orgId": "",
+        }
 
     def search(keyword, *args, **kwargs):
         items = [row(i) for i in range(count + 1)]
-        return dict(
-            items=items,
-            query=keyword,
-            total=len(items),
-            periodRows=len(items),
-            hasMore=False,
-            sources=["police"],
-            errors=[],
-            contextItems=items,
-            photoItems=items[:-1],
-        )
+        return {
+            "items": items,
+            "query": keyword,
+            "total": len(items),
+            "periodRows": len(items),
+            "hasMore": False,
+            "sources": ["police"],
+            "errors": [],
+            "contextItems": items,
+            "photoItems": items[:-1],
+        }
 
     def browse(keyword, *args, **kwargs):
         data = search(keyword)
@@ -131,7 +134,9 @@ def run():
                 leaks.append(True)
                 return JSONResponse({}, status_code=400)
             calls[re.sub(r"(?<=jobs/)[a-f0-9]{32}", "id", path)] += 1
-            await asyncio.sleep(0.12)
+            await asyncio.sleep(
+                thumbnail_delay if path.endswith("/local-thumbnails") else 0.12
+            )
             if not path.startswith(
                 (
                     "/api/ai/search/rank-context-local",
@@ -197,7 +202,10 @@ def run():
                     page = context.new_page()
                     page.set_default_timeout(12000)
                     errors = []
-                    page.on("pageerror", lambda e: errors.append(type(e).__name__))
+                    page.on(
+                        "pageerror",
+                        lambda e, current=errors: current.append(type(e).__name__),
+                    )
                     page.goto(
                         origin
                         + (
@@ -264,7 +272,7 @@ def run():
                     page.wait_for_function(
                         "m=>window.m?.[m]",
                         arg="allPhotos" if lost else "hit_direct",
-                        timeout=90000,
+                        timeout=max(90000, count * 1600),
                     )
                     page.wait_for_timeout(900)
                     times = page.evaluate("window.m")
@@ -277,12 +285,12 @@ def run():
                     assert not page.evaluate(
                         "document.documentElement.scrollWidth > innerWidth"
                     )
-                    report = dict(
-                        width=width,
-                        mode=mode,
-                        times=times,
-                        apiCalls=sum(calls.values()),
-                    )
+                    report = {
+                        "width": width,
+                        "mode": mode,
+                        "times": times,
+                        "apiCalls": sum(calls.values()),
+                    }
                     if lost:
                         report["collected"] = len(payload["items"])
                         coverage = page.locator(
@@ -291,7 +299,7 @@ def run():
                         assert all(
                             label in coverage
                             for label in [
-                                "비교 완료 16장",
+                                f"비교 완료 {count}장",
                                 "미완료 0장",
                                 "확인 실패 0장",
                                 "사진 없음 1건",
@@ -300,6 +308,11 @@ def run():
                         assert not calls["/api/ai/vision/match-public-local"], (
                             "Unexpected server model probe"
                         )
+                        report["thumbnailCalls"] = calls[
+                            "/api/lostfound/photos/local-thumbnails"
+                        ]
+                        if mode == "lost":
+                            assert report["thumbnailCalls"] == 1 + (count + 7) // 8
                         report["previewRank"] = {}
                         for channel in ["combined", "context", "image"]:
                             section = page.locator(f'[data-result-channel="{channel}"]')
@@ -320,6 +333,8 @@ def run():
                                 channel,
                                 "missing expected preview",
                             )
+                        if mode == "lostmixed":
+                            assert report["previewRank"]["combined"] == 1, report
                         image_section = page.locator('[data-result-channel="image"]')
                         assert "등록 정보" in image_section.inner_text()
                         page.get_by_role("link", name="추천 후보 더보기").click()
@@ -341,6 +356,8 @@ def run():
                         assert report["topFiveRank"], (
                             "Expected preview fell out of the expanded top five"
                         )
+                        if mode == "lostmixed":
+                            assert report["topFiveRank"] == 1, report
                         grid.first.click()
                         page.wait_for_url("**/lost-found/item/**")
                         page.go_back()

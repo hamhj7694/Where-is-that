@@ -137,6 +137,7 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
       : kind === 'direct' ? '공개 정보를 찾아보고 있어요' : '비슷한 물건을 찾아보고 있어요'
   const subtitle = theme === 'black' ? '기억나는 단서에서 시작해요.' : '작은 단서를 하나씩 이어봐요.'
   const metric = progress?.[0]
+  const showPhotoCount = kind === 'lost' && metric?.unit === '장' && metric.total !== undefined
   const status = kind === 'gallery' ? '사진 분석 중' : '추가 검색 중'
   const layout = discovered ? ' mot-scene--summary' : compact ? ' mot-scene--compact' : ''
   const stageName = exiting ? 'terminal' : discovered ? 'discovery' : compact ? 'explore' : 'initial'
@@ -151,8 +152,8 @@ function SearchStage({ pending, exiting, partial, continuing = false, kind, resu
           onClick={() => setExpanded(open => !open)}>
           {status}<ChevronDown size={16} aria-hidden="true" />
         </button> : <span>{status}</span>}
-        {metric && metric.completed !== undefined && <span className="mot-summary__count">
-          {metric.label} {metric.completed.toLocaleString('ko-KR')}
+        {metric && metric.completed !== undefined && <span className={'mot-summary__count' + (showPhotoCount ? ' mot-summary__count--photo' : '')}>
+          <span className="mot-summary__label">{metric.label}</span> {metric.completed.toLocaleString('ko-KR')}
           {metric.total !== undefined && ' / ' + metric.total.toLocaleString('ko-KR')}{metric.unit}
         </span>}
       </div> : <div className="mot-scene__caption">
