@@ -314,8 +314,8 @@ def run():
                         grid = page.locator(
                             '[data-result-channel="combined"] .lost-result-grid a.found-card'
                         )
-                        grid.first.wait_for()
-                        assert grid.count() == 12
+                        grid.nth(11).wait_for()
+                        assert grid.count() == 12, grid.count()
                         first_five = paths(grid)[:5]
                         assert len(set(first_five)) == 5
                         report["topFiveRank"] = next(
@@ -326,11 +326,11 @@ def run():
                         grid.first.click()
                         page.wait_for_url("**/lost-found/item/**")
                         page.go_back()
-                        grid.first.wait_for()
+                        grid.nth(11).wait_for()
                         assert first_five == paths(grid)[:5], (
                             "Candidate order changed on return"
                         )
-                        assert "읽음" in grid.first.text_content()
+                        grid.first.get_by_text("읽음", exact=True).first.wait_for(state="attached")
                         assert calls["/api/lostfound/search"] == 1
                         report["detailReturn"] = True
                     else:
