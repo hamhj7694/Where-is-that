@@ -18,6 +18,9 @@ function prepare() {
     transformers.env.localModelPath = new URL('models/', root).href
     transformers.env.useBrowserCache = true
     return { ort, transformers }
+  }).catch(error => {
+    shared = undefined
+    throw error
   })
   return shared
 }
@@ -50,7 +53,11 @@ function sessionFor(kind) {
       ])
       const session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
       return { ort, transformers, session, preprocess }
-    })())
+    })().catch(error => {
+      // A transient load failure must not poison the user's retry.
+      sessions.delete(kind)
+      throw error
+    }))
   }
   return sessions.get(kind)
 }

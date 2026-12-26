@@ -89,12 +89,12 @@ export function useDirectBasicSearch(
             : undefined
           if (signal.aborted) return
           if (!status) {
-            const { jobId } = await startBrowseJob(current.fallback || keyword,
+            const job = await startBrowseJob(current.fallback || keyword,
               1, 40, undefined, filters, 200, 0, undefined, 'basic', undefined, undefined, signal)
             if (signal.aborted) return
-            current = { ...current, jobId, version: 0 }
+            current = { ...current, jobId: job.jobId, version: 0 }
             commit(current)
-            status = await watchDirectBrowseJob(jobId, signal, receive)
+            status = await watchDirectBrowseJob(job, signal, receive)
           }
           if (!status || signal.aborted) return
           if (status.status === 'error' || !status.result) {

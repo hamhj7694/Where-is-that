@@ -73,3 +73,38 @@ it('does not switch models on unrelated outages or on region-only requests', asy
   await expect(matchPublicItemImages({ ...input, photoView: 'region' }, session.signal)).rejects.toMatchObject({ reason: 'upstream' })
   expect(model.text).not.toHaveBeenCalled()
 })
+
+it('skips both server probes only when the current search explicitly reports no CLIP', async () => {
+  const vector = new Float32Array(512)
+  vector[0] = 1
+  model.text.mockResolvedValue(vector)
+  model.image.mockResolvedValue(vector)
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    expect(path).toBe('/api/lostfound/photos/local-thumbnails')
+    const { urls } = JSON.parse(String(init.body))
+    return Response.json({ photos: { [urls[0]]: 'data:image/jpeg;base64,AQ==' } })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const session = new AbortController()
+  const run = (id: string) => matchPublicItemImages({
+    query: '검은색 지갑', imageFeatures: [], publicClipAvailable: false,
+    candidates: [{ id, imageUrl: 'https://example.org/' + id }],
+  }, session.signal)
+  const replies = await Promise.all([run('a'), run('b')])
+  expect(replies.map(reply => reply.results[0].id)).toEqual(['a', 'b'])
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(model.text).toHaveBeenCalledOnce()
+  session.abort()
+  await expect(run('c')).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the server path for available CLIP and region requests', async () => {
+  const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ results: [] })))
+  vi.stubGlobal('fetch', fetch)
+  const input = { query: '빨강 우산', imageFeatures: [], candidates: [{ id: 'one', imageUrl: 'https://example.org/1' }] }
+  await matchPublicItemImages({ ...input, publicClipAvailable: true })
+  await matchPublicItemImages({ ...input, publicClipAvailable: false, photoView: 'region' })
+  expect(fetch.mock.calls.map(call => call[0])).toEqual(Array(2).fill('/api/ai/vision/match-public-local'))
+  expect(model.text).not.toHaveBeenCalled()
+})

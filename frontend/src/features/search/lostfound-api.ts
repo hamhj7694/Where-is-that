@@ -331,6 +331,8 @@ export function browseLostFound(
 export interface BrowseJobStart {
   jobId: string
   status: string
+  result?: BrowsePayload | null
+  visualTotal?: number
 }
 
 export interface BrowseJobStatus {

@@ -602,7 +602,7 @@ export default function DirectSearchPage() {
             jobId: job.jobId, keyword, reloadToken, skipVisual: offset, mode, searchKey,
             priorVisualScores,
           })
-          status = await watchDirectBrowseJob(job.jobId, signal, receive)
+          status = await watchDirectBrowseJob(job, signal, receive)
         }
         if (!status || signal.aborted) return
         if (status.status === 'done' && status.result) {

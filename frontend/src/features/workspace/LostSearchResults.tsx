@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { refineLocalTarget } from '../search/ai-search-api'
+import { refineLocalTarget, useBrowserTextPhotos } from '../search/ai-search-api'
+import { PUBLIC_THUMBNAIL_BATCH } from '../search/public-thumbnails'
 import { ArrowRight, Bot, MessageSquare, Sparkles } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import Modal from '../../components/Modal'
@@ -1263,8 +1264,14 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
       while (start < candidatesToCheck.length) {
         if (requestId !== visualRequestSequence.current) return
         const firstPreview = automatic && !previous?.results.length && work.completed + work.failed === 0
-        const batchSize = useReference ? LOST_REFERENCE_BATCH_SIZE : firstPreview ? VISUAL_FIRST_BATCH_ROWS : VISUAL_BATCH_ROWS
-        const windowSize = useReference ? batchSize : batchSize * VISUAL_PARALLEL_BATCHES
+        // The browser encodes on one worker. Publish one early result while the
+        // other seven download, then use full thumbnail requests (8, not 8+4).
+        const browserText = !useReference && useBrowserTextPhotos(draft.aiPlan?.intent?.publicClipAvailable, current.controller.signal)
+        const batchSize = useReference ? LOST_REFERENCE_BATCH_SIZE
+          : browserText ? (firstPreview ? 1 : PUBLIC_THUMBNAIL_BATCH)
+            : firstPreview ? VISUAL_FIRST_BATCH_ROWS : VISUAL_BATCH_ROWS
+        const windowSize = useReference ? batchSize
+          : browserText && firstPreview ? PUBLIC_THUMBNAIL_BATCH : batchSize * VISUAL_PARALLEL_BATCHES
         const chunks = [candidatesToCheck.slice(start, start + batchSize)]
         const next = candidatesToCheck.slice(start + batchSize, start + windowSize)
         if (next.length) chunks.push(next)
@@ -1282,6 +1289,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
               imageFeatures: criteria.imageFeatures,
               candidates,
               photoView: 'original',
+              publicClipAvailable: draft.aiPlan?.intent?.publicClipAvailable,
             }, current.controller.signal)
             if (requestId !== visualRequestSequence.current || searchRequest.current !== current) return
             const counts = referenceRun?.referenceCounts

@@ -1601,8 +1601,14 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             _run_browse_job(job_id, payload, previous)
         with _browse_jobs_lock:
             finished = _browse_jobs.pop(job_id)
+        snapshot = _hosted_browse_snapshot(finished)
         with closing(db.connect()) as connection:
-            db.direct_browse_result_save(connection, job_id, _hosted_browse_snapshot(finished), BROWSE_JOB_TTL_SECONDS)
+            db.direct_browse_result_save(connection, job_id, snapshot, BROWSE_JOB_TTL_SECONDS)
+        # Only return the sanitized, schema-filtered public result. Keep the saved
+        # job for resume, pagination and the separate basic-to-AI ranking request.
+        if snapshot["status"] == "done":
+            return {"jobId": job_id, "status": "done", "result": snapshot["result"],
+                    "visualTotal": snapshot.get("visualTotal", 0)}
         return {"jobId": job_id, "status": finished["status"]}
     if cached is None:
         _browse_executor.submit(_run_browse_job, job_id, payload, previous)

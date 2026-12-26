@@ -252,8 +252,8 @@ def test_official_color_labels_map_to_standard_words():
 
 
 def test_requested_color_caps_generic_object_score(monkeypatch):
-    monkeypatch.setattr(local_vision, "clip_available", lambda: True)
     """파란 카드에 '하얀 카드'라고 하면 카드 종류 점수만으로 1등급이 되지 않는다."""
+    monkeypatch.setattr(local_vision, "clip_available", lambda: True)
     monkeypatch.setattr(local_vision, "yoloe_available", lambda: False)
     monkeypatch.setattr(local_vision, "embed_image", lambda _image: (1.0, 0.0))
 

@@ -34,6 +34,7 @@ export interface AiSearchPlan {
     refineTargetLocally?: boolean
     descriptionReranker?: boolean
     requiresPublicPhoto?: boolean
+    publicClipAvailable?: boolean
     publicLookupRecommended?: boolean
     clues?: { id: string; role: string; visual?: string }[]
   }
@@ -204,9 +205,15 @@ export function improvedRegion(original: AiVisualMatchResult, region: AiVisualMa
 
 const browserTextSessions = new WeakSet<AbortSignal>()
 
+export function useBrowserTextPhotos(available: boolean | undefined, session: AbortSignal) {
+  return browserTextSessions.has(session)
+    || (available === false && browserReferenceEnabled && supportsBrowserPhotoModel())
+}
+
 /** Compare only photos from public found-item records. */
 export async function matchPublicItemImages(input: {
   query: string
+  publicClipAvailable?: boolean
   photoView?: 'original' | 'region'
   imageFeatures: readonly string[]
   candidates: readonly { id: string; imageUrl?: string; text?: string }[]
@@ -224,7 +231,8 @@ export async function matchPublicItemImages(input: {
     const { comparePublicPhotosToText } = await import('./browser-public-text-rank')
     return comparePublicPhotosToText(input.query, input.imageFeatures, candidates, session, requestSignal)
   }
-  if (input.photoView !== 'region' && browserTextSessions.has(session)) return compareInBrowser()
+  requestSignal.throwIfAborted()
+  if (input.photoView !== 'region' && useBrowserTextPhotos(input.publicClipAvailable, session)) return compareInBrowser()
   try {
     response = await fetch('/api/ai/vision/match-public-local', {
       method: 'POST',

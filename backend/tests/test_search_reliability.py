@@ -127,3 +127,11 @@ def test_direct_plain_query_does_not_initialize_photo_model(monkeypatch):
     req = schemas.LostFoundBrowseRequest(keyword="지갑", searchMode="ai", hints={"selectivePhotos":True})
     result = main._apply_visual_hints({"allItems":rows,"items":[]}, req)
     assert [row["id"] for row in result["allItems"]] == ["only"] and result["visualScanned"] == 0
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_prepare_reports_model_availability_without_inference(monkeypatch, available):
+    from app import ai_api, local_vision
+    monkeypatch.setattr(local_vision, "clip_available", lambda: available)
+    plan = ai_api.prepare_public_text(ai_api.PublicTextInput(query="검은색 가죽 지갑"))
+    assert plan.intent["publicClipAvailable"] is available

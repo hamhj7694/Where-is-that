@@ -61,6 +61,8 @@ def prepare_public_text(request: PublicTextInput) -> AiSearchPlan:
     # Keep free text and unknown words available for in-service matching, not as consent for an outside model.
     channel = AiChannelPlan(query=focused[:100], keywords=terms)
     intent = search_intent.intent_payload(query, request.filters.model_dump())
+    # Lightweight package check only. No model initialization or photo transfer.
+    intent["publicClipAvailable"] = local_vision.clip_available()
     if focused != query:
         intent["itemQuery"] = focused
     if description_reranker.configured_directory():
