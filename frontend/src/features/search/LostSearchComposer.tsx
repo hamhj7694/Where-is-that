@@ -1,3 +1,4 @@
+import { beginSearch } from '../feedback/search-metrics'
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react'
 import { ImagePlus, Search, X } from 'lucide-react'
 import { assertImageReadable, canSubmitWithEnter, clipboardImageFiles, getReferencePhotos, getReferencePhotoViews, MAX_LOST_REFERENCE_PHOTOS, snapshotSearchDraft, REFERENCE_PHOTO_VIEWS, type ReferencePhotoView, type SearchDraft } from './model'
@@ -89,14 +90,19 @@ export default function LostSearchComposer({ draft, error, textareaRef, onDraft,
       return
     }
     const controller = new AbortController()
+    const measurement = beginSearch(usePhotos ? (selected.query ? 'mixed' : 'photo') : 'text')
     preparation.current = controller
     setAiBusy(true)
     try {
       if (usePhotos) await verifyLostReferenceDevice(controller.signal)
       const aiPlan = selected.query ? await prepareAiSearch('lost', selected.query, [], {}, controller.signal).catch(() => undefined) : undefined
       // Comparing public records is independent of the optional query interpretation.
-      if (!controller.signal.aborted) onSubmit({ ...selected, aiPlan }, true)
+      if (!controller.signal.aborted) {
+        measurement?.('ready')
+        onSubmit({ ...selected, aiPlan }, true)
+      } else measurement?.('stopped')
     } catch (cause) {
+      measurement?.(controller.signal.aborted ? 'stopped' : 'error')
       if (!controller.signal.aborted) onError(cause instanceof Error ? cause.message : '사진 비교를 시작하지 못했어요.')
     } finally {
       if (preparation.current === controller) {

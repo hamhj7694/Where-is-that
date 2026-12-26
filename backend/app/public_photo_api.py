@@ -1,5 +1,5 @@
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from .search_metrics import PublicPool, count as count_metric
 from threading import Lock
 from weakref import WeakValueDictionary
 from time import monotonic
@@ -23,7 +23,7 @@ _IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif
 _recent_thumbnails: OrderedDict[tuple[str, int, int], tuple[float, str]] = OrderedDict()
 _thumbnail_flights: WeakValueDictionary = WeakValueDictionary()
 _thumbnail_lock = Lock()
-_workers = ThreadPoolExecutor(max_workers=6, thread_name_prefix="public-photo")
+_workers = PublicPool(max_workers=6, thread_name_prefix="public-photo")
 _client = httpx.Client(
     timeout=config.VISUAL_MATCH_FETCH_TIMEOUT,
     limits=httpx.Limits(max_connections=6, max_keepalive_connections=6),
@@ -72,6 +72,20 @@ class PublicPhotoPayloadError(ValueError):
 
 
 def _download_public_bytes(url: str) -> bytes:
+    count_metric("photo_calls")
+    try:
+        return _read_public_response(url)
+    except httpx.TimeoutException:
+        count_metric("photo_timeout")
+        raise
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        if status in (408, 429):
+            count_metric("photo_timeout" if status == 408 else "photo_429")
+        raise
+
+
+def _read_public_response(url: str) -> bytes:
     with _client.stream("GET", url) as response:
         response.raise_for_status()
         media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -148,6 +162,7 @@ def _cached_thumbnail(key: tuple[str, int, int]) -> str | None:
         saved = _recent_thumbnails.get(key)
         if saved and saved[0] > monotonic():
             _recent_thumbnails.move_to_end(key)
+            count_metric("photo_cache")
             return saved[1]
         _recent_thumbnails.pop(key, None)
     return None

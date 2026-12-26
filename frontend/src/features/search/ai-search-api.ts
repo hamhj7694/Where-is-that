@@ -1,3 +1,4 @@
+import { searchHeaders } from '../feedback/search-metrics'
 import { publicRequestCredentials } from './public-request'
 import { browserReferenceEnabled, supportsBrowserPhotoModel } from './browser-photo-model'
 import { PUBLIC_BATCH_TIMEOUT, PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
@@ -238,7 +239,7 @@ export async function matchPublicItemImages(input: {
       method: 'POST',
       credentials: publicRequestCredentials,
       signal: requestSignal,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...searchHeaders() },
       body: JSON.stringify({
         query: input.query,
         imageFeatures: input.imageFeatures,

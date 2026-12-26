@@ -1,3 +1,4 @@
+import { searchHeaders } from '../feedback/search-metrics'
 import { PUBLIC_BATCH_TIMEOUT, PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
 import type { Candidate, PlaceInfo } from './catalog-model'
 
@@ -257,7 +258,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch('/api' + path, {
       ...init,
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      headers: { 'Content-Type': 'application/json',
+        ...(['/lostfound/search', '/lostfound/browse/jobs', '/lostfound/browse'].includes(path) ? searchHeaders() : {}),
+        ...(init?.headers ?? {}) },
     })
   } catch {
     throw new LostFoundApiError('network', '서버에 연결하지 못했어요.', 0)

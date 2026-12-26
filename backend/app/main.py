@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from . import ai_api, ai_pipeline, config, db, description_reranker, geo, image_similarity, kakao, local_vision, name_terms, police_api
 from . import lostfound_codes, public_discovery, public_knowledge_api, public_photo_api, recovery, search_intent, search_period, security, valuables_store
-from . import bug_reports, traffic
+from . import bug_reports, search_metrics, traffic
 from .schemas import (
     ACCOUNT_DELETE_CONFIRMATION,
     BrowseJobStart,
@@ -435,10 +435,11 @@ app.add_middleware(
     allow_origins=config.ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Geugeo-Account-Id"],
+    allow_headers=["Content-Type", "X-Geugeo-Account-Id", "X-Search-Mode"],
 )
 app.include_router(ai_api.router)
 app.include_router(traffic.router)
+app.include_router(search_metrics.router)
 if os.environ.get("VERCEL") != "1":
     from . import analytics
     app.include_router(analytics.router)
@@ -507,7 +508,7 @@ async def check_origin(request: Request, call_next):
                 status_code=413,
                 content={"code": "content_too_large", "message": "저장할 내용이 너무 커요. 사진을 줄인 뒤 다시 시도해 주세요."},
             )
-    return await call_next(request)
+    return await search_metrics.measure(request, call_next)
 
 
 def set_session_cookie(response: Response, token: str) -> None:
@@ -1339,6 +1340,7 @@ def lostfound_browse(payload: LostFoundBrowseRequest) -> dict:
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_SEARCH_TTL)
     if cached is not None:
+        search_metrics.count("result_cache")
         return cached
     try:
         period_options = _browse_period_options(payload)
@@ -1561,6 +1563,10 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
         ):
             cached = None
     previous = None
+    if cached is not None:
+        search_metrics.count("result_cache")
+    if payload.retryPhotos:
+        search_metrics.count("retry_round")
     reusable = payload.searchMode == "ai" or payload.periodSearch
     saved_job = _read_browse_job(payload.previousJobId) if hosted and reusable else None
     with _browse_jobs_lock:
@@ -1726,6 +1732,7 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_SEARCH_TTL)
     if cached is not None:
+        search_metrics.count("result_cache")
         return _reference_registration_text({**cached, "query": payload.keyword}, payload)
     try:
         if payload.periodSearch:
