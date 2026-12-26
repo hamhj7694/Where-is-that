@@ -248,8 +248,19 @@ def run():
                       }
                       document.addEventListener('submit',()=>{window.m={};t=performance.now();requestAnimationFrame(frame)},{once:true,capture:true})
                     }""")
-                    field.press("Enter")
                     lost = mode.startswith("lost")
+                    if lost:
+                        with page.expect_response(
+                            origin + "/api/lostfound/search"
+                        ) as event:
+                            field.press("Enter")
+                        payload = event.value.json()
+                        for key in ("items", "contextItems", "photoItems"):
+                            assert row(0)["id"] in {
+                                item["id"] for item in payload[key]
+                            }, ("Expected fixture missing from the API", key)
+                    else:
+                        field.press("Enter")
                     page.wait_for_function(
                         "m=>window.m?.[m]",
                         arg="allPhotos" if lost else "hit_direct",
@@ -273,6 +284,7 @@ def run():
                         apiCalls=sum(calls.values()),
                     )
                     if lost:
+                        report["collected"] = len(payload["items"])
                         coverage = page.locator(
                             ".lost-photo-coverage"
                         ).first.inner_text()
@@ -319,9 +331,15 @@ def run():
                         first_five = paths(grid)[:5]
                         assert len(set(first_five)) == 5
                         report["topFiveRank"] = next(
-                            i + 1
-                            for i, path in enumerate(first_five)
-                            if "F0000000000000000" in path
+                            (
+                                i + 1
+                                for i, path in enumerate(first_five)
+                                if "F0000000000000000" in path
+                            ),
+                            None,
+                        )
+                        assert report["topFiveRank"], (
+                            "Expected preview fell out of the expanded top five"
                         )
                         grid.first.click()
                         page.wait_for_url("**/lost-found/item/**")
@@ -330,7 +348,9 @@ def run():
                         assert first_five == paths(grid)[:5], (
                             "Candidate order changed on return"
                         )
-                        grid.first.get_by_text("읽음", exact=True).first.wait_for(state="attached")
+                        grid.first.get_by_text("읽음", exact=True).first.wait_for(
+                            state="attached"
+                        )
                         assert calls["/api/lostfound/search"] == 1
                         report["detailReturn"] = True
                     else:
