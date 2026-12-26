@@ -7,8 +7,37 @@ type Run = {
   model: BrowserPhotoModel
   prompts: Map<string, Promise<Float32Array>>
   vectors: Map<string, Float32Array>
+  thumbnails: Map<string, Promise<Float32Array>>
 }
 const runs = new WeakMap<AbortSignal, Run>()
+
+// A public record ID (or even its URL) need not identify a unique picture.
+// Share only identical thumbnail bytes in this one search. Keep no image data.
+async function publicVector(run: Run, jpeg: Blob, deadline: AbortSignal) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await jpeg.arrayBuffer()))
+  deadline.throwIfAborted()
+  const key = String.fromCharCode(...hash)
+  const existing = run.thumbnails.get(key)
+  if (existing) {
+    try {
+      const vector = await existing
+      deadline.throwIfAborted()
+      return vector
+    } catch (error) {
+      deadline.throwIfAborted()
+      // The original batch may have timed out independently.
+      if (!(error instanceof DOMException && ['AbortError', 'TimeoutError'].includes(error.name))) throw error
+    }
+  }
+  const pending = run.model.image(jpeg, deadline)
+  run.thumbnails.set(key, pending)
+  try {
+    return await pending
+  } catch (error) {
+    if (run.thumbnails.get(key) === pending) run.thumbnails.delete(key)
+    throw error
+  }
+}
 
 export async function comparePublicPhotosToText(
   query: string, features: readonly string[], candidates: readonly { id: string; imageUrl: string }[],
@@ -20,7 +49,7 @@ export async function comparePublicPhotosToText(
   let run = runs.get(session)
   if (!run) {
     const model = new BrowserPhotoModel()
-    run = { model, prompts: new Map(), vectors: new Map() }
+    run = { model, prompts: new Map(), vectors: new Map(), thumbnails: new Map() }
     runs.set(session, run)
     session.addEventListener('abort', () => { model.close(); runs.delete(session) }, { once: true })
   }
@@ -58,7 +87,7 @@ export async function comparePublicPhotosToText(
           continue
         }
         try {
-          const vector = await model.image(publicJpegBlob(data), deadline)
+          const vector = await publicVector(run, publicJpegBlob(data), deadline)
           vectors.set(url, vector)
         } catch (error) {
           deadline.throwIfAborted()

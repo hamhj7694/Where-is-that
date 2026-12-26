@@ -11,12 +11,14 @@ import tempfile
 import threading
 import time
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
 
 import uvicorn
 from fastapi import Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 
 
@@ -117,9 +119,27 @@ def run():
     police_api.search_in_period = police_api.search_all = search
     police_api.browse_all = browse
 
+    # Unrelated synthetic swatches exercise distinct inputs without fetching public photos.
+    distinct = os.getenv("DISTINCT_PHOTOS") == "1"
+    fixtures = {}
+    if distinct:
+        for index in range(1, count):
+            image = Image.new("RGB", (192, 192), (164, 72, 50))
+            draw = ImageDraw.Draw(image)
+            for bit in range(9):
+                if index & (1 << bit):
+                    x, y = (bit % 3) * 64, (bit // 3) * 64
+                    draw.rectangle((x, y, x + 47, y + 47), fill=(231, 212, 119))
+            encoded = BytesIO()
+            image.save(encoded, "JPEG")
+            fixtures[index] = encoded.getvalue()
+
     def photo(url):
         time.sleep(0.025)
-        return (dist / "images" / picture(int(Path(url).stem))).read_bytes()
+        index = int(Path(url).stem)
+        if index in fixtures:
+            return fixtures[index]
+        return (dist / "images" / picture(index)).read_bytes()
 
     public_photo_api._download_public_bytes = photo
     calls = Counter()
@@ -183,10 +203,25 @@ def run():
                     locale="ko-KR",
                 )
 
+                context.add_init_script("""
+                    window.workerCounts = {image: 0, text: 0}
+                    const post = Worker.prototype.postMessage
+                    Worker.prototype.postMessage = function(message, ...options) {
+                      if (message?.kind === 'image' || message?.kind === 'text') {
+                        workerCounts[message.kind]++
+                      }
+                      return post.call(this, message, ...options)
+                    }
+                """)
+
                 def route(r):
                     if r.request.url.startswith(origin + "/"):
                         r.continue_()
                     elif r.request.url.startswith("https://www.lost112.go.kr/sample/"):
+                        index = int(Path(r.request.url).stem)
+                        if index in fixtures:
+                            r.fulfill(body=fixtures[index], content_type="image/jpeg")
+                            return
                         r.fulfill(
                             path=dist
                             / "images"
@@ -292,6 +327,8 @@ def run():
                         "apiCalls": sum(calls.values()),
                     }
                     if lost:
+                        report["inputs"] = "distinct" if distinct else "repeated"
+                        report["workerCalls"] = page.evaluate("window.workerCounts")
                         report["collected"] = len(payload["items"])
                         coverage = page.locator(
                             ".lost-photo-coverage"
@@ -313,6 +350,10 @@ def run():
                         ]
                         if mode == "lost":
                             assert report["thumbnailCalls"] == 1 + (count + 7) // 8
+                            assert report["workerCalls"] == {
+                                "text": 1,
+                                "image": count if distinct else 4,
+                            }, report
                         report["previewRank"] = {}
                         for channel in ["combined", "context", "image"]:
                             section = page.locator(f'[data-result-channel="{channel}"]')
