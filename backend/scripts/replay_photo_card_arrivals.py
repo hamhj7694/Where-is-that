@@ -21,7 +21,13 @@ args = parser.parse_args()
 port = args.port
 site = args.site.resolve()
 app = FastAPI()
-app.post("/api/ai/search/prepare-local")(ai_api.prepare_public_text)
+@app.post("/api/ai/search/prepare-local")
+def prepare(request: ai_api.PublicTextInput):
+    plan = ai_api.prepare_public_text(request)
+    # This replay provides its own controlled server score endpoint below.
+    plan.intent["publicClipAvailable"] = True
+    return plan
+
 app.post("/api/ai/search/rank-context-local")(ai_api.rank_public_context)
 
 @app.get("/api/auth/me")

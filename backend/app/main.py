@@ -1532,7 +1532,7 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
         with _browse_jobs_lock:
             _browse_jobs[job_id].update(status="error", error=error.message, finishedAt=time.time())
     except Exception:
-        logger.exception("direct browse job failed: job_id=%s", job_id)
+        logger.error("direct browse job failed")
         with _browse_jobs_lock:
             _browse_jobs[job_id].update(
                 status="error", error="검색 중 문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.", finishedAt=time.time()

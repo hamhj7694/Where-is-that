@@ -135,3 +135,18 @@ def test_prepare_reports_model_availability_without_inference(monkeypatch, avail
     monkeypatch.setattr(local_vision, "clip_available", lambda: available)
     plan = ai_api.prepare_public_text(ai_api.PublicTextInput(query="검은색 가죽 지갑"))
     assert plan.intent["publicClipAvailable"] is available
+
+
+@pytest.mark.parametrize(("status", "body"), [
+    (403, "sensitive-upstream-text"),
+    (200, "sensitive-upstream-text"),
+    (200, "<r><resultCode>01</resultCode><resultMsg>sensitive-upstream-text</resultMsg></r>"),
+])
+def test_upstream_response_text_is_never_echoed(monkeypatch, caplog, status, body):
+    from app import police_api
+
+    monkeypatch.setattr(police_api._http_client, "get", lambda *a, **k: httpx.Response(status, text=body))
+    with pytest.raises(police_api.PoliceError) as error:
+        police_api._request("/sample", {})
+    assert error.value.code == "lostfound_upstream"
+    assert "sensitive-upstream-text" not in str(error.value) + caplog.text
