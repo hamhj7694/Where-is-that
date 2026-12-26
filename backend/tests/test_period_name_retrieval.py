@@ -218,3 +218,36 @@ def test_direct_compares_entire_photo_backlog_after_collection_finishes(monkeypa
     assert totals == [60, 120, 147]
     assert prior["visualAvailable"] == len(set(calls)) == len(calls) == 147
     assert prior["visualScores"]["item-146"] == 95
+
+
+@pytest.mark.parametrize("query,target", [
+    ("가방이 아니라 남색 우산", "우산"),
+    ("검은 가방 말고 파란 우산", "우산"),
+    ("우산 말고 빨간 지갑", "지갑"),
+    ("지갑은 아니고 검정 가방", "가방"),
+    ("우산을 넣어 둔 가방", "가방"),
+    ("가방에 넣어 놓은 검은 지갑", "지갑"),
+    ("노트북이 들어가는 배낭", "배낭"),
+    ("어제 서울역에서 가방이 아닌 우산을 잃어버렸어요", "우산"),
+])
+def test_local_corrections_keep_only_the_actual_item(query, target):
+    filters = {"region": "서울", "fromDate": "2026-12-01", "category": "기타"}
+    plan = ai_api.prepare_public_text(ai_api.PublicTextInput(query=query, filters=filters))
+    assert plan.originalQuery == query
+    assert plan.intent["explicitFilters"] == filters
+    assert plan.intent["primaryItems"] == [target]
+    assert search_intent.approved_public_terms(query) == [target]
+    assert plan.channels["image"].query == plan.channels["context"].query == plan.intent["itemQuery"]
+    if "어제" in query:
+        assert {"time", "context"} <= {clue["role"] for clue in plan.intent["clues"]}
+    if "검은 가방" in query:
+        assert "검은" not in plan.intent["itemQuery"]
+
+
+@pytest.mark.parametrize("query", [
+    "가방 말고 선물 받은 거", "가방 말고도 지갑", "지갑이 아닌 것 같아요. 우산도 잃어버렸어요",
+    "가방과 우산", "검은색이 아니라 남색 우산", "가방에 넣어 놓은 것 같아요",
+    "파랑인지 검정인지 모르는 지갑", "지갑이 아닌 것 같은 우산", "우산 말고 가방에 넣은 것",
+])
+def test_uncertain_or_incomplete_correction_is_not_a_filter(query):
+    assert search_intent.focused_item_query(query) == query

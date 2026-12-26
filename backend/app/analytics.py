@@ -170,4 +170,7 @@ def dashboard(request: Request) -> Response:
 def data(request: Request) -> Response:
     if not _authorized(request):
         return _denied()
-    return JSONResponse(_summary(), headers=PRIVATE)
+    summary = _summary()
+    if not _authorized(request):
+        return _denied()
+    return JSONResponse(summary, headers=PRIVATE)

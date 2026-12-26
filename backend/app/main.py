@@ -966,10 +966,10 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
         any(c.role == "uncertain" for c in clues) and any(c.role == "target" for c in clues))
     version = "v20" if changed else "v19"
     original = payload.originalQuery or payload.keyword
-    if payload.periodSearch and search_intent.focused_item_query(original) != original:
-        version = "v21"
     if any(c.role == "target" or c.visual == "gold" for c in clues):
         version = "v22"
+    if payload.periodSearch and search_intent.focused_item_query(original) != original:
+        version = "v23"
     return f"search:{version}:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
