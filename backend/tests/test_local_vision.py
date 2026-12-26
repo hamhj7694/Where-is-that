@@ -120,6 +120,7 @@ def test_crop_target_without_labels_returns_original():
 
 
 def test_crop_target_keeps_only_detected_bounding_box(monkeypatch):
+    monkeypatch.setattr(local_vision, "yoloe_available", lambda: True)
     # 지갑 + 열쇠 2개가 함께 찍힌 사진이면 지갑 박스만 남긴다.
     detections = [
         ("wallet", 0.9, [10, 10, 100, 100]),
@@ -135,6 +136,7 @@ def test_crop_target_keeps_only_detected_bounding_box(monkeypatch):
 
 
 def test_crop_target_falls_back_when_detector_fails(monkeypatch):
+    monkeypatch.setattr(local_vision, "yoloe_available", lambda: True)
     class BrokenModel:
         def set_classes(self, _labels):
             raise RuntimeError("detector unavailable")
@@ -146,6 +148,7 @@ def test_crop_target_falls_back_when_detector_fails(monkeypatch):
 
 
 def test_single_object_photo_is_not_cropped(monkeypatch):
+    monkeypatch.setattr(local_vision, "yoloe_available", lambda: True)
     # 객체가 하나뿐이면 호출은 했더라도 원본을 그대로 쓴다.
     detections = [("wallet", 0.9, [10, 10, 100, 100])]
     monkeypatch.setattr(local_vision, "_yoloe_model", lambda: _fake_model(detections))
@@ -155,6 +158,7 @@ def test_single_object_photo_is_not_cropped(monkeypatch):
 
 
 def test_two_object_types_trigger_crop(monkeypatch):
+    monkeypatch.setattr(local_vision, "yoloe_available", lambda: True)
     detections = [
         ("wallet", 0.9, [10, 10, 100, 100]),
         ("key", 0.8, [120, 120, 150, 150]),
@@ -165,6 +169,7 @@ def test_two_object_types_trigger_crop(monkeypatch):
 
 
 def test_single_object_type_does_not_trigger_crop(monkeypatch):
+    monkeypatch.setattr(local_vision, "yoloe_available", lambda: True)
     detections = [("wallet", 0.9, [10, 10, 100, 100])]
     monkeypatch.setattr(local_vision, "_yoloe_model", lambda: _fake_model(detections))
 
@@ -185,6 +190,7 @@ def test_scope_candidates_only_keeps_category_matches():
 
 
 def test_text_similarity_uses_english_prompts_and_crops(monkeypatch):
+    monkeypatch.setattr(local_vision, "clip_available", lambda: True)
     prompts = []
 
     def fake_embed_text(prompt):
@@ -246,6 +252,7 @@ def test_official_color_labels_map_to_standard_words():
 
 
 def test_requested_color_caps_generic_object_score(monkeypatch):
+    monkeypatch.setattr(local_vision, "clip_available", lambda: True)
     """파란 카드에 '하얀 카드'라고 하면 카드 종류 점수만으로 1등급이 되지 않는다."""
     monkeypatch.setattr(local_vision, "yoloe_available", lambda: False)
     monkeypatch.setattr(local_vision, "embed_image", lambda _image: (1.0, 0.0))
@@ -277,6 +284,7 @@ def test_local_status_reports_crop_without_exposing_keys(monkeypatch):
 
 
 def test_vlm_multi_forces_crop_for_single_detection(monkeypatch):
+    monkeypatch.setattr(local_vision, "yoloe_available", lambda: True)
     # YOLOE는 지갑 하나만 봤지만 VLM이 객체 종류 2가지라고 판정하면 자른다.
     monkeypatch.setattr(
         local_vision, "_yoloe_model",
@@ -291,6 +299,7 @@ def test_vlm_multi_forces_crop_for_single_detection(monkeypatch):
 
 
 def test_vlm_false_does_not_override_yolo_multi(monkeypatch):
+    monkeypatch.setattr(local_vision, "yoloe_available", lambda: True)
     # VLM이 단일 객체라고 해도 YOLOE가 여러 객체를 보면 크롭을 유지한다(OR 조건).
     detections = [
         ("wallet", 0.9, [10, 10, 100, 100]),
