@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { firstRenderedResult } from './loading-exit'
+import { bottomRevealTop, firstRenderedResult } from './loading-exit'
 
 function card(ancestors: string[] = [], visible = true) {
   return {
@@ -28,4 +28,10 @@ it('allows direct search to fold on regular results while keeping automatic scro
   const surface = results(regular)
   expect(firstRenderedResult(surface, { includeReview: false })).toBeUndefined()
   expect(firstRenderedResult(surface, { includeReview: 'preview', includePassive: true })).toBe(regular)
+})
+
+it('keeps a partially visible card stable as the summary and its margin disappear', () => {
+  expect(bottomRevealTop(84, 96 + 12, 575)).toBe(108)
+  expect(bottomRevealTop(126, 104 + 12, 529)).toBe(126)
+  expect(bottomRevealTop(50, 200, 70)).toBe(70)
 })

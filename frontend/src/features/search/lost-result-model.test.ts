@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Candidate } from './catalog-model'
 import type { FoundItem, SearchEvidence } from './lostfound-api'
-import { assessLostMixedPhoto, assessLostTextPhoto, lostRegistryVisualEvidence, referenceDescriptionScores, referenceRegistryMatches, combinedLostScore, filterCandidateRecords, hasConflictingLostTarget, hasLostPhotoEvidence, prioritizeLostShapePhotos, isLostReferenceResultPath, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
+import { assessLostMixedPhoto, assessLostTextPhoto, lostRegistryVisualEvidence, referenceDescriptionScores, referenceRegistryMatches, combinedLostScore, filterCandidateRecords, hasConflictingLostTarget, hasLostPhotoEvidence, preferCorroboratedMixedMatches, prioritizeLostShapePhotos, isLostReferenceResultPath, isValidLostResultDate, LOST_RESULT_CHANNELS, lostResultChannelState, lostResultFilterLabel, readLostResultFilters, resolveAiDateFilters, resolveAiRegionFilter, sortByRankTier, validateLostResultDates, type LostResultState } from './lost-result-model'
 import { hasLostTextEvidence, lostTextEvidenceTerms } from './ai-match-model'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
 
@@ -385,4 +385,26 @@ it('uses a shared object only when separate reference neighbors agree and one ha
   expect(referenceDescriptionScores(rows, neighbors.map(row => ({ ...row, referenceSupport: undefined })), '').size).toBe(0)
   expect(referenceDescriptionScores([a, { ...b, imageUrl: a.imageUrl }], neighbors, '').size).toBe(0)
   expect(referenceDescriptionScores([a, { ...b, name: '다른 지갑' }], neighbors, '').size).toBe(0)
+})
+
+describe('글과 사진이 함께 있는 추천 결과', () => {
+  const missing = candidate('registration', { image: null, photoStatus: 'no_photo' })
+  const photo = candidate('corroborated')
+  const items = [missing, candidate('other'), photo]
+  function ordered({ tier = 3, text = 100, similarity = 97.2, sameGroup = true } = {}) {
+    return preferCorroboratedMixedMatches(items,
+      new Map([[missing.id, 100], [photo.id, text]]), new Map([[photo.id, similarity]]),
+      new Map([[missing.id, 3], [photo.id, tier]]), item => sameGroup ? 'same' : item.id)
+  }
+  it('설명 점수와 근거가 같을 때 강한 사진 일치를 앞세우고 다른 후보의 자리는 보존한다', () => {
+    expect(ordered()).toEqual([photo, items[1], missing])
+    expect(ordered({ text: 98 })).toEqual(items)
+    expect(ordered({ sameGroup: false })).toEqual(items)
+  })
+  it('근거 부족, 모순, 약한 사진, 비교 대기에는 가점을 주지 않는다', () => {
+    expect(ordered({ tier: 2 })).toEqual(items)
+    expect(ordered({ tier: -1 })).toEqual(items)
+    expect(ordered({ similarity: 64 })).toEqual(items)
+    expect(ordered({ similarity: 0 })).toEqual(items)
+  })
 })

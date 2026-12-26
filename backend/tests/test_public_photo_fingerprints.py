@@ -48,3 +48,35 @@ def test_public_photo_fingerprints_compare_pixels_and_keep_other_records(monkeyp
     assert result[base + "/first.png"] != result[base + "/different.png"]
     assert set(result) == {base + path for path in images}
     assert called == ["minwon24.police.go.kr"] * 4
+
+
+def test_browser_thumbnails_share_only_successful_same_size_downloads(monkeypatch):
+    from collections import OrderedDict
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+
+    now = [100.]
+    calls = []
+    monkeypatch.setattr(public_photo_api, "monotonic", lambda: now[0])
+    monkeypatch.setattr(public_photo_api, "_recent_thumbnails", OrderedDict())
+    monkeypatch.setattr(public_photo_api.config, "VISUAL_MATCH_THUMBNAIL_SIDE", 512)
+    monkeypatch.setattr(public_photo_api.config, "VISUAL_MATCH_THUMBNAIL_QUALITY", 70)
+
+    def download(url):
+        calls.append(url)
+        time.sleep(.01)
+        return png("blue") if len(calls) > 1 else b"broken"
+
+    monkeypatch.setattr(public_photo_api, "_download_public_bytes", download)
+    url = "https://www.lost112.go.kr/test/public-shared.jpg"
+    read = public_photo_api.read_public_thumbnail
+    assert read(url) == (None, "decode")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        photos = list(pool.map(read, [url] * 4))
+    assert len(set(photos)) == 1 and photos[0][0] and len(calls) == 2
+    assert public_photo_api.recent_public_thumbnail(url) is None
+    assert read(url, side=512, quality=70)[0]
+    assert len(calls) == 3
+    assert read(url) == photos[0] and len(calls) == 3
+    now[0] += 301
+    assert read(url)[0] and len(calls) == 4

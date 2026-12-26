@@ -1,3 +1,4 @@
+import { searchHeaders } from '../feedback/search-metrics'
 import { publicRequestCredentials } from './public-request'
 import type { PhotoFailure } from './ai-search-api'
 
@@ -10,7 +11,7 @@ export function publicJpegBlob(dataUrl: string) {
 
 export async function loadPublicThumbnails(urls: string[], signal: AbortSignal) {
   const response = await fetch('/api/lostfound/photos/local-thumbnails', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: publicRequestCredentials,
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...searchHeaders() }, credentials: publicRequestCredentials,
     cache: 'no-store', redirect: 'error', signal, body: JSON.stringify({ urls }),
   })
   if (!response.ok) throw new Error('공개 사진을 불러오지 못했어요.')

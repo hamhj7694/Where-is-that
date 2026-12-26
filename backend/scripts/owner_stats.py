@@ -211,6 +211,9 @@ class ViewerRequest(BaseHTTPRequestHandler):
                 report = s.reports.read()
             except (OSError, ValueError, RuntimeError):
                 return self.reply(503)
+            # A slow refresh may outlive the session that requested it.
+            if not self.trusted() or not self.signed():
+                return self.reply(404)
             return self.reply(200, report, "application/json")
         self.reply(404)
 
@@ -221,6 +224,7 @@ class ViewerRequest(BaseHTTPRequestHandler):
         if not (self.trusted() and self.signed() and self.headers.get("Origin") == self.server.origin
                 and self.path == PANEL + "/logout"):
             return self.reply(404)
+        self.server.approved = False
         self.server.deadline = 0
         self.reply(204, **{"Set-Cookie": self.server.cookie + "=; HttpOnly; SameSite=Strict; Path=/owner; Max-Age=0"})
 

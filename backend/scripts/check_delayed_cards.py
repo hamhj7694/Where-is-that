@@ -1,0 +1,235 @@
+"""Exercise delayed arrivals and the inbox without access to upstream services."""
+
+import os
+import socket
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
+from subprocess import Popen
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+from playwright.sync_api import sync_playwright
+
+
+def check(page, origin):
+    page.route(
+        "**/*",
+        lambda route: (
+            route.continue_()
+            if route.request.url.startswith(origin + "/")
+            else route.abort()
+        ),
+    )
+    page.goto(origin + "/lost-found")
+    field = page.locator("#search-query")
+    field.fill("검정 가죽 지갑")
+    field.press("Enter")
+    section = page.locator('[data-result-channel="combined"]')
+    cards = section.locator(".lost-result-grid a.found-card")
+    first = cards.first
+    first.wait_for()
+    page.locator(".mot-scene--summary").wait_for()
+    # Let the initial automatic scroll settle before measuring the reading position.
+    page.wait_for_timeout(1800)
+    assert cards.count() == 1
+    before = first.bounding_box()
+    assert before["y"] + before["height"] <= page.viewport_size["height"] + 1
+    first.focus()
+    link = first.get_attribute("href")
+    trigger = section.locator(".search-candidate-inbox__trigger")
+    trigger.wait_for(timeout=20000)
+    page.locator(".mot-loading-frame").wait_for(state="detached")
+    assert cards.count() == 1 and link == first.get_attribute("href")
+    delta = first.bounding_box()["y"] - before["y"]
+    assert abs(delta) <= 1, f"First card moved by {delta}px"
+    assert trigger.get_attribute("aria-label") == "새 후보 5건 · 추천 후보"
+    trigger.click()
+    page.keyboard.press("Escape")
+    page.locator("dialog[open]").wait_for(state="detached")
+    assert trigger.evaluate("button => button === document.activeElement")
+    trigger.click()
+    inbox = page.locator("dialog[open] .search-candidate-inbox__item a.found-card")
+    inbox.first.wait_for()
+    new_links = inbox.evaluate_all("cards => cards.map(card => card.pathname)")
+    assert len(set(new_links)) == len(new_links) == 5
+    assert urlsplit(link).path not in new_links, new_links
+    page.locator("dialog[open] .search-candidate-inbox__apply").click()
+    cards.nth(3).wait_for()
+    assert cards.count() == 4
+    print(
+        f"{page.viewport_size['width']}px, 5 arrivals, 4 previews after apply, drift {delta}px",
+        flush=True,
+    )
+
+
+def check_progress(page, origin):
+    """Control response order, including a late page and one retryable failure."""
+    held = []
+    searches = []
+
+    def hold(route):
+        held.append(route)
+
+    # Include a permanent failure alongside the retryable one at the CI width.
+    oversized = page.viewport_size["width"] == 390
+
+    def release_one(fail=False):
+        route = held.pop(0)
+        ids = [row["id"] for row in route.request.post_data_json["candidates"]]
+        failures = {ids[0]: "download"} if fail else {}
+        if fail and oversized:
+            failures[ids[1]] = "size"
+        route.fulfill(
+            json={
+                "source": "vision-model",
+                "results": [
+                    {"id": key, "basis": "photo", "imageSimilarity": 88}
+                    for key in ids
+                    if key not in failures
+                ],
+                "failures": failures,
+            }
+        )
+        return ids
+
+    def wait_for_held(count):
+        deadline = time.monotonic() + 10
+        while len(held) < count and time.monotonic() < deadline:
+            page.wait_for_timeout(50)
+        assert len(held) == count, (
+            len(held),
+            count,
+            page.locator("body").inner_text()[:500],
+        )
+
+    page.route(
+        "**/*",
+        lambda route: (
+            route.continue_()
+            if route.request.url.startswith(origin + "/")
+            else route.abort()
+        ),
+    )
+    page.route("**/api/auth/me", hold)
+    page.route("**/api/ai/vision/match-public-local", hold)
+    page.on(
+        "request",
+        lambda req: (
+            searches.append(1) if req.url.endswith("/api/lostfound/search") else None
+        ),
+    )
+    page.goto(origin + "/lost-found")
+    field = page.locator("#search-query")
+    field.wait_for()
+    wait_for_held(1)
+    assert field.is_disabled() and "준비" in field.get_attribute("placeholder")
+    held.pop().continue_()
+    field.fill("검정 가죽 지갑")
+    field.press("Enter")
+    wait_for_held(1)
+    coverage = page.locator(".lost-photo-coverage").first
+    coverage.filter(has_text="사진 6장").wait_for(timeout=20000)
+    summary = page.locator(".mot-summary__count")
+    summary.filter(has_text="0 / 6장").wait_for(timeout=4000)
+    assert summary.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    page.get_by_role("button", name="추가 검색 중").click()
+    progress = (
+        page.locator(".mot-progress__row").filter(has_text="공개 사진 비교").first
+    )
+    assert (
+        "진행 중 1장" in progress.inner_text() and "대기 5장" in progress.inner_text()
+    )
+    first = release_one()
+    assert len(first) == 1
+    wait_for_held(1)
+    coverage.filter(has_text="비교 완료 1장").wait_for()
+    page.get_by_role("button", name="대기 중단").click()
+    resume = page.get_by_role("button", name="수집한 사진 이어서 비교")
+    resume.wait_for()
+    held.pop().abort()
+    resume.click()
+    wait_for_held(1)
+    summary.filter(has_text="1 / 6장").wait_for(timeout=5000)
+    remaining = release_one(fail=True)
+    assert len(set(first + remaining)) == 6 and len(remaining) == 5
+    done = 5 - int(oversized)
+    failed = 1 + int(oversized)
+    coverage.filter(
+        has_text=f"비교 완료 {done}장 · 미완료 0장 · 확인 실패 {failed}장"
+    ).wait_for()
+    drawer = page.locator("details.lost-photo-review").filter(
+        has_text="사진을 비교하지 못한 기록"
+    )
+    drawer.locator("summary").click()
+    drawer.get_by_text("다운로드 실패 · 등록 설명 기준").first.wait_for()
+    if oversized:
+        drawer.get_by_text("용량 초과 · 등록 설명 기준").first.wait_for()
+    drawer.locator("summary").click()
+    page.get_by_role("button", name="사진만 다시 비교").click()
+    wait_for_held(1)
+    coverage.filter(
+        has_text=f"비교 완료 {done}장 · 미완료 1장 · 확인 실패 {failed - 1}장"
+    ).wait_for()
+    assert release_one() == remaining[:1]
+    coverage.filter(
+        has_text=f"비교 완료 {done + 1}장 · 미완료 0장 · 확인 실패 {failed - 1}장"
+    ).wait_for()
+    assert page.get_by_role("button", name="사진만 다시 비교").count() == 0
+    if oversized:
+        page.locator("summary").filter(has_text="이유 보기").click()
+        page.get_by_text("용량이 큰 공개 사진은", exact=False).wait_for()
+    assert len(searches) == 2, "Unexpected duplicate list request"
+    assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
+    print(
+        f"{page.viewport_size['width']}px, 1→6 photos, resumed 5, retried 1, completed {done + 1}, oversized {failed - 1}",
+        flush=True,
+    )
+
+
+def main():
+    project = Path(__file__).resolve().parents[2]
+    with closing(socket.socket()) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = str(sock.getsockname()[1])
+    origin = "http://127.0.0.1:" + port
+    server = Popen(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("replay_photo_card_arrivals.py")),
+            "--port",
+            port,
+            "--site",
+            str(project / "frontend/dist-release"),
+        ],
+        env={**os.environ, "PYTHON_DOTENV_DISABLED": "1"},
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                with urlopen(origin + "/", timeout=1):
+                    break
+            except OSError:
+                if time.monotonic() > deadline or server.poll() is not None:
+                    raise
+                time.sleep(0.1)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+            for width in map(int, os.getenv("WIDTHS", "1440,390,360").split(",")):
+                page = browser.new_page(viewport={"width": width, "height": 800})
+                page.set_default_timeout(10000)
+                check_progress(page, origin)
+                page.close()
+                page = browser.new_page(viewport={"width": width, "height": 800})
+                check(page, origin)
+                page.close()
+            browser.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

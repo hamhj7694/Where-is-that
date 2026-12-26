@@ -356,6 +356,8 @@ class BrowseJobStart(BaseModel):
 
     jobId: str
     status: str = "pending"
+    result: LostFoundBrowseResponse | None = None
+    visualTotal: int = 0
 
 
 class BrowseJobStatus(BaseModel):

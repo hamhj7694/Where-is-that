@@ -1,3 +1,4 @@
+import { beginSearch } from '../feedback/search-metrics'
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react'
 import { ImagePlus, Search, X } from 'lucide-react'
 import { assertImageReadable, canSubmitWithEnter, clipboardImageFiles, getReferencePhotos, getReferencePhotoViews, MAX_LOST_REFERENCE_PHOTOS, snapshotSearchDraft, REFERENCE_PHOTO_VIEWS, type ReferencePhotoView, type SearchDraft } from './model'
@@ -89,14 +90,19 @@ export default function LostSearchComposer({ draft, error, textareaRef, onDraft,
       return
     }
     const controller = new AbortController()
+    const measurement = beginSearch(usePhotos ? (selected.query ? 'mixed' : 'photo') : 'text')
     preparation.current = controller
     setAiBusy(true)
     try {
       if (usePhotos) await verifyLostReferenceDevice(controller.signal)
       const aiPlan = selected.query ? await prepareAiSearch('lost', selected.query, [], {}, controller.signal).catch(() => undefined) : undefined
       // Comparing public records is independent of the optional query interpretation.
-      if (!controller.signal.aborted) onSubmit({ ...selected, aiPlan }, true)
+      if (!controller.signal.aborted) {
+        measurement?.('ready')
+        onSubmit({ ...selected, aiPlan }, true)
+      } else measurement?.('stopped')
     } catch (cause) {
+      measurement?.(controller.signal.aborted ? 'stopped' : 'error')
       if (!controller.signal.aborted) onError(cause instanceof Error ? cause.message : '사진 비교를 시작하지 못했어요.')
     } finally {
       if (preparation.current === controller) {
@@ -111,7 +117,7 @@ export default function LostSearchComposer({ draft, error, textareaRef, onDraft,
     void submitSearch()
   }}
     onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = ready ? 'copy' : 'none' }} onDrop={event => { event.preventDefault(); if (ready && event.dataTransfer.files.length) openEditor(photos.length, Array.from(event.dataTransfer.files)) }}>
-    <div className="composer__body"><label htmlFor="search-query">{copy.lost.inputLabel}</label><textarea ref={textareaRef} id="search-query" value={draft.query} disabled={!ready} placeholder={copy.lost.placeholder} rows={3} maxLength={300} spellCheck={false} autoComplete="off" aria-invalid={!!error} aria-describedby={error ? 'search-error' : undefined}
+    <div className="composer__body"><label htmlFor="search-query">{copy.lost.inputLabel}</label><textarea ref={textareaRef} id="search-query" value={draft.query} disabled={!ready} placeholder={ready ? copy.lost.placeholder : '검색을 준비하고 있어요. 잠시만 기다려 주세요.'} rows={3} maxLength={300} spellCheck={false} autoComplete="off" aria-invalid={!!error} aria-describedby={error ? 'search-error' : undefined}
       onChange={event => { cancelPreparation(); onDraft({ query: event.target.value.slice(0, 300), aiPlan: undefined }) }} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
       onPaste={event => void pasteImages(event)}
       onKeyDown={event => { if (canSubmitWithEnter({ key: event.key, shiftKey: event.shiftKey, isComposing: composing.current || event.nativeEvent.isComposing, keyCode: event.nativeEvent.keyCode })) { event.preventDefault(); if (!editorOpen) form.current?.requestSubmit() } }} />
@@ -119,7 +125,7 @@ export default function LostSearchComposer({ draft, error, textareaRef, onDraft,
       {!!photos.length && canUseLocalPhotoDevice() && <LostReferenceNameReview key={attachmentKey} photos={photos}
         disabled={aiBusy || editorOpen} onConfirm={applyReferenceName} />}
     </div><div className="composer__toolbar"><button ref={trigger} type="button" className="attachment-button" aria-haspopup="dialog" disabled={!ready} onClick={() => openEditor()}><ImagePlus aria-hidden="true" /><span>{photos.length ? '참고 사진 편집' : photoSearch ? '참고 사진 추가' : '참고 사진 미리 보기'}</span></button>
-      <span className="keyboard-hint" aria-hidden="true">줄바꿈 <kbd>Shift</kbd> <kbd>↵</kbd> · 이미지 붙여넣기</span>{secondaryAction}<button type="submit" className="button button--primary search-button" disabled={!ready || aiBusy}><Search aria-hidden="true" /><span>{aiBusy ? '검색 중…' : photoSearch && photos.length ? (draft.query.trim() ? '글과 사진으로 찾기' : '사진으로 찾기') : submitLabel ?? copy.lost.action}</span></button></div>
+      <span className="keyboard-hint" aria-hidden="true">줄바꿈 <kbd>Shift</kbd> <kbd>↵</kbd> · 이미지 붙여넣기</span>{secondaryAction}<button type="submit" className="button button--primary search-button" disabled={!ready || aiBusy}><Search aria-hidden="true" /><span role="status">{!ready ? '검색 준비 중…' : aiBusy ? '검색 중…' : photoSearch && photos.length ? (draft.query.trim() ? '글과 사진으로 찾기' : '사진으로 찾기') : submitLabel ?? copy.lost.action}</span></button></div>
     {!!photos.length && <p className="field__help">{photoSearch ? '검색하면 선택한 사진을 이 기기에서만 비교해요. 사진은 검색 기록에 저장하지 않아요.' : '참고 사진은 미리 보기예요. 검색은 글로 해요.'}</p>}
   </form>{editor && <LostReferenceDialog key={attachmentKey} open={editorOpen} photos={photos} views={views} selected={editor.selected} dropped={editor.dropped} guideOpen={guideOpen} onGuideToggle={setGuideOpen} onClose={closeEditor} onConfirm={commit} />}</>
 }

@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from . import ai_api, ai_pipeline, config, db, description_reranker, geo, image_similarity, kakao, local_vision, name_terms, police_api
 from . import lostfound_codes, public_discovery, public_knowledge_api, public_photo_api, recovery, search_intent, search_period, security, valuables_store
-from . import bug_reports, traffic
+from . import bug_reports, search_metrics, traffic
 from .schemas import (
     ACCOUNT_DELETE_CONFIRMATION,
     BrowseJobStart,
@@ -435,10 +435,11 @@ app.add_middleware(
     allow_origins=config.ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Geugeo-Account-Id"],
+    allow_headers=["Content-Type", "X-Geugeo-Account-Id", "X-Search-Mode"],
 )
 app.include_router(ai_api.router)
 app.include_router(traffic.router)
+app.include_router(search_metrics.router)
 if os.environ.get("VERCEL") != "1":
     from . import analytics
     app.include_router(analytics.router)
@@ -507,7 +508,7 @@ async def check_origin(request: Request, call_next):
                 status_code=413,
                 content={"code": "content_too_large", "message": "저장할 내용이 너무 커요. 사진을 줄인 뒤 다시 시도해 주세요."},
             )
-    return await call_next(request)
+    return await search_metrics.measure(request, call_next)
 
 
 def set_session_cookie(response: Response, token: str) -> None:
@@ -966,10 +967,10 @@ def _lostfound_search_key(payload: LostFoundSearchRequest) -> str:
         any(c.role == "uncertain" for c in clues) and any(c.role == "target" for c in clues))
     version = "v20" if changed else "v19"
     original = payload.originalQuery or payload.keyword
-    if payload.periodSearch and search_intent.focused_item_query(original) != original:
-        version = "v21"
     if any(c.role == "target" or c.visual == "gold" for c in clues):
         version = "v22"
+    if payload.periodSearch and search_intent.focused_item_query(original) != original:
+        version = "v23"
     return f"search:{version}:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -1339,6 +1340,7 @@ def lostfound_browse(payload: LostFoundBrowseRequest) -> dict:
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_SEARCH_TTL)
     if cached is not None:
+        search_metrics.count("result_cache")
         return cached
     try:
         period_options = _browse_period_options(payload)
@@ -1532,7 +1534,7 @@ def _run_browse_job(job_id: str, payload: LostFoundBrowseRequest, previous: dict
         with _browse_jobs_lock:
             _browse_jobs[job_id].update(status="error", error=error.message, finishedAt=time.time())
     except Exception:
-        logger.exception("direct browse job failed: job_id=%s", job_id)
+        logger.error("direct browse job failed")
         with _browse_jobs_lock:
             _browse_jobs[job_id].update(
                 status="error", error="검색 중 문제가 생겼어요. 잠시 뒤 다시 시도해 주세요.", finishedAt=time.time()
@@ -1561,6 +1563,10 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
         ):
             cached = None
     previous = None
+    if cached is not None:
+        search_metrics.count("result_cache")
+    if payload.retryPhotos:
+        search_metrics.count("retry_round")
     reusable = payload.searchMode == "ai" or payload.periodSearch
     saved_job = _read_browse_job(payload.previousJobId) if hosted and reusable else None
     with _browse_jobs_lock:
@@ -1601,8 +1607,14 @@ def start_lostfound_browse_job(payload: LostFoundBrowseRequest) -> dict:
             _run_browse_job(job_id, payload, previous)
         with _browse_jobs_lock:
             finished = _browse_jobs.pop(job_id)
+        snapshot = _hosted_browse_snapshot(finished)
         with closing(db.connect()) as connection:
-            db.direct_browse_result_save(connection, job_id, _hosted_browse_snapshot(finished), BROWSE_JOB_TTL_SECONDS)
+            db.direct_browse_result_save(connection, job_id, snapshot, BROWSE_JOB_TTL_SECONDS)
+        # Only return the sanitized, schema-filtered public result. Keep the saved
+        # job for resume, pagination and the separate basic-to-AI ranking request.
+        if snapshot["status"] == "done":
+            return {"jobId": job_id, "status": "done", "result": snapshot["result"],
+                    "visualTotal": snapshot.get("visualTotal", 0)}
         return {"jobId": job_id, "status": finished["status"]}
     if cached is None:
         _browse_executor.submit(_run_browse_job, job_id, payload, previous)
@@ -1720,6 +1732,7 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
     with closing(db.connect()) as connection:
         cached = db.cache_get(connection, "lostfound", cache_key, config.LOSTFOUND_SEARCH_TTL)
     if cached is not None:
+        search_metrics.count("result_cache")
         return _reference_registration_text({**cached, "query": payload.keyword}, payload)
     try:
         if payload.periodSearch:

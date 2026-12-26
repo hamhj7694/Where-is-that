@@ -233,3 +233,17 @@ def test_github_request_contract_and_session_owner_change(client, monkeypatch):
     assert client.get(base + "/data").status_code == 200
     monkeypatch.setenv("GEUGEO_ADMIN_GITHUB_ID", "77")
     assert client.get(base + "/data").status_code == 404
+
+
+def test_refresh_requires_a_still_valid_owner_session(client, monkeypatch):
+    assert login(client, monkeypatch).status_code == 303
+
+    def expired_during_refresh():
+        with closing(db.connect()) as conn, conn:
+            conn.execute("UPDATE owner_logins SET expires_at = 1")
+        return {"members": 99}
+
+    monkeypatch.setattr(a, "_summary", expired_during_refresh)
+    denied = client.get(base + "/data")
+    assert denied.status_code == 404 and "members" not in denied.text
+    assert "no-store" in denied.headers["cache-control"]

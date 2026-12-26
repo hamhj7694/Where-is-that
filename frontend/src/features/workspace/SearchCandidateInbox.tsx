@@ -38,7 +38,7 @@ export function SearchCandidateInbox<T>({ title, addedItems, latestItems, unread
   return <>
     {hasChanges || open || applied
       ? <button type="button" className="search-candidate-inbox__trigger" aria-haspopup="dialog"
-        aria-expanded={open} onClick={event => { event.currentTarget.focus({ preventScroll: true }); selectTab(addedItems.length ? 'new' : 'latest'); setOpen(true) }}>{label}</button>
+        aria-label={label + ' · ' + title} aria-expanded={open} onClick={event => { event.currentTarget.focus({ preventScroll: true }); selectTab(addedItems.length ? 'new' : 'latest'); setOpen(true) }}>{label}</button>
       : <span className="search-candidate-inbox__slot" aria-hidden="true" />}
     <Modal open={open} title={title} focusKey={id} className="search-candidate-inbox" onClose={() => setOpen(false)}>
       <p className="search-candidate-inbox__intro">결과를 반영하면 이 목록의 새 후보와 최신 순위가 검색 화면에 표시돼요.</p>

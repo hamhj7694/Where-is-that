@@ -1,4 +1,5 @@
 import type { Candidate } from './catalog-model'
+import { reorderDescriptionSlots } from './description-rerank'
 import { foundCandidateId, REGIONS, type FoundItem, type SearchEvidence } from './lostfound-api'
 import type { AiSearchPlan, AiVisualMatchResult } from './ai-search-api'
 import visualTerms from './browser-visual-terms.json'
@@ -29,6 +30,24 @@ export function combinedLostScore(visual: number | undefined, context: number | 
 /** A weaker photo resemblance needs independent support from the public record. */
 export function hasLostPhotoEvidence(score: number, corroboratedByText: boolean): boolean {
   return Number.isFinite(score) && score >= (corroboratedByText ? 40 : 65)
+}
+
+// Mixed inputs use a weighted photo + text score. A perfect registration-only
+// score can otherwise beat the same description backed by a strong photo match.
+// Keep weaker, pending and conflicting photos in their original positions.
+export function preferCorroboratedMixedMatches(
+  items: Candidate[], registered: ReadonlyMap<string, number>, visual: ReadonlyMap<string, number>,
+  tiers: ReadonlyMap<string, number>, group: (item: Candidate) => string,
+) {
+  const support = new Map<string, number>()
+  for (const item of items) {
+    if (tiers.get(item.id) !== 3 || (registered.get(item.id) ?? 0) <= 0) continue
+    if (item.photoStatus === 'no_photo') support.set(item.id, 0)
+    else if (item.photoStatus === 'verified_photo' && hasLostPhotoEvidence(visual.get(item.id) ?? 0, false)) {
+      support.set(item.id, 1)
+    }
+  }
+  return reorderDescriptionSlots(items, support, item => JSON.stringify([registered.get(item.id), group(item)]))
 }
 
 const referenceObjectTerms = Object.entries(visualTerms._LABEL_MAP).filter(([name]) => name.length > 1)
