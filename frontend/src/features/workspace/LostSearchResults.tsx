@@ -793,7 +793,9 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     (contextTieScores.get(right.id) ?? 0) - (contextTieScores.get(left.id) ?? 0) : undefined
   const baselineContext = compareLostIntent(
     sortByRankTier(contextSourceBase, rankScores, NO_RANK_SCORES, textScores, referenceTieBreak), contextTiers)
-  const combinedCandidates = uniqueGalleryItems([...contextSourceBase, ...imageSourceBase.filter(item => visualScores.has(item.id))])
+  const combinedContext = mixedReferenceSearch
+    ? contextSourceBase.filter(item => !hasConflictingLostTarget(registeredEvidence.get(item.id))) : contextSourceBase
+  const combinedCandidates = uniqueGalleryItems([...combinedContext, ...imageSourceBase.filter(item => visualScores.has(item.id))])
   const combinedScores = new Map<string, number>()
   for (const item of combinedCandidates) {
     const visual = visualScores.get(item.id)
@@ -950,7 +952,7 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     return [which, ids.flatMap(itemId => {
       if (which === 'image' && !byId.has(itemId)) return []
       if (which !== 'image' && !byId.has(itemId)
-        && hasConflictingLostTarget(rawByCandidateId.get(itemId)?.searchEvidence)) return []
+        && hasConflictingLostTarget(registeredEvidence.get(itemId))) return []
       const item = byId.get(itemId) ?? cache.get(itemId)
       return item ? [item] : []
     })]
@@ -1401,13 +1403,16 @@ export default function LostSearchResults({ draft, channel, fromHistory, autoRan
     const tier = (which === 'combined' ? combinedTiers : which === 'context' ? contextTiers : imageTiers).get(item.id)
     const provisional = which === 'image' && provisionalIds.has(item.id)
     const needsReview = provisional || needsPhotoReview(item.id, which)
-    const detailUnconfirmed = registeredEvidence.get(item.id)?.some(clue => clue.role === 'uncertain' && clue.state !== 'supported')
+    const clues = registeredEvidence.get(item.id)
+    const differentColor = mixedReferenceSearch && clues?.some(clue => clue.role === 'color' && clue.state === 'contradicted')
+    const detailUnconfirmed = clues?.some(clue => clue.role === 'uncertain' && clue.state !== 'supported')
     const evidenceLabel = provisional ? '등록 단서 있음 · 사진 비교 전'
       : which === 'image' && useReference && excludedPhotoIds.has(item.id) ? '사진 유사 · 등록 설명과 차이'
+      : differentColor ? '등록 색상이 달라요'
       : needsReview ? '사진 유사 · 추가 확인 필요'
       : detailUnconfirmed ? '입력한 세부 단서 미확인'
       : tier === 3 ? (which === 'image' && textPhotoSearch ? '입력 단서 일치' : '등록 내용 일치')
-      : tier === -1 && textPhotoSearch ? '입력 조건과 일부 다름'
+      : tier === -1 && (textPhotoSearch || mixedReferenceSearch) ? '입력 조건과 일부 다름'
       : tier === 2 ? '핵심 단서 유사' : tier !== undefined ? '일부 단서 일치' : undefined
     const score = modelScores.get(item.id)
     const ranking = import.meta.env.DEV ? {

@@ -408,3 +408,46 @@ describe('글과 사진이 함께 있는 추천 결과', () => {
     expect(ordered({ similarity: 0 })).toEqual(items)
   })
 })
+
+it.each([
+  ['분홍색', '핑크(분홍)', '오렌지(주황)'],
+  ['주황색', '오렌지(주황)', '핑크(분홍)'],
+  ['까만', '블랙(검정)', '화이트(흰색)'],
+  ['흑색', '검은색', '흰색'],
+  ['백색', '흰색', '검정'],
+  ['붉은', '레드(빨강)', '블루(파랑)'],
+  ['푸른', '블루(파랑)', '레드(빨강)'],
+  ['핑크', '분홍색', '주황색'],
+])('keeps %s photo-less records and rejects a clearer photo with an explicitly different color', (query, same, other) => {
+  const read = lostRegistryVisualEvidence(query + ' 지갑')
+  const match = registeredPhotoCase('match', '지갑', same, '지갑')
+  const conflict = registeredPhotoCase('other', '지갑', other, '지갑')
+  const rows = [conflict, match]
+  expect(assessLostMixedPhoto({ imageSimilarity: 98, textSimilarity: 86 }, read(conflict))).toBe('excluded')
+  expect(referenceRegistryMatches(rows, referenceDescriptionScores(rows, [], '지갑'), read)).toEqual([match])
+  expect(read(match).some(clue => clue.state === 'supported')).toBe(true)
+})
+it('does not use a single color constraint for multiple colors or an unrelated place', () => {
+  for (const query of ['분홍색과 주황색 지갑', '분홍 또는 빨간 지갑', '주황동 가방', '회색동 가방']) {
+    expect(lostRegistryVisualEvidence(query)(registeredPhotoCase('a', '지갑', '흰색'))).toEqual([])
+  }
+})
+it('keeps a contradicted object from contributing to a mixed match, preserving ambiguous targets', () => {
+  const high = { imageSimilarity: 99, textSimilarity: 90 }
+  const wrong: SearchEvidence = { id: 'a', role: 'target', state: 'contradicted', basis: 'category' }
+  expect(assessLostMixedPhoto(high, [wrong])).toBe('excluded')
+  expect(assessLostMixedPhoto(high, [wrong, { ...wrong, id: 'b', state: 'supported' }])).toBeUndefined()
+  expect(assessLostMixedPhoto(high, [])).toBeUndefined()
+})
+
+it('requires the title and category to agree before treating an unannotated record as a different object', () => {
+  const read = lostRegistryVisualEvidence('검은색 가죽 지갑')
+  const bag = registeredPhotoCase('x', '검은색 가죽 가방', '검정', '가방 > 기타가방')
+  expect(hasConflictingLostTarget(read(bag))).toBe(true)
+  for (const ambiguous of [{ ...bag, category: '' }, { ...bag, name: '가방 속 지갑' },
+    { ...bag, notes: '지갑 포함' }, { ...bag, name: '미상' }]) {
+    expect(hasConflictingLostTarget(read(ambiguous))).toBe(false)
+  }
+  expect(hasConflictingLostTarget(lostRegistryVisualEvidence('가방 또는 지갑')(bag))).toBe(false)
+  expect(hasConflictingLostTarget(lostRegistryVisualEvidence('카드 지갑')(bag))).toBe(false)
+})

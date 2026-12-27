@@ -58,7 +58,14 @@ def run():
     def paths(cards):
         return cards.evaluate_all("cards => cards.map(card => card.pathname)")
 
+    rotation = int(os.getenv("ROTATE_REFERENCE", "0"))
+    twins = os.getenv("LOOKALIKES") == "1"
+    if rotation not in (0, 90, 180, 270):
+        raise SystemExit("ROTATE_REFERENCE must be 0, 90, 180 or 270")
+
     def picture(i):
+        if twins and i in (1, 2):
+            return "wallet.jpg"
         return ("wallet" if i == 0 else ("card", "bag", "coast")[i % 3]) + ".jpg"
 
     count = int(os.getenv("SAMPLE_SIZE", "16"))
@@ -70,6 +77,9 @@ def run():
         image_url = f"https://www.lost112.go.kr/sample/{i}.jpg" if i < count else None
         key = f"F{i:016}"
         name = ("검은색 가죽 지갑" if i == 0 or i == count else "지갑") + f" 예시{i:03}"
+        wrong_kind = mode == "lostnegative" or (twins and i == 2)
+        if wrong_kind:
+            name = f"검은색 가죽 가방 예시{i:03}"
         return {
             "id": f"police:{key}:1",
             "source": "police",
@@ -77,8 +87,8 @@ def run():
             "fdSn": "1",
             "name": name,
             "subject": name,
-            "category": "지갑 > 남성용 지갑",
-            "color": "검정" if i in (0, count) else "빨강",
+            "category": "가방 > 기타 가방" if wrong_kind else "지갑 > 남성용 지갑",
+            "color": "검정" if i in (0, count) or wrong_kind else "빨강",
             "imageUrl": image_url,
             "foundDate": "2026-12-18",
             "foundTime": "13",
@@ -94,7 +104,7 @@ def run():
         }
 
     def search(keyword, *args, **kwargs):
-        items = [row(i) for i in range(count + 1)]
+        items = [] if mode == "lostempty" else [row(i) for i in range(count + 1)]
         return {
             "items": items,
             "query": keyword,
@@ -258,11 +268,25 @@ def run():
                     page.wait_for_timeout(550)
                     if mode == "basic":
                         page.locator(".direct-search__modes label").last.click()
-                    if mode in ("lostphoto", "lostmixed"):
+                    if mode in ("lostphoto", "lostmixed", "lostnegative"):
                         page.locator(".attachment-button").click()
-                        page.locator("dialog input[type=file]").first.set_input_files(
-                            str(dist / "images/wallet.jpg")
-                        )
+                        upload = page.locator("dialog input[type=file]").first
+                        source = dist / "images/wallet.jpg"
+                        if rotation:
+                            encoded = BytesIO()
+                            with Image.open(source) as image:
+                                image.rotate(rotation, expand=True).save(
+                                    encoded, "JPEG"
+                                )
+                            upload.set_input_files(
+                                {
+                                    "name": "wallet.jpg",
+                                    "mimeType": "image/jpeg",
+                                    "buffer": encoded.getvalue(),
+                                }
+                            )
+                        else:
+                            upload.set_input_files(str(source))
                         page.get_by_role(
                             "button", name="참고 사진 사용", exact=True
                         ).click()
@@ -298,10 +322,41 @@ def run():
                         ) as event:
                             field.press("Enter")
                         payload = event.value.json()
+                        if mode == "lostempty":
+                            assert not payload["items"] and not payload["photoItems"]
+                            for channel in ("combined", "context", "image"):
+                                section = page.locator(
+                                    f'[data-result-channel="{channel}"]'
+                                )
+                                section.get_by_text(
+                                    "조건에 맞는 후보가 없어요", exact=True
+                                ).wait_for()
+                            page.locator(".mot-loading-frame").wait_for(
+                                state="detached"
+                            )
+                            print(
+                                f"{width}px, empty response, 3 empty channels",
+                                flush=True,
+                            )
+                            assert not page.locator(
+                                "a.found-card, a.context-card"
+                            ).count()
+                            assert (
+                                calls["/api/lostfound/search"] == 1
+                                and not calls["/api/lostfound/photos/local-thumbnails"]
+                            )
+                            assert not errors and not leaks
+                            page.close()
+                            continue
                         for key in ("items", "contextItems", "photoItems"):
-                            assert row(0)["id"] in {
-                                item["id"] for item in payload[key]
-                            }, ("Expected fixture missing from the API", key)
+                            if mode == "lostnegative":
+                                assert all(
+                                    "가방" in item["name"] for item in payload[key]
+                                )
+                            else:
+                                assert row(0)["id"] in {
+                                    item["id"] for item in payload[key]
+                                }, ("Expected fixture missing from the API", key)
                     else:
                         field.press("Enter")
                     page.wait_for_function(
@@ -311,6 +366,21 @@ def run():
                     )
                     page.wait_for_timeout(900)
                     times = page.evaluate("window.m")
+                    if mode == "lostnegative":
+                        section = page.locator('[data-result-channel="combined"]')
+                        images = page.locator('[data-result-channel="image"]')
+                        assert "조건에 맞는 후보가 없어요" in section.inner_text()
+                        assert not section.locator("a.found-card:visible").count()
+                        assert f"비교 완료 {count}장" in images.inner_text()
+                        assert "확인 실패 0장" in images.inner_text()
+                        assert "사진 유사 · 등록 설명과 차이" in images.inner_text()
+                        assert not errors and not leaks
+                        print(
+                            f"{width}px, no correct object in {count} photos, no combined recommendations, image disagreement labeled",
+                            flush=True,
+                        )
+                        page.close()
+                        continue
                     assert (
                         not leaks
                         and not errors
@@ -354,13 +424,45 @@ def run():
                                 "text": 1,
                                 "image": count if distinct else 4,
                             }, report
+                        report["rotation"] = rotation
                         report["previewRank"] = {}
+                        report["fixtureRanks"] = {}
                         for channel in ["combined", "context", "image"]:
                             section = page.locator(f'[data-result-channel="{channel}"]')
                             cards = section.locator(
                                 ".lost-result-grid a.found-card:visible, .lost-result-grid a.context-card:visible"
                             )
                             labels = paths(cards)
+                            report["fixtureRanks"][channel] = {
+                                str(i): next(
+                                    (
+                                        index + 1
+                                        for index, path in enumerate(labels)
+                                        if f"F{i:016}" in path
+                                    ),
+                                    None,
+                                )
+                                for i in (0, 1, 2, count)
+                            }
+                            if twins and mode == "lostmixed":
+                                ranks = report["fixtureRanks"][channel]
+                                assert ranks["0"] == 1, ranks
+                                if channel == "combined":
+                                    assert (
+                                        ranks[str(count)] == 2 and ranks["2"] is None
+                                    ), ranks
+                                    if ranks["1"]:
+                                        assert (
+                                            "등록 색상이 달라요"
+                                            in cards.nth(ranks["1"] - 1).inner_text()
+                                        ), ranks
+                                if channel == "image":
+                                    for key in ("1", "2"):
+                                        assert (
+                                            ranks[key]
+                                            and "사진 유사 · 등록 설명과 차이"
+                                            in cards.nth(ranks[key] - 1).inner_text()
+                                        ), ranks
                             rank = next(
                                 (
                                     i + 1
@@ -399,6 +501,12 @@ def run():
                         )
                         if mode == "lostmixed":
                             assert report["topFiveRank"] == 1, report
+                            if twins:
+                                assert f"F{count:016}" in first_five[1], first_five
+                                assert all(
+                                    "F0000000000000002" not in path
+                                    for path in paths(grid)
+                                )
                         grid.first.click()
                         page.wait_for_url("**/lost-found/item/**")
                         page.go_back()
