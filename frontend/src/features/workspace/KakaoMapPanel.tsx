@@ -65,12 +65,14 @@ function loadKakaoMaps(key: string): Promise<void> {
 
 export type MapLocation = Pick<Candidate, 'location' | 'title' | 'place' | 'custodyName' | 'tel'>
 
-export default function KakaoMapPanel({ item, example = false }: { item: MapLocation; example?: boolean }) {
+export default function KakaoMapPanel({ item, example = false, locationState = 'ready', onRetryLocation }: {
+  item: MapLocation; example?: boolean; locationState?: 'pending' | 'ready' | 'failed' | 'expired'; onRetryLocation?: () => void
+}) {
   const headingId = useId()
   const destination = item.location.latitude != null && item.location.longitude != null
     ? { lat: item.location.latitude, lng: item.location.longitude }
     : null
-  const destinationName = item.place?.name || item.custodyName || item.title
+  const destinationName = item.place?.name || item.custodyName || (example ? item.title : '보관기관 정보 없음')
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<KakaoMapInstance | null>(null)
   const [sdkReady, setSdkReady] = useState(false)
@@ -195,7 +197,12 @@ export default function KakaoMapPanel({ item, example = false }: { item: MapLoca
     <div className="map-panel__grid">
       <div className="map-panel__map">
         <div className="map-panel__canvas" ref={containerRef} role="img" aria-label={`${destinationName} 위치 지도`} data-unavailable={sdkError || !destination ? 'true' : undefined} />
-        {!destination && <p className="map-panel__overlay">확인된 좌표가 없어 지도를 표시하지 못했어요.</p>}
+        {locationState === 'pending' && <p className="map-panel__overlay" role="status">보관기관 위치를 확인하고 있어요.</p>}
+        {(locationState === 'failed' || locationState === 'expired') && <div className="map-panel__overlay">
+          <p role="status">위치를 불러오지 못했어요. 아래 보관기관 정보를 확인해 주세요.</p>
+          <button type="button" className="button button--secondary" onClick={onRetryLocation}>{locationState === 'expired' ? '상세 정보 새로고침' : '위치 다시 확인'}</button>
+        </div>}
+        {locationState === 'ready' && !destination && <p className="map-panel__overlay">확인된 좌표가 없어 지도를 표시하지 못했어요.</p>}
         {destination && sdkError && <div className="map-panel__overlay">
           <p role="status">{sdkError}</p>
           <button type="button" className="button button--secondary" onClick={() => {
@@ -214,7 +221,7 @@ export default function KakaoMapPanel({ item, example = false }: { item: MapLoca
           {!example && <div><dt><Clock aria-hidden="true" /> 영업시간</dt><dd>{place?.openingHours || '카카오에서 제공하지 않아요'}</dd></div>}
           {place?.category && <div><dt>분류</dt><dd>{place.category}</dd></div>}
         </dl>
-        {!example && <div className="map-panel__route" aria-live="polite">
+        {!example && destination && <div className="map-panel__route" aria-live="polite">
           <div className="map-panel__route-path">
             <span><small>출발</small><strong>{origin?.label ?? '출발지 미설정'}</strong></span>
             <ArrowRight aria-hidden="true" />

@@ -1769,7 +1769,8 @@ def lostfound_search(payload: LostFoundSearchRequest) -> dict:
 
 @app.get("/api/lostfound/{source}/{atc_id}/{fd_sn}", response_model=FoundItemDetail)
 def lostfound_detail(
-    source: Literal["police", "portal"], atc_id: str, fd_sn: str
+    source: Literal["police", "portal"], atc_id: str, fd_sn: str,
+    location: Literal["full", "defer", "cached"] = "full",
 ) -> dict:
     if not police_api.configured():
         raise api_error(
@@ -1784,6 +1785,9 @@ def lostfound_detail(
         return cached
     if cached is not None:
         item = cached
+    elif location == "cached":
+        # Location retries must never trigger a second police record request.
+        raise api_error(404, "lostfound_cache_expired", "보관기관 정보를 다시 불러와 주세요.")
     else:
         try:
             item = police_api.detail(source, atc_id, fd_sn)
@@ -1795,6 +1799,14 @@ def lostfound_detail(
                 "lostfound_timeout": 504,
             }.get(error.code, 502)
             raise api_error(status_code, error.code, error.message)
+    # The opted-in client can render the official contact while the map resolves.
+    if location == "defer" and config.LOSTFOUND_DETAIL_TTL > 0:
+        if cached is None:
+            with closing(db.connect()) as connection:
+                db.cache_set(connection, "lostfound", cache_key, item)
+        institution = item.get("storagePlace") or item.get("orgName") or item.get("address")
+        pending = bool(institution and geo.available() and (item.get("lat") is None or item.get("lng") is None))
+        return {**item, "locationPending": pending}
     resolved = _resolve_lostfound_custody_location(item)
     if cached is None or resolved:
         with closing(db.connect()) as connection:

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AlignLeft, ArrowLeft, ArrowRight, Check, Image as ImageIcon, ImageOff, Info, MapPin, RotateCcw, ScanSearch, ShieldCheck } from 'lucide-react'
 import '../../styles/ai-searching.css'
+import { rememberPublicCard } from './found-detail-preview'
 import Modal from '../../components/Modal'
 import { usePhotoPreview } from '../search/SearchComposer'
 import { canUseLostReferenceSearch } from '../search/lost-reference-run'
@@ -158,7 +159,12 @@ export function FoundCard({ item, to, context = false, hideSourceBadge = false, 
   const photo = item.photoStatus === 'verified_photo' && item.image && !failed
   const matchLabel = item.matchLabel ? friendlyMatchLabels[item.matchLabel] ?? tierFallbackLabels[item.matchTier ?? 5] ?? friendlyMatchLabels['공개 원문'] : ''
   const showMatchLabel = !needsReview && !context && matchLabel && (!hideSourceBadge || matchLabel !== friendlyMatchLabels['공개 원문'])
-  return <Link to={to} className={context ? 'context-card' : 'found-card'} onClick={activate} onAuxClick={activate} data-search-review={needsReview || undefined}
+  return <Link to={to} className={context ? 'context-card' : 'found-card'} onClick={event => {
+    if (!event.defaultPrevented && event.button === 0 && !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) {
+      rememberPublicCard(item, !!photo)
+    }
+    activate(event)
+  }} onAuxClick={activate} data-search-review={needsReview || undefined}
     data-rank-score={ranking?.score} data-rank-basis={ranking?.basis} data-rank-tier={ranking?.tier}>
     <div className={context ? 'context-card__image' : 'found-card__image'}>{photo ? <img src={item.image!} alt={item.title + ' 사진'} loading="lazy" onError={() => setFailed(true)} /> : <NoPhoto iconOnly unavailable={failed || item.photoStatus !== 'no_photo'} message={failed ? '사진 표시 오류' : undefined} category={[item.category, item.title].filter(Boolean).join(' ')} />}</div>
     {read ? <ResultReadBadge /> : added && <span className="result-card__badge found-card__added">추가됨</span>}

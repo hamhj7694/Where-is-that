@@ -305,6 +305,7 @@ class PlaceInfo(BaseModel):
 
 
 class FoundItemDetail(FoundItem):
+    locationPending: bool = False
     lat: float | None = None
     lng: float | None = None
     mapUrl: str | None = None

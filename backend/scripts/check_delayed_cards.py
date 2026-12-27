@@ -304,6 +304,115 @@ def check_many(page, origin):
     print("Jump, local filter, rank, reset, full apply and focus passed", flush=True)
 
 
+def check_detail(page, origin):
+    """Hold the record and map separately. No external services, no real contacts."""
+    held = []
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route(
+        "**/*",
+        lambda route: (
+            route.continue_()
+            if route.request.url.startswith(origin + "/")
+            else route.abort()
+        ),
+    )
+    page.route("**/api/lostfound/police/QA1/1*", lambda route: held.append(route))
+
+    def receive():
+        deadline = time.monotonic() + 5
+        while not held and time.monotonic() < deadline:
+            page.wait_for_timeout(15)
+        assert held
+        return held.pop(0)
+
+    page.goto(origin + "/lost-found")
+    field = page.locator("#search-query")
+    field.fill("검정 가죽 지갑")
+    field.press("Enter")
+    link = page.locator('[data-result-channel="combined"] a.found-card').first
+    link.wait_for()
+    original = link.locator("h3").inner_text()
+    photo = link.locator("img").get_attribute("src")
+    record = {
+        "id": "police:QA1:1",
+        "atcId": "QA1",
+        "fdSn": "1",
+        "source": "police",
+        "name": "최신 지갑 이름",
+        "category": "지갑",
+        "foundDate": "2026-12-05",
+        "tel": "000-0000-0000",
+        "storagePlace": "시험 보관소",
+        "imageUrl": photo,
+        "locationPending": True,
+    }
+    start = time.monotonic()
+    link.click()
+    first = receive()
+    page.locator(".lost-detail-page").wait_for()
+    heading = page.locator("main h1")
+    print(
+        f"{page.viewport_size['width']}px pending title {heading.inner_text()}, photos {page.locator('.detail-photo img').count()}",
+        flush=True,
+    )
+    assert heading.inner_text() == original
+    page.wait_for_function(
+        "()=>document.querySelector('.detail-photo img')?.naturalWidth > 0"
+    )
+    early = round(1000 * (time.monotonic() - start))
+    assert not page.locator('a[href^="tel:"]').count()
+    assert first.request.url.endswith("?location=defer")
+    page.wait_for_timeout(1100)
+    first.fulfill(json=record)
+    second = receive()
+    assert second.request.url.endswith("?location=cached")
+    page.get_by_role("heading", name="시험 보관소").wait_for()
+    assert page.locator('a[href^="tel:"]').count() == 1
+    assert heading.inner_text() == record["name"]
+    assert "보관기관 위치를 확인하고 있어요" in page.locator("main").inner_text()
+    assert not page.locator('a[href*="map.kakao"]').count()
+    contacts = round(1000 * (time.monotonic() - start))
+    page.wait_for_timeout(1150)
+    second.fulfill(status=503, json={"message": "위치 조회 실패"})
+    page.get_by_role("button", name="위치 다시 확인").click()
+    retry = receive()
+    assert retry.request.url == second.request.url
+    assert heading.inner_text() == record["name"]
+    retry.fulfill(
+        json={
+            **record,
+            "locationPending": False,
+            "address": "시험 보관소 주소",
+            "lat": 37.5,
+            "lng": 127.0,
+            "mapUrl": "https://map.kakao.com/link/map/fixture",
+        }
+    )
+    page.get_by_text("카카오맵에서 보기", exact=True).wait_for()
+    print(
+        f"Preview {early} ms, contacts {contacts} ms, map after retry {round(1000 * (time.monotonic() - start))} ms",
+        flush=True,
+    )
+    page.go_back()
+    link.get_by_text("읽음", exact=True).wait_for()
+    link.click()
+    receive().fulfill(status=404, json={"message": "공개 기록이 만료됐어요"})
+    page.get_by_text("공개 기록이 만료됐어요", exact=True).wait_for()
+    assert not page.locator(".detail-photo img").count()
+    assert original not in page.locator("main").inner_text()
+    page.reload()
+    direct = receive()
+    assert heading.inner_text() == "후보 상세"
+    direct.fulfill(json={**record, "imageUrl": None, "locationPending": False})
+    page.get_by_role("heading", name="시험 보관소").wait_for()
+    assert not held and not errors
+    print(
+        "Map failure, retry, read marker, expired record and direct link passed",
+        flush=True,
+    )
+
+
 def main():
     project = Path(__file__).resolve().parents[2]
     with closing(socket.socket()) as sock:
@@ -336,6 +445,13 @@ def main():
             for width in map(int, os.getenv("WIDTHS", "1440,390,360").split(",")):
                 page = browser.new_page(viewport={"width": width, "height": 800})
                 page.set_default_timeout(10000)
+                if not os.getenv("INBOX_ONLY"):
+                    check_detail(page, origin)
+                    page.close()
+                    if os.getenv("DETAIL_ONLY"):
+                        continue
+                    page = browser.new_page(viewport={"width": width, "height": 800})
+                    page.set_default_timeout(10000)
                 check_many(page, origin)
                 page.close()
                 if os.getenv("INBOX_ONLY"):
