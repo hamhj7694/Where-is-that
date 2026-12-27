@@ -653,3 +653,40 @@ def test_reference_search_reuses_fresh_detail_notes_on_search_cache_hits(client,
     assert [r["notes"] for r in found] == ["검은 가죽", "", ""]
     assert not found[0]["address"]
     assert calls == [1] and not FakeClient.calls
+
+
+def test_deferred_detail_returns_contacts_before_geocoding_and_never_repeats_lookup(client, monkeypatch):
+    calls = []
+    original = geo.place
+
+    def place(query):
+        calls.append(query)
+        return original(query)
+
+    monkeypatch.setattr(geo, "place", place)
+    url = "/api/lostfound/police/F2018113000002322/1"
+    assert client.get(url + "?location=cached").status_code == 404
+    assert not FakeClient.calls
+    basic = client.get(url + "?location=defer").json()
+    assert basic["tel"] == "02-944-4347"
+    assert basic["locationPending"] and basic["lat"] is None
+    assert not calls
+    final = client.get(url + "?location=cached").json()
+    assert final["lat"] == 37.5 and final["lng"] == 127.0
+    assert not final["locationPending"]
+    assert client.get(url + "?location=defer").json() == final
+    assert len(calls) == 1
+    assert len([path for path, _ in FakeClient.calls if "getLosfundDetailInfo" in path]) == 1
+
+
+def test_deferred_detail_skips_extra_request_if_geocoding_unavailable(client, monkeypatch):
+    monkeypatch.setattr(geo, "available", lambda: False)
+    basic = client.get("/api/lostfound/police/F2018113000002322/1?location=defer").json()
+    assert not basic["locationPending"]
+    assert basic["tel"] and basic["lat"] is None
+
+
+def test_deferred_detail_keeps_single_response_when_detail_cache_disabled(client, monkeypatch):
+    monkeypatch.setattr(main.config, "LOSTFOUND_DETAIL_TTL", 0)
+    body = client.get("/api/lostfound/police/F2018113000002322/1?location=defer").json()
+    assert not body["locationPending"] and body["lat"] == 37.5

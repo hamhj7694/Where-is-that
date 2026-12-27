@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { browseSearchKey, canResumeBrowseJob, mergeDirectBrowseItems, priorScoresForSearch } from './DirectSearchPage'
 import type { FoundItem, LostBrowseFilters, LostSearchHints } from '../search/lostfound-api'
 import * as api from '../search/lostfound-api'
-import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates, resumeDirectBrowseJob } from '../search/direct-browse-job'
+import { compareDirectCandidates, directDisplayOrder, mergeDirectCandidates, resumeDirectBrowseJob, watchDirectBrowseJob } from '../search/direct-browse-job'
 
 type StoredJob = Parameters<typeof priorScoresForSearch>[0]
 type LiveState = Parameters<typeof priorScoresForSearch>[1]
@@ -111,5 +111,26 @@ describe('저장된 직접 찾기 작업 복원', () => {
     const status: api.BrowseJobStatus = { jobId: 'saved', status: 'done' }
     vi.spyOn(api, 'getBrowseJob').mockResolvedValue(status)
     await expect(resumeDirectBrowseJob('saved', new AbortController().signal, vi.fn())).resolves.toBe(status)
+  })
+})
+
+describe('완료된 직접 찾기 작업', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('빈 목록도 완료 결과이며 다시 조회하지 않는다', async () => {
+    const lookup = vi.spyOn(api, 'getBrowseJob')
+    const controller = new AbortController()
+    const job = { jobId: 'finished', status: 'done', result: { items: [], total: 0 } as unknown as api.BrowsePayload, visualTotal: 8 }
+    await expect(watchDirectBrowseJob(job, controller.signal, vi.fn())).resolves.toEqual(job)
+    controller.abort()
+    await expect(watchDirectBrowseJob(job, controller.signal, vi.fn())).resolves.toBeUndefined()
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
+  it.each(['pending', 'done', 'error'])('결과가 없는 %s 응답은 기존 조회 경로를 유지한다', async status => {
+    const done: api.BrowseJobStatus = { jobId: 'other', status: 'done' }
+    const lookup = vi.spyOn(api, 'getBrowseJob').mockResolvedValue(done)
+    await expect(watchDirectBrowseJob({ jobId: 'other', status }, new AbortController().signal, vi.fn())).resolves.toBe(done)
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('other', expect.any(AbortSignal), 0)
   })
 })

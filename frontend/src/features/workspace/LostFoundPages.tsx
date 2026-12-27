@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams, type Location } from 'react-router-dom'
 import type { Candidate, CandidateLocation } from '../search/catalog-model'
-import { fetchLostFoundDetail, formatDescription, formatFoundDateTime, toCandidate, type LostFoundSource } from '../search/lostfound-api'
+import { LostFoundApiError, fetchLostFoundDetail, formatDescription, formatFoundDateTime, toCandidate, type LostFoundSource } from '../search/lostfound-api'
+import { clearPublicCard, publicCardPreview } from './found-detail-preview'
 import BookmarkButton from './BookmarkButton'
 import { useRecentVisit } from '../discovery/RecentViews'
 import PublicSearchClues from '../discovery/PublicSearchClues'
@@ -12,8 +13,16 @@ import KakaoMapPanel from './KakaoMapPanel'
 import { OFFICIAL_SEARCH_URL, safeReturn, sampleCandidates } from './data'
 export { default as LostResults } from './LostSearchResults'
 
+// The auth scope can remount this page on a direct visit. React Router keeps the
+// same location object for that navigation. A new navigation gets a fresh request.
+const detailByVisit = new WeakMap<Location, ReturnType<typeof fetchLostFoundDetail>>()
+
 export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: string) => void }) {
   const { source, id } = useParams()
+  const visit = useLocation()
+  const [preview] = useState(() => publicCardPreview(source + ':' + id))
+  useEffect(() => { clearPublicCard(preview) }, [preview])
+  const [locationState, setLocationState] = useState<'ready' | 'pending' | 'failed' | 'expired'>('ready')
   const [params] = useSearchParams()
   const [imageError, setImageError] = useState(false)
   const [detail, setDetail] = useState<Candidate | null>(null)
@@ -25,25 +34,52 @@ export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: s
   const backLabel = fromDiscovery ? '홈으로' : '검색 결과로'
   const isDemo = source === 'demo'
 
-  // 실제 소스는 목록이 준 source/(atcId:fdSn)으로 상세 1건만 호출한다.
+  // Use the public record as soon as it arrives. Only coordinates may need a second request.
   useEffect(() => {
     if (isDemo || !source || !id) return
     const split = id.lastIndexOf(':')
     if (split < 0) { setError('상세 정보를 찾을 수 없어요.'); setLoading(false); return }
-    const atcId = id.slice(0, split)
-    const fdSn = id.slice(split + 1)
-    let cancelled = false
+    let active = true
     setLoading(true)
     setError(null)
-    fetchLostFoundDetail(source as LostFoundSource, atcId, fdSn)
-      .then(payload => { if (!cancelled) { setDetail(toCandidate(payload, true)); setLoading(false) } })
-      .catch((cause: unknown) => {
-        if (cancelled) return
-        setError(cause instanceof Error && cause.message ? cause.message : '상세 정보를 불러오지 못했어요.')
-        setLoading(false)
+    const request = detailByVisit.get(visit) ?? fetchLostFoundDetail(
+      source as LostFoundSource, id.slice(0, split), id.slice(split + 1), { location: 'defer' },
+    )
+    detailByVisit.set(visit, request)
+    request.then(payload => {
+      if (!active) return
+      const record = toCandidate(payload, true)
+      if (record.id !== source + ':' + id) throw new Error('선택한 물건의 상세 정보를 확인할 수 없어요.')
+      setDetail(record)
+      setLocationState(payload.locationPending ? 'pending' : 'ready')
+      setLoading(false)
+    }).catch((cause: unknown) => {
+      if (!active) return
+      detailByVisit.delete(visit)
+      setError(cause instanceof Error && cause.message ? cause.message : '상세 정보를 불러오지 못했어요.')
+      setLoading(false)
+    })
+    return () => { active = false }
+  }, [isDemo, source, id, visit, reloadToken])
+
+  useEffect(() => {
+    if (locationState !== 'pending' || !detail?.source || !detail.atcId || !detail.fdSn) return
+    const controller = new AbortController()
+    const { signal } = controller
+    fetchLostFoundDetail(detail.source as LostFoundSource, detail.atcId, detail.fdSn, { location: 'cached', signal })
+      .then(payload => {
+        if (signal.aborted) return
+        const resolved = toCandidate(payload, true)
+        if (resolved.id !== detail.id) { setLocationState('failed'); return }
+        setDetail(resolved)
+        setLocationState('ready')
       })
-    return () => { cancelled = true }
-  }, [isDemo, source, id, reloadToken])
+      .catch((cause: unknown) => {
+        if (!signal.aborted) setLocationState(cause instanceof LostFoundApiError && cause.code === 'lostfound_cache_expired'
+          ? 'expired' : 'failed')
+      })
+    return () => controller.abort()
+  }, [detail, locationState])
 
   useRecentVisit('detail', !isDemo && !loading && !error && !!detail)
   if (isDemo) {
@@ -63,7 +99,7 @@ export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: s
   }
 
   const heading = <PageHeading title="후보 상세" back={{ to: back, label: backLabel }} />
-  if (loading) return <DetailLoading back={back} backLabel={backLabel} />
+  if (loading) return <DetailLoading preview={reloadToken ? undefined : preview} back={back} backLabel={backLabel} />
   if (error || !detail) return <main id="main-content" className="content-workspace lost-detail-page">{heading}<EmptyState title={error ?? '상세 정보를 찾을 수 없어요'} description="검색 결과에서 다른 후보를 확인해 주세요." error><RetryButton onClick={() => setReloadToken(token => token + 1)} /></EmptyState><Link to={back} className="button button--secondary">검색 결과로</Link></main>
 
   const item = detail
@@ -72,7 +108,13 @@ export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: s
   return <main id="main-content" className="content-workspace lost-detail-page"><PageHeading title={item.title} back={{ to: back, label: backLabel }} action={<BookmarkButton entry={bookmark} />} />
     <div className="detail-layout"><div className="detail-photo">{hasPhoto ? <img src={item.image!} alt={item.title + ' 사진'} onError={() => setImageError(true)} /> : <NoPhoto unavailable={item.photoStatus !== 'no_photo'} message={imageError ? '사진을 불러오지 못했어요' : undefined} category={[item.category, item.title].filter(Boolean).join(' ')} />}</div>
       <div><dl className="detail-facts">{[['물품 분류', item.category], ['색상', item.color], ['습득일시', formatFoundDateTime(item.foundAt, item.foundTime)], ['습득 장소', item.foundPlace], ['보관상태', item.custodyStatus], ['관리번호', item.atcId], ['연락처', item.tel]].filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><p className="field__help detail-description">{formatDescription(item.description)}</p><p className="storage-note">이 물건이 본인의 물건이 맞는지는 보관기관에 직접 연락하거나 방문해서 확인해 주세요.</p></div></div>
-    <KakaoMapPanel item={item} />
+    <KakaoMapPanel item={item} locationState={locationState} onRetryLocation={() => {
+      if (locationState === 'expired') {
+        detailByVisit.delete(visit)
+        setImageError(false)
+        setReloadToken(token => token + 1)
+      } else setLocationState('pending')
+    }} />
     <div className="institution-note">
       <p>실제 보관 여부는 연락처로 문의 부탁드립니다.</p>
       <div className="institution-note__links">
@@ -84,13 +126,20 @@ export function FoundDetail({ onUsePublicClues }: { onUsePublicClues?: (query: s
   </main>
 }
 
-function DetailLoading({ back, backLabel }: { back: string; backLabel: string }) {
+function DetailLoading({ back, backLabel, preview }: {
+  back: string; backLabel: string; preview?: ReturnType<typeof publicCardPreview>
+}) {
+  const [failed, setFailed] = useState(false)
   return <main id="main-content" className="content-workspace lost-detail-page lost-detail-page--loading" aria-busy="true">
-    <PageHeading title="후보 상세" back={{ to: back, label: backLabel }} action={<span className="detail-loading__bookmark-slot" aria-hidden="true" />} />
-    <p className="visually-hidden" role="status">분실물 상세 정보를 불러오고 있어요.</p>
-    <div className="detail-layout detail-loading__layout" aria-hidden="true">
-      <div className="detail-photo"><span className="detail-loading__surface detail-loading__photo" /></div>
-      <div className="detail-loading__facts">
+    <PageHeading title={preview?.title || '후보 상세'} back={{ to: back, label: backLabel }} action={<span className="detail-loading__bookmark-slot" aria-hidden="true" />} />
+    <p className={preview ? 'field__help' : 'visually-hidden'} role="status">{preview
+      ? '검색 목록에서 본 물건이에요. 보관기관과 상세 정보를 확인하고 있어요.'
+      : '분실물 상세 정보를 불러오고 있어요.'}</p>
+    <div className="detail-layout detail-loading__layout">
+      <div className="detail-photo">{preview?.image && !failed
+        ? <img src={preview.image} alt={preview.title + ' 목록 사진'} onError={() => setFailed(true)} />
+        : <span className="detail-loading__surface detail-loading__photo" aria-hidden="true" />}</div>
+      <div className="detail-loading__facts" aria-hidden="true">
         {Array.from({ length: 7 }, (_, index) => <div className="detail-loading__fact" key={index}><span /><i /></div>)}
         <div className="detail-loading__description"><i /><i /><i /><i /></div>
         <div className="detail-loading__note"><i /><i /></div>

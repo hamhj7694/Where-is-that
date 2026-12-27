@@ -13,7 +13,8 @@ import threading
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import deque
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, as_completed
+from .search_metrics import PublicPool as ThreadPoolExecutor, count as count_metric
 from contextlib import closing
 from .public_knowledge import ReviewedSubject, SearchKnowledge
 
@@ -79,38 +80,33 @@ def _request(path: str, params: dict[str, str | int]) -> ET.Element:
     query = {"serviceKey": config.POLICE_SERVICE_KEY}
     query.update({key: str(value) for key, value in params.items()})
     try:
+        count_metric("list_calls")
         response = _http_client.get(BASE_URL + path, params=query)
     except httpx.TimeoutException:
+        count_metric("list_timeout")
         raise PoliceError("lostfound_timeout", "경찰청 유실물 서버 응답이 늦어요.")
     except httpx.HTTPError:
         raise PoliceError("lostfound_upstream", "경찰청 유실물 서버에 연결하지 못했어요.")
     if response.status_code != 200:
-        logger.warning(
-            "police api failed: status=%s body=%s",
-            response.status_code,
-            response.text[:300],
-        )
+        if response.status_code in (408, 429):
+            count_metric("list_timeout" if response.status_code == 408 else "list_429")
+        # The upstream body may echo request parameters or record details.
+        logger.warning("police api failed: status=%s", response.status_code)
         raise PoliceError("lostfound_upstream", "경찰청 유실물 정보를 가져오지 못했어요.")
     content = response.content[:MAX_XML_BYTES]
     try:
         root = ET.fromstring(content)
     except ET.ParseError:
-        logger.warning("police api returned invalid xml: %s", response.text[:300])
+        logger.warning("police api returned invalid xml")
         raise PoliceError("lostfound_upstream", "경찰청 유실물 정보 형식을 확인하지 못했어요.")
     _check_result(root)
     return root
 
 
 def _check_result(root: ET.Element) -> None:
-    code = ""
-    message = ""
-    for node in root.iter():
-        if node.tag == "resultCode":
-            code = (node.text or "").strip()
-        elif node.tag in {"resultMsg", "resultMag"}:
-            message = (node.text or "").strip()
-    if code and code != "00":
-        raise PoliceError("lostfound_upstream", "경찰청 유실물 조회에 실패했어요. (" + message[:60] + ")")
+    for node in root.iter("resultCode"):
+        if (node.text or "").strip() not in {"", "00"}:
+            raise PoliceError("lostfound_upstream", "경찰청 유실물 조회에 실패했어요.")
 
 
 def _text(item: ET.Element, *tags: str) -> str:
@@ -485,6 +481,7 @@ def _cached_period_page(source: str, params: dict[str, str], page: int) -> dict:
             with closing(db.connect()) as connection:
                 cached = db.cache_get(connection, "lostfound", key, config.LOSTFOUND_SEARCH_TTL)
             if cached is not None:
+                count_metric("page_cache")
                 return cached
         except sqlite3.Error:
             logger.warning("Public period page cache unavailable")

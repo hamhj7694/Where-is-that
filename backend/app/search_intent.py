@@ -153,15 +153,49 @@ def public_catalog_terms(query: str) -> tuple[str, ...]:
 _STORAGE_RELATION = re.compile(
     r"(?<![가-힣A-Za-z0-9])(?P<noun>[가-힣]+?)"
     r"(?:(?:\s*(?:안|속))?에(?:는|도)?\s*(?:쏙\s*)?"
-    r"(?:넣(?:을\s*수\s*있(?:게|는|도록)|는|은|어\s*둔|었[가-힣]*)|들어가(?:는|도록)|들어간|있던|들어\s*있던)"
-    r"|(?P<contents>을|를)\s*(?:넣(?:을\s*수\s*있는|는|은)|담(?:을\s*수\s*있는|는|은)))"
+    r"(?:넣(?:을\s*수\s*있(?:게|는|도록)|는|은|어\s*(?:둔|놓은)|었[가-힣]*)|들어가(?:는|도록)|들어간|있던|들어\s*있던)"
+    r"|(?P<contents>(?:을|를)\s*(?:넣(?:을\s*수\s*있는|는|은|어\s*(?:둔|놓은))|담(?:을\s*수\s*있는|는|은))|(?:이|가)\s*들어가는))"
     r"(?=\s|[.,!?]|$)"
 )
+
+
+# Only resolve explicit corrections with two independently recognized object
+# nouns. Never turn an ambiguous negation or a color guess into an exclusion.
+_CORRECTION = re.compile(
+    r"(?<!\w)(?P<noun>[가-힣]+?)(?:(?:이|가|은|는)?\s*아니(?:라|고)|(?:이|가)?\s*아닌|(?:을|를)?\s*말고)"
+    r"(?=\s|,)\s*,?\s*"
+)
+
+
+def _corrected_query(query: str) -> str | None:
+    matches = list(_CORRECTION.finditer(query))
+    if not matches:
+        return None
+    if len(matches) != 1 or not local_vision.is_public_object_name(matches[0]["noun"]):
+        return query
+    match = matches[0]
+    rest = query[match.end():]
+    words = re.split(r"[.,!?]", rest, 1)[0].split()
+    if words and local_vision.requested_colors((words[0],)):
+        words = words[1:]
+    if not words or _STORAGE_RELATION.match(rest):
+        return query
+    noun = re.sub(r"[을를이가은는]$", "", words[0])
+    if not any(c.role == "target" and c.text in (noun, words[0]) for c in clues_for(rest)):
+        return query
+    prefix = query[:match.start()]
+    modifier = re.search(r"([가-힣]+)\s+$", prefix)
+    if modifier and local_vision.requested_colors((modifier[1],)):
+        prefix = prefix[:modifier.start()]
+    return (prefix + rest).strip()
 
 
 @lru_cache(maxsize=512)
 def focused_item_query(query: str) -> str:
     """Keep the original interpretation unless an independent target survives."""
+    corrected = _corrected_query(query)
+    if corrected is not None:
+        return corrected
     spans = []
     for match in _STORAGE_RELATION.finditer(query):
         if not local_vision.is_public_object_name(match["noun"]):

@@ -1,3 +1,4 @@
+import { searchHeaders } from '../feedback/search-metrics'
 import { PUBLIC_BATCH_TIMEOUT, PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
 import type { Candidate, PlaceInfo } from './catalog-model'
 
@@ -257,7 +258,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch('/api' + path, {
       ...init,
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      headers: { 'Content-Type': 'application/json',
+        ...(['/lostfound/search', '/lostfound/browse/jobs', '/lostfound/browse'].includes(path) ? searchHeaders() : {}),
+        ...(init?.headers ?? {}) },
     })
   } catch {
     throw new LostFoundApiError('network', '서버에 연결하지 못했어요.', 0)
@@ -331,6 +334,8 @@ export function browseLostFound(
 export interface BrowseJobStart {
   jobId: string
   status: string
+  result?: BrowsePayload | null
+  visualTotal?: number
 }
 
 export interface BrowseJobStatus {
@@ -400,8 +405,10 @@ export function rankBasicBrowseCandidates(jobId: string, keyword: string, hints:
   })
 }
 
-export function fetchLostFoundDetail(source: LostFoundSource, atcId: string, fdSn: string): Promise<FoundItem> {
-  return request<FoundItem>(`/lostfound/${source}/${encodeURIComponent(atcId)}/${encodeURIComponent(fdSn)}`)
+export function fetchLostFoundDetail(source: LostFoundSource, atcId: string, fdSn: string,
+  options?: { location: 'defer' | 'cached'; signal?: AbortSignal }): Promise<FoundItem & { locationPending?: boolean }> {
+  const path = `/lostfound/${source}/${encodeURIComponent(atcId)}/${encodeURIComponent(fdSn)}`
+  return request(path + (options ? '?location=' + options.location : ''), { signal: options?.signal })
 }
 
 /** 지도 SDK용 공개 키만 서버에서 받는다. REST 키·서비스키는 응답에 없다. */

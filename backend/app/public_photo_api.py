@@ -1,6 +1,7 @@
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from .search_metrics import PublicPool, count as count_metric
 from threading import Lock
+from weakref import WeakValueDictionary
 from time import monotonic
 from functools import lru_cache
 from hashlib import sha256
@@ -19,9 +20,10 @@ from . import config, police_api
 router = APIRouter(prefix="/api/lostfound", tags=["Lost found"])
 _MAX_PIXELS = 16_000_000
 _IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/bmp"}
-_recent_thumbnails: OrderedDict[str, tuple[float, str]] = OrderedDict()
+_recent_thumbnails: OrderedDict[tuple[str, int, int], tuple[float, str]] = OrderedDict()
+_thumbnail_flights: WeakValueDictionary = WeakValueDictionary()
 _thumbnail_lock = Lock()
-_workers = ThreadPoolExecutor(max_workers=6, thread_name_prefix="public-photo")
+_workers = PublicPool(max_workers=6, thread_name_prefix="public-photo")
 _client = httpx.Client(
     timeout=config.VISUAL_MATCH_FETCH_TIMEOUT,
     limits=httpx.Limits(max_connections=6, max_keepalive_connections=6),
@@ -70,6 +72,20 @@ class PublicPhotoPayloadError(ValueError):
 
 
 def _download_public_bytes(url: str) -> bytes:
+    count_metric("photo_calls")
+    try:
+        return _read_public_response(url)
+    except httpx.TimeoutException:
+        count_metric("photo_timeout")
+        raise
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        if status in (408, 429):
+            count_metric("photo_timeout" if status == 408 else "photo_429")
+        raise
+
+
+def _read_public_response(url: str) -> bytes:
     with _client.stream("GET", url) as response:
         response.raise_for_status()
         media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -137,12 +153,18 @@ def recent_public_thumbnail(url: str) -> str | None:
     public_url = _public_photo_url(url)
     if not public_url:
         return None
+    key = (public_url, config.VISUAL_MATCH_THUMBNAIL_SIDE, config.VISUAL_MATCH_THUMBNAIL_QUALITY)
+    return _cached_thumbnail(key)
+
+
+def _cached_thumbnail(key: tuple[str, int, int]) -> str | None:
     with _thumbnail_lock:
-        saved = _recent_thumbnails.get(public_url)
+        saved = _recent_thumbnails.get(key)
         if saved and saved[0] > monotonic():
-            _recent_thumbnails.move_to_end(public_url)
+            _recent_thumbnails.move_to_end(key)
+            count_metric("photo_cache")
             return saved[1]
-        _recent_thumbnails.pop(public_url, None)
+        _recent_thumbnails.pop(key, None)
     return None
 
 
@@ -152,17 +174,29 @@ def read_public_thumbnail(url: str, *, side: int = 448, quality: int = 86) -> tu
         return None, "missing"
     if not public_url:
         return None, "invalid"
-    cacheable = (side, quality) == (config.VISUAL_MATCH_THUMBNAIL_SIDE, config.VISUAL_MATCH_THUMBNAIL_QUALITY)
-    if cacheable and (cached := recent_public_thumbnail(public_url)):
-        return cached, None
-    try:
-        data = thumbnail_data(_download_public_bytes(public_url), side=side, quality=quality)
-        if data and cacheable:
+    # The browser and server use different encodings. Never substitute one
+    # for the other, and never hold the shared lock across a network request.
+    if (side, quality) not in {(448, 86), (config.VISUAL_MATCH_THUMBNAIL_SIDE, config.VISUAL_MATCH_THUMBNAIL_QUALITY)}:
+        return _fetch_thumbnail(public_url, side, quality)
+    key = (public_url, side, quality)
+    with _thumbnail_lock:
+        flight = _thumbnail_flights.setdefault(key, Lock())
+    with flight:
+        if cached := _cached_thumbnail(key):
+            return cached, None
+        data, failure = _fetch_thumbnail(public_url, side, quality)
+        if data:
             with _thumbnail_lock:
-                _recent_thumbnails[public_url] = (monotonic() + 300, data)
-                _recent_thumbnails.move_to_end(public_url)
+                _recent_thumbnails[key] = (monotonic() + 300, data)
+                _recent_thumbnails.move_to_end(key)
                 while len(_recent_thumbnails) > 192:
                     _recent_thumbnails.popitem(last=False)
+        return data, failure
+
+
+def _fetch_thumbnail(public_url: str, side: int, quality: int) -> tuple[str | None, str | None]:
+    try:
+        data = thumbnail_data(_download_public_bytes(public_url), side=side, quality=quality)
         return (data, None) if data else (None, "decode")
     except httpx.HTTPStatusError as error:
         status = error.response.status_code

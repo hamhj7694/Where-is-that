@@ -305,6 +305,7 @@ class PlaceInfo(BaseModel):
 
 
 class FoundItemDetail(FoundItem):
+    locationPending: bool = False
     lat: float | None = None
     lng: float | None = None
     mapUrl: str | None = None
@@ -356,6 +357,8 @@ class BrowseJobStart(BaseModel):
 
     jobId: str
     status: str = "pending"
+    result: LostFoundBrowseResponse | None = None
+    visualTotal: int = 0
 
 
 class BrowseJobStatus(BaseModel):

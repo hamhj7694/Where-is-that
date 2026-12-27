@@ -1,4 +1,4 @@
-import { getBrowseJob, LostFoundApiError, type BrowseJobStatus, type FoundItem } from './lostfound-api'
+import { getBrowseJob, LostFoundApiError, type BrowseJobStart, type BrowseJobStatus, type FoundItem } from './lostfound-api'
 
 export function mergeDirectCandidates(previous: readonly FoundItem[], changes: readonly FoundItem[]): FoundItem[] {
   const candidates = new Map(previous.map(item => [item.id, item]))
@@ -32,8 +32,13 @@ function waitForNextPoll(signal: AbortSignal) {
   })
 }
 
-export async function watchDirectBrowseJob(jobId: string, signal: AbortSignal,
-  onStatus: (status: BrowseJobStatus) => void, initialVersion = 0) {
+export async function watchDirectBrowseJob(job: string | BrowseJobStart, signal: AbortSignal,
+  onStatus: (status: BrowseJobStatus) => void, initialVersion = 0): Promise<BrowseJobStatus | undefined> {
+  if (signal.aborted) return
+  if (typeof job !== 'string' && job.status === 'done' && job.result) {
+    return { jobId: job.jobId, status: 'done', result: job.result, visualTotal: job.visualTotal }
+  }
+  const jobId = typeof job === 'string' ? job : job.jobId
   let version = initialVersion
   // One server round may fetch up to 60 photos in batches. A stuck job must settle
   // without throwing away the candidates already published by the server.

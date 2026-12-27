@@ -68,3 +68,44 @@ def test_pairing_rejects_a_mismatched_number(monkeypatch):
         cookie = headers["Set-Cookie"].split(";")[0]
         assert request(server, "/owner", Cookie=cookie, **direct)[0] == 404
         assert not server.approved
+
+
+def test_manual_pairing_confirmation_expiry_and_restart(monkeypatch):
+    from scripts import owner_stats
+
+    monkeypatch.setattr(owner_stats.secrets, "randbelow", lambda n: 123456)
+    monkeypatch.setattr("builtins.input", lambda prompt: "223456")
+    with viewer(pair=True) as server:
+        status, headers, _ = request(server, server.entry, **direct)
+        assert status == 200 and "no-store" in headers["Cache-Control"]
+        signed = {"Cookie": headers["Set-Cookie"].split(";")[0], "Sec-Fetch-Site": "same-origin"}
+        assert request(server, PANEL + "/data", **signed)[0] == 200
+        assert request(server, PANEL + "/data", **{"Sec-Fetch-Site": "same-origin"})[0] == 404
+        assert request(server, PANEL + "/logout", method="POST", Origin="https://elsewhere.invalid", **signed)[0] == 404
+        assert request(server, PANEL + "/data", **signed)[0] == 200
+        server.deadline = 0
+        assert request(server, PANEL + "/data", **signed)[0] == 404
+    with viewer() as restarted:
+        _, headers, _ = request(restarted, restarted.entry, **direct)
+        assert request(restarted, PANEL + "/data", **signed)[0] == 404
+        signed["Cookie"] = headers["Set-Cookie"].split(";")[0]
+        assert request(restarted, PANEL + "/data", **signed)[0] == 200
+
+
+def test_private_refresh_finishes_after_expiry_or_fails(monkeypatch):
+    with viewer() as server:
+        _, headers, _ = request(server, server.entry, **direct)
+        signed = {"Cookie": headers["Set-Cookie"].split(";")[0], "Sec-Fetch-Site": "same-origin"}
+
+        def unavailable():
+            raise RuntimeError("not for the browser")
+
+        def expired():
+            server.deadline = 0
+            return Counts().read()
+
+        for read, expected in ((unavailable, 503), (expired, 404)):
+            monkeypatch.setattr(server.reports, "read", read)
+            status, headers, body = request(server, PANEL + "/data", **signed)
+            assert status == expected and body == b""
+            assert "no-store" in headers["Cache-Control"]

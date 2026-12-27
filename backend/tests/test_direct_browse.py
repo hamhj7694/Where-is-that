@@ -435,6 +435,10 @@ def test_hosted_ai_and_basic_results_are_readable_from_another_instance(monkeypa
             response = client.get(f"/api/lostfound/browse/jobs/{job['jobId']}?afterVersion=0")
             assert response.status_code == 200
             result = response.json()["result"]
+            # The first response must be as useful and as private as resuming on a second instance.
+            assert job["result"] == result
+            assert job["visualTotal"] == response.json()["visualTotal"]
+            assert phrase not in str(job)
             assert [item["id"] for item in result["allItems"]] == ["police:gd:1"]
             assert result["query"] == "" and result["apiKeywords"] == []
         ranked = client.post(f"/api/lostfound/browse/jobs/{basic['jobId']}/ai-candidates", json=ai_body)

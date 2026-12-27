@@ -1,6 +1,8 @@
 import type { Candidate } from './catalog-model'
+import { reorderDescriptionSlots } from './description-rerank'
 import { foundCandidateId, REGIONS, type FoundItem, type SearchEvidence } from './lostfound-api'
 import type { AiSearchPlan, AiVisualMatchResult } from './ai-search-api'
+import { colorGroups } from './lostfound-keywords'
 import visualTerms from './browser-visual-terms.json'
 import { matchingReferenceDetails, type ReferenceProfile } from './reference-attributes'
 import { REFERENCE_PHOTO_VIEWS, type ReferencePhotoView } from './model'
@@ -29,6 +31,24 @@ export function combinedLostScore(visual: number | undefined, context: number | 
 /** A weaker photo resemblance needs independent support from the public record. */
 export function hasLostPhotoEvidence(score: number, corroboratedByText: boolean): boolean {
   return Number.isFinite(score) && score >= (corroboratedByText ? 40 : 65)
+}
+
+// Mixed inputs use a weighted photo + text score. A perfect registration-only
+// score can otherwise beat the same description backed by a strong photo match.
+// Keep weaker, pending and conflicting photos in their original positions.
+export function preferCorroboratedMixedMatches(
+  items: Candidate[], registered: ReadonlyMap<string, number>, visual: ReadonlyMap<string, number>,
+  tiers: ReadonlyMap<string, number>, group: (item: Candidate) => string,
+) {
+  const support = new Map<string, number>()
+  for (const item of items) {
+    if (tiers.get(item.id) !== 3 || (registered.get(item.id) ?? 0) <= 0) continue
+    if (item.photoStatus === 'no_photo') support.set(item.id, 0)
+    else if (item.photoStatus === 'verified_photo' && hasLostPhotoEvidence(visual.get(item.id) ?? 0, false)) {
+      support.set(item.id, 1)
+    }
+  }
+  return reorderDescriptionSlots(items, support, item => JSON.stringify([registered.get(item.id), group(item)]))
 }
 
 const referenceObjectTerms = Object.entries(visualTerms._LABEL_MAP).filter(([name]) => name.length > 1)
@@ -125,12 +145,25 @@ const colorNames = new Set(['black', 'white', 'red', 'blue', 'yellow', 'green', 
   'fuchsia', 'beige', 'peach', 'orange', 'pink', 'purple', 'teal'])
 const registryColorTerms = Object.entries(visualTerms._VISUAL_FEATURE_MAP).filter(([, color]) => colorNames.has(color))
 
+// Resolve the same Korean aliases as keyword fallback, but only for complete words.
+// Substring expansion would mistake 주황색 for 황색.
+const colorAliases = new Map<string, string>()
+for (const group of colorGroups) {
+  const color = registryColorTerms.find(([name]) => group.some(word => word === name))?.[1]
+  if (color) for (const term of group) colorAliases.set(term, color)
+}
+
 function publicColors(value: string, registryLabel = false): string[] {
   const text = value.normalize('NFKC').toLowerCase()
   const words = text.match(/[가-힣]+/g) ?? []
   const colorWords = new Set(words.flatMap(word => [word, word.replace(/(?:색)?(?:인|의|으로|이|은|이랑|과|와)?$/, '')]))
-  return [...new Set(registryColorTerms.filter(([term]) => registryLabel ? text.includes(term) : colorWords.has(term))
-    .map(([, color]) => color))]
+  const matches = new Set(registryColorTerms.filter(([term]) => registryLabel ? text.includes(term) : colorWords.has(term))
+    .map(([, color]) => color))
+  for (const word of colorWords) {
+    const alias = colorAliases.get(word)
+    if (alias) matches.add(alias)
+  }
+  return [...matches]
 }
 
 function blueShade(value: string): 'navy' | 'light blue' | undefined {
@@ -140,10 +173,22 @@ function blueShade(value: string): 'navy' | 'light blue' | undefined {
   return navy ? 'navy' : 'light blue'
 }
 
+// Only concrete, distinct top-level registry categories. A compound query or
+// a reference to the requested item anywhere in the record remains ambiguous.
+const concreteGroups = ['가방', '지갑', '카드', '휴대폰']
+
+function singleRegistryGroup(query: string) {
+  const groups = concreteGroups.filter(group => query.includes(group))
+  if (groups.length !== 1) return undefined
+  const words = query.match(/[가-힣]+/g) ?? []
+  return words.some(word => word.replace(/(?:을|를|이|가|은|는)$/, '') === groups[0]) ? groups[0] : undefined
+}
+
 /** Read clear color and folding labels from a public record, including saved results without structured clues. */
 export function lostRegistryVisualEvidence(query: string, intent?: AiSearchPlan['intent']) {
   query = intent?.itemQuery || query
   const requested = publicColors(query)
+  const targetGroup = singleRegistryGroup(query)
   const shade = requested.every(value => value === 'blue') ? blueShade(query) : undefined
   const color = requested.length === 1 ? requested[0] : requested.length === 0 && shade ? 'blue' : undefined
   const foldingUmbrella = /우산|umbrella/i.test(query) && /접이식|접히는|접는|[2-5이삼사오]\s*단\s*우산|foldable|folding/i.test(query)
@@ -151,6 +196,13 @@ export function lostRegistryVisualEvidence(query: string, intent?: AiSearchPlan[
   return (row: FoundItem): SearchEvidence[] => {
     const evidence = [...(row.searchEvidence ?? [])]
     const title = row.name.normalize('NFKC')
+    if (targetGroup && !evidence.some(clue => clue.role === 'target' && clue.state === 'supported')) {
+      const group = referenceGroup(row.category ?? '')
+      if (group !== targetGroup && concreteGroups.includes(group) && title.includes(group)
+        && ![title, row.category, row.subject, row.notes].some(value => value?.includes(targetGroup))) {
+        evidence.push({ id: 'registry:group', role: 'target', state: 'contradicted', basis: 'category' })
+      }
+    }
     if (color) {
       const registered = publicColors(row.color ?? '', true)
       const registeredShade = blueShade(title) ?? blueShade(row.color ?? '')
@@ -246,6 +298,7 @@ export function assessLostMixedPhoto(
   result: Pick<AiVisualMatchResult, 'imageSimilarity' | 'textSimilarity'>,
   evidence: readonly SearchEvidence[],
 ) {
+  if (hasConflictingLostTarget(evidence)) return 'excluded'
   const details = evidence.filter(clue => visualDetailRoles.has(clue.role))
   if (!details.length) return undefined
   if (details.some(clue => clue.state === 'contradicted')) return 'excluded'

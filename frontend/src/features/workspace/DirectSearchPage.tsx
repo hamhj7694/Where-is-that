@@ -1,3 +1,4 @@
+import { beginSearch, useSearchMeasurement } from '../feedback/search-metrics'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useBrowserScope, type BrowserScope } from '../auth/browser-scope'
@@ -602,7 +603,7 @@ export default function DirectSearchPage() {
             jobId: job.jobId, keyword, reloadToken, skipVisual: offset, mode, searchKey,
             priorVisualScores,
           })
-          status = await watchDirectBrowseJob(job.jobId, signal, receive)
+          status = await watchDirectBrowseJob(job, signal, receive)
         }
         if (!status || signal.aborted) return
         if (status.status === 'done' && status.result) {
@@ -672,6 +673,8 @@ export default function DirectSearchPage() {
   const appliedFilters = Object.values(filters).filter(Boolean).length
   const preparing = aiBusy || Boolean(keyword && analyzedKeyword !== keyword)
   const searching = !stopped && (preparing || live.loading || !!live.nextRoundPending || (isAiSearch && basic.loading && !basic.failed))
+  useSearchMeasurement(results, 'direct', searching, stopped, !!live.error,
+    !!(live.partial || live.extensionError || live.visualIncomplete || (isAiSearch && (basic.failed || basic.partial))))
   const comparedPhotos = live.loading ? (live.visualComparedTotal ?? 0) + visualProgress.scanned
     : live.visualComparedTotal ?? live.visualScanned
   const basicOnlyRetry = localBasicRetry && !preparing && !live.loading
@@ -816,6 +819,7 @@ export default function DirectSearchPage() {
     const keywordChanged = next !== keyword
     const modeChanged = nextMode !== mode
     if (!keywordChanged && !modeChanged && searching) return
+    beginSearch(nextMode)
     recordEvent(nextMode === 'basic' ? 'basic-search' : 'ai-search')
     const updated = new URLSearchParams(params)
     updated.delete('page')

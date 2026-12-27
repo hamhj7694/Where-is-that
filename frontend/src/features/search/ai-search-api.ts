@@ -1,3 +1,4 @@
+import { searchHeaders } from '../feedback/search-metrics'
 import { publicRequestCredentials } from './public-request'
 import { browserReferenceEnabled, supportsBrowserPhotoModel } from './browser-photo-model'
 import { PUBLIC_BATCH_TIMEOUT, PUBLIC_LIST_TIMEOUT, searchSignal } from './public-search-work'
@@ -34,6 +35,7 @@ export interface AiSearchPlan {
     refineTargetLocally?: boolean
     descriptionReranker?: boolean
     requiresPublicPhoto?: boolean
+    publicClipAvailable?: boolean
     publicLookupRecommended?: boolean
     clues?: { id: string; role: string; visual?: string }[]
   }
@@ -194,6 +196,12 @@ export class PhotoRequestError extends Error {
   constructor(message: string, reason: PhotoFailure) { super(message); this.reason = reason }
 }
 
+export function photoHttpFailure(status: number): PhotoFailure {
+  if (status === 429) return 'rate_limit'
+  if (status === 408 || status === 504) return 'timeout'
+  return status >= 500 ? 'upstream' : 'unavailable'
+}
+
 export function improvedRegion(original: AiVisualMatchResult, region: AiVisualMatchResult) {
   if (original.id !== region.id || region.basis !== 'photo' || region.imageSimilarity <= original.imageSimilarity) return false
   return (original.searchEvidence ?? []).every(previous => {
@@ -204,9 +212,15 @@ export function improvedRegion(original: AiVisualMatchResult, region: AiVisualMa
 
 const browserTextSessions = new WeakSet<AbortSignal>()
 
+export function useBrowserTextPhotos(available: boolean | undefined, session: AbortSignal) {
+  return browserTextSessions.has(session)
+    || (available === false && browserReferenceEnabled && supportsBrowserPhotoModel())
+}
+
 /** Compare only photos from public found-item records. */
 export async function matchPublicItemImages(input: {
   query: string
+  publicClipAvailable?: boolean
   photoView?: 'original' | 'region'
   imageFeatures: readonly string[]
   candidates: readonly { id: string; imageUrl?: string; text?: string }[]
@@ -224,13 +238,14 @@ export async function matchPublicItemImages(input: {
     const { comparePublicPhotosToText } = await import('./browser-public-text-rank')
     return comparePublicPhotosToText(input.query, input.imageFeatures, candidates, session, requestSignal)
   }
-  if (input.photoView !== 'region' && browserTextSessions.has(session)) return compareInBrowser()
+  requestSignal.throwIfAborted()
+  if (input.photoView !== 'region' && useBrowserTextPhotos(input.publicClipAvailable, session)) return compareInBrowser()
   try {
     response = await fetch('/api/ai/vision/match-public-local', {
       method: 'POST',
       credentials: publicRequestCredentials,
       signal: requestSignal,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...searchHeaders() },
       body: JSON.stringify({
         query: input.query,
         imageFeatures: input.imageFeatures,
@@ -251,7 +266,7 @@ export async function matchPublicItemImages(input: {
     return compareInBrowser()
   }
   if (!response.ok) throw new PhotoRequestError(apiErrorMessage(body, 'AI가 공개 사진·설명을 비교하지 못했어요.'),
-    response.status === 429 ? 'rate_limit' : response.status === 408 || response.status === 504 ? 'timeout' : response.status >= 500 ? 'upstream' : 'unavailable')
+    photoHttpFailure(response.status))
   if (!body || typeof body !== 'object' || !('results' in body) || !Array.isArray(body.results)) {
     throw new Error('AI 사진·설명 비교 결과를 확인할 수 없어요.')
   }

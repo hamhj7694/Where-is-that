@@ -38,6 +38,7 @@ _GALLERY_VECTOR_LIMIT = 2048
 # 모델은 영어 텍스트 프롬프트에 훨씬 강하므로 한국어 입력을 여기서 번역한다.
 _LABEL_MAP = {
     "지갑": "wallet", "돈지갑": "wallet", "재갑": "wallet", "필통": "pencil case",
+    "카드지갑": "wallet", "반지갑": "wallet", "장지갑": "wallet", "동전지갑": "wallet",
     "지폐": "banknote", "돈": "money", "동전": "coin",
     "카드": "card", "신용카드": "credit card", "교통카드": "transit card",
     "우산": "umbrella", "장우산": "umbrella",

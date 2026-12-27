@@ -2,6 +2,8 @@
 
 적용 범위는 DATA-002, AI-QUALITY, SEARCH, API 및 기존 검색 기능 복구다. 최신 사용자 지시와 [AGENTS.md](AGENTS.md)의 제품·개인정보 정책을 따른다. 기준 저장소는 `hamhj7694/Where-is-that`다.
 
+[검색 개선 현황과 이슈별 다음 작업](docs/search-status.md) · [단계별 회귀 시험](docs/search-stages-20261227.md)
+
 ## 재사용 순서
 
 1. 현재 작업 트리에 남아 있는 정상 함수·모듈을 먼저 찾는다. 과거 코드가 필요하면 해당 기능을 검증한 커밋의 함수·모듈을 그대로 쓸 수 있는지 확인한다.
