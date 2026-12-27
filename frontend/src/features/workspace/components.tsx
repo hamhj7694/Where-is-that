@@ -133,7 +133,13 @@ export function AiSearching({ label = '물건을 찾고 있어요', compact = fa
 }
 
 const friendlyMatchLabels: Record<string, string> = {
-  'AI+검색어+필터 일치': '내용·사진·조건이 모두 맞아요',
+  '물품명 일치': '물품명에 검색어가 있어요',
+  '공개 기록 일치': '등록 내용에 검색어가 있어요',
+  '물품 단서 일치': '물품 종류가 비슷해요',
+  'AI+검색어+조건 필터 일치': '검색어와 조건이 맞아요',
+  'AI+검색어+필터 일치': '검색어와 조건이 맞아요',
+  'AI+조건 필터 일치': '내용과 조건이 맞아요',
+  '검색어+조건 필터 일치': '검색어와 조건이 맞아요',
   'AI+검색어 일치': '내용과 검색어가 맞아요',
   'AI+필터 일치': '내용과 조건이 맞아요',
   '검색어+필터 일치': '검색어와 조건이 맞아요',
@@ -145,7 +151,8 @@ const friendlyMatchLabels: Record<string, string> = {
   '공개 원문': '공개 정보에서 찾았어요',
 }
 
-const tierFallbackLabels = ['내용·사진·조건이 모두 맞아요', '적어둔 특징이 맞아요', '적어둔 말이 맞아요', '조건이 맞아요', '일부 내용이 맞아요', '공개 정보에서 찾았어요']
+// A title alone can qualify for tier 0. A rank never proves visual similarity.
+const tierFallbackLabels = [friendlyMatchLabels['공개 원문'], '적어둔 특징이 맞아요', '적어둔 말이 맞아요', '조건이 맞아요', '일부 내용이 맞아요', '공개 정보에서 찾았어요']
 
 export function FoundCard({ item, to, context = false, hideSourceBadge = false, ranking, evidenceLabel, needsReview, added }: {
   item: Candidate; to: string; context?: boolean; hideSourceBadge?: boolean
@@ -157,7 +164,9 @@ export function FoundCard({ item, to, context = false, hideSourceBadge = false, 
   const [failed, setFailed] = useState(false)
   const { read, activate } = useResultCardRead('found:' + item.id)
   const photo = item.photoStatus === 'verified_photo' && item.image && !failed
-  const matchLabel = item.matchLabel ? friendlyMatchLabels[item.matchLabel] ?? tierFallbackLabels[item.matchTier ?? 5] ?? friendlyMatchLabels['공개 원문'] : ''
+  const visualEvidence = !!photo && typeof item.visualScore === 'number' && Number.isFinite(item.visualScore) && item.visualScore > 0
+  const label = item.matchLabel === 'AI 사진 일치' && !visualEvidence ? '공개 원문' : item.matchLabel
+  const matchLabel = label ? friendlyMatchLabels[label] ?? tierFallbackLabels[item.matchTier ?? 5] ?? friendlyMatchLabels['공개 원문'] : ''
   const showMatchLabel = !needsReview && !context && matchLabel && (!hideSourceBadge || matchLabel !== friendlyMatchLabels['공개 원문'])
   return <Link to={to} className={context ? 'context-card' : 'found-card'} onClick={event => {
     if (!event.defaultPrevented && event.button === 0 && !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) {
@@ -168,7 +177,7 @@ export function FoundCard({ item, to, context = false, hideSourceBadge = false, 
     data-rank-score={ranking?.score} data-rank-basis={ranking?.basis} data-rank-tier={ranking?.tier}>
     <div className={context ? 'context-card__image' : 'found-card__image'}>{photo ? <img src={item.image!} alt={item.title + ' 사진'} loading="lazy" onError={() => setFailed(true)} /> : <NoPhoto iconOnly unavailable={failed || item.photoStatus !== 'no_photo'} message={failed ? '사진 표시 오류' : undefined} category={[item.category, item.title].filter(Boolean).join(' ')} />}</div>
     {read ? <ResultReadBadge /> : added && <span className="result-card__badge found-card__added">추가됨</span>}
-    <div className={context ? 'context-card__body' : 'found-card__body'}><h3>{item.title}</h3>{showMatchLabel && <span className={'found-card__tier found-card__tier--' + (item.matchTier ?? 5)}>{matchLabel}</span>}{!context && typeof item.visualScore === 'number' && <span className="found-card__visual">사진 특징 반영</span>}{!context && (item.color || item.category) && <p>{[item.color, item.category].filter(Boolean).join(' · ')}</p>}
+    <div className={context ? 'context-card__body' : 'found-card__body'}><h3>{item.title}</h3>{showMatchLabel && <span className={'found-card__tier found-card__tier--' + (item.matchTier ?? 5)}>{matchLabel}</span>}{!context && visualEvidence && <span className="found-card__visual">사진 특징 반영</span>}{!context && (item.color || item.category) && <p>{[item.color, item.category].filter(Boolean).join(' · ')}</p>}
       {evidenceLabel && <small className="found-card__visual">{evidenceLabel}</small>}
       {context && <><div className="match-reasons">{item.matchReasons.map(reason => <span key={reason}>{reason}</span>)}</div><p>{item.foundPlace}</p></>}
       <small>{item.foundAt}</small></div>
