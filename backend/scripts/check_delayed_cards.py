@@ -10,7 +10,7 @@ from subprocess import Popen
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 def check(page, origin):
@@ -269,8 +269,10 @@ def check_many(page, origin):
     dialog = page.locator("dialog[open]")
     pages = dialog.locator(".search-candidate-inbox__pages")
     cards = dialog.locator(".search-candidate-inbox__item")
-    cards.first.wait_for()
-    assert cards.count() == 24
+    expect(cards).to_have_count(24)
+    links = cards.locator("a.found-card")
+    first_page = set(links.evaluate_all("links => links.map(link => link.pathname)"))
+    assert len(first_page) == 24
     jump = pages.get_by_role("spinbutton")
     print(
         f"{page.viewport_size['width']}px, 721 arrivals, 31 pages, jump fields {jump.count()}, filters {dialog.get_by_role('searchbox').count()}",
@@ -278,28 +280,37 @@ def check_many(page, origin):
     )
     jump.fill("31")
     jump.press("Enter")
-    assert cards.count() == 1
-    assert "722" in cards.first.inner_text()
+    expect(cards).to_have_count(1)
+    expect(cards.first).to_contain_text("시험722")
     query = dialog.get_by_role("searchbox")
     query.fill("  은하   지갑  ")
-    assert cards.count() == 1
-    assert "721" in cards.first.inner_text()
+    expect(cards).to_have_count(1)
+    expect(cards.first).to_contain_text("시험721")
     assert "722위" in cards.first.inner_text() or "721위" in cards.first.inner_text()
     query.fill("존재하지않는품목")
     dialog.get_by_text("조건에 맞는 후보가 없어요.", exact=True).wait_for()
     query.fill("")
-    assert cards.count() == 24 and jump.input_value() == "1"
+    expect(cards).to_have_count(24)
+    expect(jump).to_have_value("1")
+    assert (
+        set(links.evaluate_all("links => links.map(link => link.pathname)"))
+        == first_page
+    )
     pages.get_by_role("button", name="다음").click()
-    assert jump.input_value() == "2"
+    # The controlled jump field syncs in a React effect after the cards change.
+    expect(jump).to_have_value("2")
+    expect(links).to_have_count(24)
+    second_page = set(links.evaluate_all("links => links.map(link => link.pathname)"))
+    assert len(second_page) == 24 and first_page.isdisjoint(second_page)
     dialog.get_by_role("button", name="최신 순위 722").click()
-    assert jump.input_value() == "1"
+    expect(jump).to_have_value("1")
     assert dialog.evaluate(
         "el => [el,...el.querySelectorAll('.modal__body,.search-candidate-inbox__footer,.search-candidate-inbox__pages')].every(x => x.scrollWidth <= x.clientWidth + 1)"
     )
     query.fill("은하")
     dialog.get_by_role("button", name="검색 결과 반영하기").click()
     section.locator("a.found-card").nth(3).wait_for()
-    assert trigger.evaluate("el=>document.activeElement===el")
+    expect(trigger).to_be_focused()
     assert len(requests) == 2
     print("Jump, local filter, rank, reset, full apply and focus passed", flush=True)
 
