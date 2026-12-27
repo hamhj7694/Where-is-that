@@ -1,7 +1,7 @@
 import { BrowserImageError, BrowserPhotoModel, browserSimilarity } from './browser-photo-model'
 import { browserVisualPrompts } from './browser-visual-prompts'
 import { loadPublicThumbnails, PUBLIC_THUMBNAIL_BATCH, publicJpegBlob } from './public-thumbnails'
-import type { AiVisualMatchResponse, PhotoFailure } from './ai-search-api'
+import { PhotoRequestError, type AiVisualMatchResponse, type PhotoFailure } from './ai-search-api'
 
 type Run = {
   model: BrowserPhotoModel
@@ -64,7 +64,9 @@ export async function comparePublicPhotosToText(
   // or the current batch. Keep the same search deadline and per-URL errors.
   const fetchBatch = (index: number) => {
     const batch = urls.slice(index, index + PUBLIC_THUMBNAIL_BATCH)
-    return batch.length ? loadPublicThumbnails(batch, deadline).catch(() => null) : null
+    if (!batch.length) return null
+    return loadPublicThumbnails(batch, deadline).catch((error): PhotoFailure =>
+      error instanceof PhotoRequestError ? error.reason : 'download')
   }
   let next = fetchBatch(0)
   const text = await pending
@@ -75,8 +77,8 @@ export async function comparePublicPhotosToText(
     const thumbnails = await next
     deadline.throwIfAborted()
     next = fetchBatch(index + PUBLIC_THUMBNAIL_BATCH)
-    if (!thumbnails) {
-      for (const url of batch) failed.set(url, 'download')
+    if (!thumbnails || typeof thumbnails === 'string') {
+      for (const url of batch) failed.set(url, thumbnails ?? 'download')
       continue
     }
     try {

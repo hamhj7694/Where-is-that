@@ -13,7 +13,11 @@ vi.mock('./browser-photo-model', async importOriginal => ({
 }))
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals() })
 
-it('overlaps public downloads with encoding and preserves results if the next batch fails', async () => {
+it.each([
+  ['download', new Error('download interrupted')],
+  ['network', new TypeError('Failed to fetch')],
+  ['upstream', new Response(null, { status: 503 })],
+] as const)('preserves the first batch and reports the next batch failure as %s', async (reason, failure) => {
   const vector = new Float32Array(512)
   vector[0] = 1
   let finishPrompt!: (value: Float32Array) => void
@@ -21,7 +25,9 @@ it('overlaps public downloads with encoding and preserves results if the next ba
   model.image.mockResolvedValue(vector)
   const candidates = Array.from({ length: 9 }, (_, i) => ({ id: String(i), imageUrl: 'https://example.org/' + i }))
   const photos = Object.fromEntries(candidates.map(c => [c.imageUrl, 'data:image/jpeg;base64,AQ==']))
-  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ photos })).mockRejectedValueOnce(new Error('network'))
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ photos }))
+  if (failure instanceof Error) fetch.mockRejectedValueOnce(failure)
+  else fetch.mockResolvedValueOnce(failure)
   vi.stubGlobal('fetch', fetch)
   const session = new AbortController()
   const task = comparePublicPhotosToText('분홍색 가방', [], candidates, session.signal, session.signal)
@@ -32,7 +38,7 @@ it('overlaps public downloads with encoding and preserves results if the next ba
   expect(fetch).toHaveBeenCalledTimes(2)
   expect(fetch.mock.invocationCallOrder[1]).toBeLessThan(model.image.mock.invocationCallOrder[0])
   expect(reply.results.map(row => row.id)).toEqual(candidates.slice(0, 8).map(c => c.id))
-  expect(reply.failures).toEqual({ '8': 'download' })
+  expect(reply.failures).toEqual({ '8': reason })
   session.abort()
 })
 

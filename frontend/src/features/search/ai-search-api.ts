@@ -196,6 +196,12 @@ export class PhotoRequestError extends Error {
   constructor(message: string, reason: PhotoFailure) { super(message); this.reason = reason }
 }
 
+export function photoHttpFailure(status: number): PhotoFailure {
+  if (status === 429) return 'rate_limit'
+  if (status === 408 || status === 504) return 'timeout'
+  return status >= 500 ? 'upstream' : 'unavailable'
+}
+
 export function improvedRegion(original: AiVisualMatchResult, region: AiVisualMatchResult) {
   if (original.id !== region.id || region.basis !== 'photo' || region.imageSimilarity <= original.imageSimilarity) return false
   return (original.searchEvidence ?? []).every(previous => {
@@ -260,7 +266,7 @@ export async function matchPublicItemImages(input: {
     return compareInBrowser()
   }
   if (!response.ok) throw new PhotoRequestError(apiErrorMessage(body, 'AI가 공개 사진·설명을 비교하지 못했어요.'),
-    response.status === 429 ? 'rate_limit' : response.status === 408 || response.status === 504 ? 'timeout' : response.status >= 500 ? 'upstream' : 'unavailable')
+    photoHttpFailure(response.status))
   if (!body || typeof body !== 'object' || !('results' in body) || !Array.isArray(body.results)) {
     throw new Error('AI 사진·설명 비교 결과를 확인할 수 없어요.')
   }

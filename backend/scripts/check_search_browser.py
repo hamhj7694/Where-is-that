@@ -69,6 +69,10 @@ def run():
         return ("wallet" if i == 0 else ("card", "bag", "coast")[i % 3]) + ".jpg"
 
     count = int(os.getenv("SAMPLE_SIZE", "16"))
+    simulate_outage = os.getenv("FAIL_SECOND_THUMBNAIL_BATCH") == "1"
+    if simulate_outage and (count != 16 or os.getenv("MODES") != "lostnegative"):
+        raise SystemExit("Use MODES=lostnegative and SAMPLE_SIZE=16 for the retry test")
+    thumbnail_batches = []
     thumbnail_delay = int(os.getenv("THUMBNAIL_DELAY_MS", "120")) / 1000
     if not 16 <= count <= 500 or not 0 <= thumbnail_delay <= 10:
         raise SystemExit("Use 16–500 photo URLs and 0–10000 ms thumbnail latency")
@@ -164,6 +168,10 @@ def run():
                 leaks.append(True)
                 return JSONResponse({}, status_code=400)
             calls[re.sub(r"(?<=jobs/)[a-f0-9]{32}", "id", path)] += 1
+            if simulate_outage and path.endswith("/local-thumbnails"):
+                thumbnail_batches.append(set(json.loads(raw)["urls"]))
+                if len(thumbnail_batches) == 2:
+                    return JSONResponse({}, status_code=503)
             await asyncio.sleep(
                 thumbnail_delay if path.endswith("/local-thumbnails") else 0.12
             )
@@ -294,6 +302,7 @@ def run():
                     if mode != "lostphoto":
                         field.fill("검은색 가죽 지갑")
                     calls.clear()
+                    thumbnail_batches.clear()
                     page.evaluate("""() => {
                       window.m={}; let t
                       function frame(){
@@ -369,6 +378,26 @@ def run():
                     if mode == "lostnegative":
                         section = page.locator('[data-result-channel="combined"]')
                         images = page.locator('[data-result-channel="image"]')
+                        if simulate_outage:
+                            coverage = images.locator(".lost-photo-coverage").first
+                            assert "비교 완료 8장 · 미완료 0장 · 확인 실패 8장" in coverage.inner_text()
+                            disclosure = page.locator("details").filter(
+                                has_text="비교하지 못한 사진 8장"
+                            )
+                            disclosure.locator("summary").click()
+                            reason = disclosure.inner_text()
+                            assert "제공 서버 오류 8장" in reason, reason
+                            retry = page.get_by_role("button", name="사진만 다시 비교")
+                            retry.click()
+                            coverage.filter(
+                                has_text="비교 완료 16장 · 미완료 0장 · 확인 실패 0장"
+                            ).wait_for(timeout=90000)
+                            assert len(thumbnail_batches) == 3
+                            first, failed, retried = thumbnail_batches
+                            assert len(first) == len(failed) == 8
+                            assert first.isdisjoint(failed) and retried == failed
+                            assert not retry.count() and not disclosure.count()
+                            print("HTTP 503: retried only the 8 failed photos", flush=True)
                         assert "조건에 맞는 후보가 없어요" in section.inner_text()
                         assert not section.locator("a.found-card:visible").count()
                         assert f"비교 완료 {count}장" in images.inner_text()
