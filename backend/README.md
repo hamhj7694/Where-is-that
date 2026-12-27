@@ -1,4 +1,8 @@
-# 그거어디? 인증 API (FastAPI)
+# 다시찾다. API (FastAPI)
+
+[검색 개선 현황](../docs/search-status.md) · [운영 통계와 복구 점검](../docs/operations-recovery.md)
+
+공개 상세 조회의 기본 동작은 위치까지 확인하는 방식이다. `location=defer`로 물품과 보관기관을 먼저 받고 `locationPending`이 참일 때만 같은 기록을 `location=cached`로 조회한다. 후속 요청은 기존 상세 캐시만 사용한다. 캐시가 만료되면 상세를 다시 확인하고, 위치 오류만으로 기존 연락처를 지우지 않는다.
 
 일반 이메일 회원가입/로그인과 카카오 OAuth를 한 곳에서 관리하는 서버다. **카카오 키를 포함한 모든 비밀값은 서버 `.env`에만 두고 브라우저에는 전달하지 않는다.**
 

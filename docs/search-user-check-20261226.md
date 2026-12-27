@@ -1,5 +1,7 @@
 # 다시찾다. 사용자 흐름 재검증 · 2026-12-26
 
+[현재 진행 상황과 다음 개선 순서](search-status.md) · 아래는 해당 검증 시점의 기록이다.
+
 [PR #11](https://github.com/hamhj7694/Where-is-that/pull/11) · [첫 검증과 이슈별 남은 작업](search-verification-20261226.md) · [#1 응답 시간](https://github.com/hamhj7694/Where-is-that/issues/1) · [#2 후보 누락과 순위](https://github.com/hamhj7694/Where-is-that/issues/2)
 
 **사진 비교가 길어져도 먼저 찾은 물건을 확인할 수 있어야 한다.** 현재 배포 화면의 동작과 검토 브랜치의 변경 효과를 분리해 확인했다. 검토 기준은 `02343a5`이며 기존 브랜치 변경분을 이어서 작업했다. 배포본의 정확한 커밋은 화면에서 식별할 수 없었다.

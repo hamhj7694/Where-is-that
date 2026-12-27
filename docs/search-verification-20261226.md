@@ -1,5 +1,7 @@
 # 다시찾다. 검색 개선 검증 · 2026-12-26
 
+[현재 진행 상황과 다음 개선 순서](search-status.md) · 아래는 해당 검증 시점의 기록이다.
+
 [검토 PR #11](https://github.com/hamhj7694/Where-is-that/pull/11) · [운영 통계와 복구 점검](operations-recovery.md)
 
 [후속 사용자 검증과 최신 추천 순위](search-user-check-20261226.md) · 아래 수치와 남은 작업은 첫 검증 시점의 기록이다.

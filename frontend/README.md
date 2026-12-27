@@ -1,6 +1,6 @@
-# 그거어디? Frontend
+# 다시찾다. 프론트엔드
 
-홈·검색 입력 화면 1차 구현. React + TypeScript + Vite.
+React·TypeScript·Vite 기반의 갤러리 검색, 공개 습득물 찾기, 등록 물품 관리 화면이다. [검색 개선 현황과 다음 작업](../docs/search-status.md) · [검색 검증 기록](../docs/search-stages-20261227.md)
 
 ```powershell
 cd "C:\Users\mbc\Documents\git\비전 AI 활용하여 웹서비스 만들기\frontend"
@@ -73,6 +73,16 @@ npm run build
 
 ### Vercel 배포
 
+기존 웹과 API의 통합 프로젝트는 `dasichatda`다. GitHub Actions는 빌드와 배포 파일을 검증한다. 운영 반영은 별도 작업이다. 저장소 루트에서 아래 순서로 준비한다.
+
+```bash
+npm --prefix frontend run build:release
+python deploy/vercel/stage.py
+python -B deploy/vercel/check_stage.py
+```
+
+기존 Vercel 팀·프로젝트 연결을 확인하고 환경변수나 인증 파일은 Git에 추가하지 않는다. 운영 배포 후에는 도메인의 JS·CSS가 해당 빌드와 일치하는지, API가 정상인지 각각 확인한다.
+
 웹과 FastAPI를 같은 Vercel 프로젝트에 배포할 때는 저장소 루트에 `.vercel-stage` 폴더를 만들고 해당 폴더를 `vercel link`로 연결한다. 루트에서 `npm --prefix frontend run build:release`와 `python deploy/vercel/stage.py`를 실행한 뒤 `.vercel-stage/upload`에서 `vercel deploy --environment preview`로 미리보기를 만든다. 배포 패키지에는 공개 웹 자산, 검증한 브라우저 모델, 백엔드 코드와 프롬프트가 들어간다. 운영 키는 Vercel에서 서버 전용으로 설정한다. Turso의 `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`을 연결하면 원격 저장소를 사용한다. 데이터베이스 준비 전에도 `/api/health`는 웹 서버의 실행 여부를 확인할 수 있다. 운영 전에는 별도로 저장과 재조회, 검색 세션 이어보기와 모델 실행을 검증한다.
 
 다른 로컬 웹 포트(예: `5254`)도 `/api`를 8000번으로 프록시한다. 백엔드 시작 시 `GEUGEO_ALLOWED_ORIGINS`에 실제 접속 출처를 정확히 추가한다(예: `http://127.0.0.1:5254`). Vercel은 같은 프로젝트의 배포 주소를 자동으로 등록한다. 공개 목록은 서버의 `POLICE_SERVICE_KEY`를 사용한다.
@@ -83,7 +93,7 @@ npm run build
 
 #### 프런트엔드만 별도 프로젝트로 배포할 때
 
-검증된 모델 파일이 준비된 이 폴더를 프로젝트 루트로 사용한다. 모델 파일은 Git에 포함되지 않으므로 첫 배포는 로컬에서 빌드한다. `DASICHATDA_API_ORIGIN`에는 배포한 FastAPI 서버의 HTTPS 주소만 설정한다. Vercel의 Preview와 Production 환경 및 로컬 빌드 환경에 해당 주소를 설정한다. 서버 주소가 없는 미리보기는 웹 화면을 제공하고 API 요청에 503을 반환한다. 운영 배포에는 실제 서버 주소가 필요하다.
+검증된 모델 파일이 준비된 이 폴더를 프로젝트 루트로 사용한다. Git에 포함된 공개 모델과 실행 파일을 릴리스 빌드에서 검증한다. `DASICHATDA_API_ORIGIN`에는 배포한 FastAPI 서버의 HTTPS 주소만 설정한다. Vercel의 Preview와 Production 환경 및 로컬 빌드 환경에 해당 주소를 설정한다. 서버 주소가 없는 미리보기는 웹 화면을 제공하고 API 요청에 503을 반환한다. 운영 배포에는 실제 서버 주소가 필요하다.
 
 1. `vercel link`로 프로젝트를 연결하고 `vercel pull --environment=preview`, `vercel build`, `vercel deploy --prebuilt` 순서로 미리보기를 만든다.
 2. 백엔드의 `GEUGEO_ALLOWED_ORIGINS`에 검수용 웹 주소를 등록하고, HTTPS 운영 환경에서 `GEUGEO_COOKIE_SECURE=true`를 사용한다. 경찰청 키 등 서버 비밀값은 백엔드에 설정한다.
